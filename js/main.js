@@ -348,9 +348,21 @@ window.loadSelectedScenario = async function loadSelectedScenario() {
     try { sessionStorage.setItem('hamburg_sim_scenario', cfg.id); } catch (e) {}
 
     if (cfg.comingSoon) {
-        const infoEl = document.getElementById('info-text');
-        if (infoEl) infoEl.innerText = cfg.message;
+        if (window.ExamArena) {
+            window.ExamArena.start({
+                onPlayerPlaced: (h) => {
+                    speed = 0; targetSpeed = 0; camYaw = h;
+                    prevCarX = car.position.x; prevCarZ = car.position.z; prevCarYaw = h;
+                    setTurnIntent('straight');
+                    if (followCamera) {
+                        camera.position.set(car.position.x - Math.sin(h) * 10, car.position.y + 4.5, car.position.z - Math.cos(h) * 10);
+                        camera.lookAt(car.position.x, car.position.y + 1.5, car.position.z);
+                    }
+                }
+            });
+        }
         showWarning(cfg.message);
+        closeGameMenu();
         return;
     }
 
@@ -367,6 +379,12 @@ window.loadSelectedScenario = async function loadSelectedScenario() {
         try { sessionStorage.removeItem('hamburg_sim_active_scenario'); } catch (e) {}
         try { localStorage.removeItem('hamburgSim_activeScenario'); } catch (e) {}
         setTrafficEnabled(false);
+        if (typeof roadGraph === 'undefined' || roadGraph.size === 0) {
+            await loadRegionFromServer();
+            return;
+        }
+        if (typeof resetCar === 'function') resetCar();
+        closeGameMenu();
         showWarning('🚗 Serbest Sürüş (Trafiksiz — Levha & Kural)');
         return;
     }
@@ -1106,11 +1124,15 @@ async function loadRegionFromServer() {
             try { sessionStorage.removeItem('hamburg_sim_custom_address'); } catch (e) {}
         }
 
+        const errBanner = document.getElementById('region-error-msg');
+        if (errBanner) { errBanner.style.display = 'none'; errBanner.innerText = ''; }
+
         const lat = String(document.getElementById('coord-lat')?.value ?? '').trim();
         const lon = String(document.getElementById('coord-lon')?.value ?? '').trim();
         if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) {
-            showWarning('⚠️ Geçerli koordinat bulunamadı, sabit konum yükleniyor.');
-            if (infoEl) infoEl.innerText = 'Geçersiz koordinat';
+            const msg = '⚠️ Geçerli koordinat bulunamadı.';
+            if (errBanner) { errBanner.style.display = 'block'; errBanner.innerText = msg; }
+            showWarning(msg);
             return;
         }
         const statusText = customAddressLabel
@@ -1119,47 +1141,32 @@ async function loadRegionFromServer() {
         if (infoEl) infoEl.innerText = statusText;
         showLoading(statusText);
 
-        const isLocalhost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-        let localApiData = null;
-        if (isLocalhost) {
-            try {
-                localApiData = await safeFetchJson('/api/load-region', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ lat, lon, radiusKm })
-                }, 20000);
-            } catch (apiErr) {
-                localApiData = null;
-            }
-        }
-
-        if (localApiData && localApiData.ok) {
-            try { sessionStorage.setItem('hamburg_sim_load_map_now', '1'); } catch (e) {}
-            showLoading(customAddressLabel
-                ? `✅ Hazır: ${customAddressLabel} (${radiusKm} km), harita yenileniyor...`
-                : '✅ Bölge hazır, harita yenileniyor...');
-            setTimeout(() => location.reload(), 250);
-            return;
-        }
-
-        // Önce yerel hamburg_osm.json içinden koordinata göre filtrele; hiç yol bulunamazsa Overpass aynalarına düş
+        // Önce yerel hamburg_osm.json içinden koordinata göre filtrele; hiç yol bulunamazsa 3 Overpass aynasına düş
         let mapData = await loadLocalHamburgOsmFiltered(lat, lon, radiusKm);
         if (!mapData) {
             mapData = await fetchOverpassWithMirrors(lat, lon, radiusKm);
         }
 
+        if (window.ExamArena && window.ExamArena.active) {
+            window.ExamArena.stop();
+        }
         if (typeof renderMap === 'function') {
             centerLat = Number(lat);
             centerLon = Number(lon);
             renderMap(mapData);
             if (typeof fetchHamburgSigns === 'function') fetchHamburgSigns().catch(() => {});
+            if (typeof fetchHamburgLights === 'function') fetchHamburgLights().catch(() => {});
+            if (typeof fetchHamburgTrees === 'function') fetchHamburgTrees().catch(() => {});
+            if (typeof fetchHamburgPois === 'function') fetchHamburgPois().catch(() => {});
         }
         hideLoading();
         closeGameMenu();
         showWarning(customAddressLabel ? `✅ Harita yüklendi: ${customAddressLabel}` : '✅ Hamburg haritası yüklendi!');
     } catch (err) {
         hideLoading();
-        const fallbackMsg = '⚠️ Harita sunucuları şu an meşgul veya yanıt vermiyor. Lütfen biraz sonra tekrar deneyin.';
+        const fallbackMsg = `⚠️ Harita yüklenemedi: ${err?.message || 'Sunucular meşgul'}. Lütfen tekrar deneyin.`;
+        const errBanner = document.getElementById('region-error-msg');
+        if (errBanner) { errBanner.style.display = 'block'; errBanner.innerText = fallbackMsg; }
         showWarning(fallbackMsg);
         if (infoEl) infoEl.innerText = fallbackMsg;
     } finally {
@@ -2114,14 +2121,15 @@ try {
     }
 } catch (e) {}
 initCarAndBusModels();
-let shouldLoadHeavyMapNow = false;
+let shouldSkipLobby = false;
 try {
-    shouldLoadHeavyMapNow = sessionStorage.getItem('hamburg_sim_load_map_now') === '1';
-    if (shouldLoadHeavyMapNow) sessionStorage.removeItem('hamburg_sim_load_map_now');
+    shouldSkipLobby = sessionStorage.getItem('hamburgSim_skipLobby') === '1' || sessionStorage.getItem('hamburg_sim_load_map_now') === '1';
+    sessionStorage.removeItem('hamburgSim_skipLobby');
+    sessionStorage.removeItem('hamburg_sim_load_map_now');
 } catch (e) {}
 
-if (shouldLoadHeavyMapNow) {
-    closeStartLobby();
+if (shouldSkipLobby) {
+    closeGameMenu();
     fetchOSMData().then(() => fetchHamburgSigns()).finally(() => {
         hideLoading();
     });
@@ -2144,7 +2152,7 @@ if (shouldLoadHeavyMapNow) {
             }
         });
     }
-    openStartLobby(false);
+    openGameMenu(false);
 }
 
 const clock = new THREE.Clock();
