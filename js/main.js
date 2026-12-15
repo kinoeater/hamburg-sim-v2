@@ -151,31 +151,35 @@ function showWarning(msg) {
     warningTimer = setTimeout(() => { warningHudEl.style.display = 'none'; }, 3000);
 }
 
-function openStartLobby(fromMenu = false) {
-    const lobby = document.getElementById('start-lobby-overlay');
+function openGameMenu(fromMenu = false) {
+    const lobby = document.getElementById('game-menu-overlay');
     const closeBtn = document.getElementById('lobby-close-btn');
     if (lobby) lobby.style.display = 'flex';
     if (closeBtn) closeBtn.style.display = fromMenu ? 'inline-flex' : 'none';
+    document.body.classList.add('menu-open');
 }
-window.openStartLobby = openStartLobby;
+window.openGameMenu = openGameMenu;
+window.openStartLobby = openGameMenu;
 
-function closeStartLobby() {
-    const lobby = document.getElementById('start-lobby-overlay');
+function closeGameMenu() {
+    const lobby = document.getElementById('game-menu-overlay');
     if (lobby) lobby.style.display = 'none';
+    document.body.classList.remove('menu-open');
 }
-window.closeStartLobby = closeStartLobby;
+window.closeGameMenu = closeGameMenu;
+window.closeStartLobby = closeGameMenu;
 
 function toggleInfoPanel(forceOpen = null) {
-    const lobby = document.getElementById('start-lobby-overlay');
+    const lobby = document.getElementById('game-menu-overlay');
     if (lobby) {
         if (forceOpen === false) {
-            closeStartLobby();
+            closeGameMenu();
             return;
         }
         const isOpen = lobby.style.display !== 'none';
         const shouldOpen = forceOpen !== null ? forceOpen : !isOpen;
-        if (shouldOpen) openStartLobby(true);
-        else closeStartLobby();
+        if (shouldOpen) openGameMenu(true);
+        else closeGameMenu();
         return;
     }
     const panel = document.getElementById('info');
@@ -728,12 +732,12 @@ let isRegionLoading = false;
 let selectedAddressCoords = null;
 
 const OVERPASS_MIRRORS = [
-    'https://overpass-api.de/api/interpreter',
     'https://overpass.kumi.systems/api/interpreter',
-    'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+    'https://overpass-api.de/api/interpreter'
 ];
 
-async function safeFetchJson(url, options = {}, timeoutMs = 25000) {
+async function safeFetchJson(url, options = {}, timeoutMs = 20000) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
@@ -754,7 +758,7 @@ async function safeFetchJson(url, options = {}, timeoutMs = 25000) {
 
 async function fetchOverpassWithMirrors(lat, lon, radiusKm) {
     const radiusM = Math.max(250, Math.min(3500, Math.round(Number(radiusKm) * 1000) || 1000));
-    const ql = `[out:json][timeout:25];(way["highway"](around:${radiusM},${lat},${lon});way["building"](around:${radiusM},${lat},${lon}););out geom;`;
+    const ql = `[out:json][timeout:20];(way["highway"](around:${radiusM},${lat},${lon});way["building"](around:${radiusM},${lat},${lon}););out geom;`;
     let lastErr = null;
     for (const mirror of OVERPASS_MIRRORS) {
         try {
@@ -762,7 +766,7 @@ async function fetchOverpassWithMirrors(lat, lon, radiusKm) {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
                 body: `data=${encodeURIComponent(ql)}`
-            }, 25000);
+            }, 20000);
             if (data && Array.isArray(data.elements)) {
                 return {
                     center: { lat: Number(lat), lon: Number(lon), radiusKm: Number(radiusKm) },
@@ -774,6 +778,52 @@ async function fetchOverpassWithMirrors(lat, lon, radiusKm) {
         }
     }
     throw lastErr || new Error('Tüm Overpass sunucuları meşgul');
+}
+
+async function loadLocalHamburgOsmFiltered(lat, lon, radiusKm) {
+    const tLat = Number(lat);
+    const tLon = Number(lon);
+    const rKm = Math.max(0.4, Number(radiusKm) || 1.0);
+    try {
+        if (!window.__cachedHamburgOsm) {
+            window.__cachedHamburgOsm = await safeFetchJson('./hamburg_osm.json', { cache: 'no-store' }, 30000);
+        }
+    } catch (e) {
+        return null;
+    }
+    const raw = window.__cachedHamburgOsm;
+    if (!raw || !Array.isArray(raw.elements) || raw.elements.length === 0) return null;
+
+    const filtered = [];
+    let roadCount = 0;
+    for (let i = 0; i < raw.elements.length; i++) {
+        const el = raw.elements[i];
+        if (!el) continue;
+        let inRadius = false;
+        if (Array.isArray(el.geometry) && el.geometry.length > 0) {
+            const first = el.geometry[0];
+            const mid = el.geometry[Math.floor(el.geometry.length / 2)];
+            const last = el.geometry[el.geometry.length - 1];
+            if (
+                haversineKm(tLat, tLon, first.lat, first.lon) <= rKm ||
+                haversineKm(tLat, tLon, mid.lat, mid.lon) <= rKm ||
+                haversineKm(tLat, tLon, last.lat, last.lon) <= rKm
+            ) {
+                inRadius = true;
+            }
+        } else if (el.lat !== undefined && el.lon !== undefined) {
+            inRadius = haversineKm(tLat, tLon, el.lat, el.lon) <= rKm;
+        }
+        if (inRadius) {
+            filtered.push(el);
+            if (el.tags && el.tags.highway) roadCount++;
+        }
+    }
+    if (roadCount < 3) return null;
+    return {
+        center: { lat: tLat, lon: tLon, radiusKm: rKm },
+        elements: filtered
+    };
 }
 
 function formatNominatimShortLabel(item) {
@@ -1069,18 +1119,21 @@ async function loadRegionFromServer() {
         if (infoEl) infoEl.innerText = statusText;
         showLoading(statusText);
 
-        let localData = null;
-        try {
-            localData = await safeFetchJson('/api/load-region', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ lat, lon, radiusKm })
-            }, 25000);
-        } catch (apiErr) {
-            localData = null;
+        const isLocalhost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+        let localApiData = null;
+        if (isLocalhost) {
+            try {
+                localApiData = await safeFetchJson('/api/load-region', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ lat, lon, radiusKm })
+                }, 20000);
+            } catch (apiErr) {
+                localApiData = null;
+            }
         }
 
-        if (localData && localData.ok) {
+        if (localApiData && localApiData.ok) {
             try { sessionStorage.setItem('hamburg_sim_load_map_now', '1'); } catch (e) {}
             showLoading(customAddressLabel
                 ? `✅ Hazır: ${customAddressLabel} (${radiusKm} km), harita yenileniyor...`
@@ -1089,16 +1142,20 @@ async function loadRegionFromServer() {
             return;
         }
 
-        // /api/load-region yanıt vermediyse sırayla 3 Overpass aynasını dene
-        const overpassData = await fetchOverpassWithMirrors(lat, lon, radiusKm);
+        // Önce yerel hamburg_osm.json içinden koordinata göre filtrele; hiç yol bulunamazsa Overpass aynalarına düş
+        let mapData = await loadLocalHamburgOsmFiltered(lat, lon, radiusKm);
+        if (!mapData) {
+            mapData = await fetchOverpassWithMirrors(lat, lon, radiusKm);
+        }
+
         if (typeof renderMap === 'function') {
             centerLat = Number(lat);
             centerLon = Number(lon);
-            renderMap(overpassData);
+            renderMap(mapData);
             if (typeof fetchHamburgSigns === 'function') fetchHamburgSigns().catch(() => {});
         }
         hideLoading();
-        closeStartLobby();
+        closeGameMenu();
         showWarning(customAddressLabel ? `✅ Harita yüklendi: ${customAddressLabel}` : '✅ Hamburg haritası yüklendi!');
     } catch (err) {
         hideLoading();
@@ -2092,6 +2149,9 @@ if (shouldLoadHeavyMapNow) {
 
 const clock = new THREE.Clock();
 let totalTime = 0;
+let mobileFpsFrames = 0;
+let mobileFpsElapsed = 0;
+let mobilePixelRatioDropped = false;
 let stopNodeCheckedId = null;
 let stoppedAtStopNode = false;
 let stoppedBeforeSignal = false;
@@ -3028,6 +3088,20 @@ function animate() {
         return;
     }
     totalTime += dt;
+
+    if (!mobilePixelRatioDropped && dt > 0 && (('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || /iPad|iPhone|iPod/i.test(navigator.userAgent))) {
+        mobileFpsFrames += 1;
+        mobileFpsElapsed += dt;
+        if (mobileFpsElapsed >= 1.5) {
+            const avgFps = mobileFpsFrames / mobileFpsElapsed;
+            if (avgFps < 28 && renderer.getPixelRatio() > 1.0) {
+                renderer.setPixelRatio(1.0);
+                mobilePixelRatioDropped = true;
+            }
+            mobileFpsFrames = 0;
+            mobileFpsElapsed = 0;
+        }
+    }
 
     clouds.forEach(c => { c.group.position.x += c.speed * dt; if (c.group.position.x > 580) c.group.position.x = -580; });
     roadsideCats.forEach(cat => {

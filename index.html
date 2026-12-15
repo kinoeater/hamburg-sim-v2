@@ -283,24 +283,30 @@
             pointer-events: none;
             white-space: nowrap;
         }
-        #start-lobby-overlay {
+        #game-menu-overlay {
             position: fixed;
             inset: 0;
-            background: rgba(8, 12, 18, 0.80);
+            width: 100vw;
+            height: 100dvh;
+            background: rgba(8, 12, 18, 0.84);
             backdrop-filter: blur(8px);
             -webkit-backdrop-filter: blur(8px);
-            z-index: 9000;
+            z-index: 9999;
             display: flex;
-            align-items: center;
+            align-items: flex-start;
             justify-content: center;
-            padding: 14px;
+            padding: 16px 16px calc(32px + env(safe-area-inset-bottom));
+            box-sizing: border-box;
             overflow-y: auto;
+        }
+        body.menu-open #mobile-controls,
+        body.menu-open #top-hud,
+        body.menu-open #bottom-right {
+            display: none !important;
         }
         .lobby-card {
             width: 100%;
             max-width: 540px;
-            max-height: 92vh;
-            overflow-y: auto;
             background: rgba(15, 23, 42, 0.94);
             border: 1px solid rgba(148, 163, 184, 0.28);
             border-radius: 16px;
@@ -310,6 +316,7 @@
             display: flex;
             flex-direction: column;
             gap: 12px;
+            margin: auto 0;
         }
         .lobby-header {
             display: flex;
@@ -409,6 +416,9 @@
                 transform: scale(0.8);
                 transform-origin: bottom right;
             }
+            #controls-guide {
+                display: none !important;
+            }
         }
     </style>
 </head>
@@ -422,11 +432,11 @@
         <button id="info-toggle-btn" onclick="toggleInfoPanel(); this.blur();">⚙️ Menü</button>
     </div>
 
-    <div id="start-lobby-overlay">
+    <div id="game-menu-overlay">
         <div class="lobby-card">
             <div class="lobby-header">
-                <div class="lobby-title">🚗 Hamburg StVO 3D Sürüş Simülatörü</div>
-                <button type="button" id="lobby-close-btn" onclick="closeStartLobby(); this.blur();">✕ Sürüşe Dön</button>
+                <div class="lobby-title">🚗 Hamburg StVO 3D</div>
+                <button type="button" id="lobby-close-btn" onclick="closeGameMenu(); this.blur();">✕ Sürüşe Dön</button>
             </div>
             <div id="info-text" style="display:none;">Harita ve StVO trafik levhaları yükleniyor...</div>
 
@@ -454,7 +464,7 @@
                         <option value="rechts_vor_links">⚠️ Rechts vor Links (Sağ Öncelik Pratiği)</option>
                         <option value="right_turn_scenario">↱ Kavşakta Sağa Dönüş (Bisiklet Yolu & Omuz Bakışı)</option>
                     </select>
-                    <button id="loadScenarioBtn" class="lobby-cta-btn" onclick="loadSelectedScenario(); this.blur();">🚀 Senaryoyu Başlat</button>
+                    <button id="loadScenarioBtn" class="lobby-cta-btn" onclick="loadSelectedScenario(); this.blur();">▶ Senaryoyu Başlat</button>
                 </div>
             </div>
 
