@@ -349,6 +349,24 @@ function createContactShadowMesh(w = 2.4, l = 4.8) {
 const carLeftBlinkers = [];
 const carRightBlinkers = [];
 
+function optimizeMobileGlbTextures(root) {
+    const isMobile = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (window.innerWidth <= 950) || /iPad|iPhone|iPod/i.test(navigator.userAgent);
+    if (!isMobile || !root) return;
+    root.traverse((ch) => {
+        if (!ch.isMesh || !ch.material) return;
+        const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+        mats.forEach((m) => {
+            ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'].forEach((k) => {
+                if (m[k]) {
+                    m[k].generateMipmaps = false;
+                    m[k].minFilter = THREE.LinearFilter;
+                    m[k].needsUpdate = true;
+                }
+            });
+        });
+    });
+}
+
 function loadCarModel(modelPath) {
     gltfLoader.load(modelPath, (gltf) => {
         while (car.children.length > 0) car.remove(car.children[0]);
@@ -370,6 +388,7 @@ function loadCarModel(modelPath) {
                 });
             }
         });
+        optimizeMobileGlbTextures(model);
         car.add(model);
         car.add(createContactShadowMesh(2.4, 4.8));
         carLeftBlinkers.length = 0;
@@ -403,21 +422,23 @@ function loadCarModel(modelPath) {
         try { localStorage.setItem('hamburg_sim_car_model', modelPath); } catch (e) {}
     }, undefined, () => {
         showWarning(`⚠️ ${modelPath} bulunamadı!`);
-        if (modelPath !== './models/1.glb' && car.children.length === 0) {
-            document.getElementById('car-model-select').value = './models/1.glb';
-            loadCarModel('./models/1.glb');
+        if (modelPath !== './models/2019_volvo_s60.glb' && car.children.length === 0) {
+            const sel = document.getElementById('car-model-select');
+            if (sel) sel.value = './models/2019_volvo_s60.glb';
+            loadCarModel('./models/2019_volvo_s60.glb');
         }
     });
 }
 
 function initCarAndBusModels() {
-    let saved = './models/1.glb';
+    let saved = './models/2019_volvo_s60.glb';
     try { const s = localStorage.getItem('hamburg_sim_car_model'); if (s) saved = s; } catch (e) {}
     const sel = document.getElementById('car-model-select');
     if (sel) {
-        sel.value = [...sel.options].some(o => o.value === saved) ? saved : './models/1.glb';
+        const hasSaved = [...sel.options].some(o => o.value === saved);
+        sel.value = hasSaved ? saved : (sel.options[0]?.value || './models/2019_volvo_s60.glb');
     }
-    loadCarModel(sel ? sel.value : './models/1.glb');
+    loadCarModel(sel ? sel.value : './models/2019_volvo_s60.glb');
 
     gltfLoader.load('./models/bus.glb', (gltf) => {
         const b = gltf.scene;

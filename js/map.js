@@ -4872,13 +4872,25 @@ function renderMap(elements) {
     if (typeof window.populateNavStreets === 'function') window.populateNavStreets();
 }
 
+async function safeParseJsonResponse(res) {
+    if (!res || !res.ok) return null;
+    const text = await res.text();
+    const trimmed = String(text || '').trim();
+    if (!trimmed || !(trimmed.startsWith('{') || trimmed.startsWith('['))) return null;
+    try {
+        return JSON.parse(trimmed);
+    } catch (e) {
+        return null;
+    }
+}
+
 async function fetchOSMData() {
     const regionId = (typeof getActiveRegionId === 'function') ? getActiveRegionId() : null;
     try {
         let res = regionId ? await fetch(`./regions/${regionId}_osm.json`, { cache: 'no-store' }) : null;
         if (!res || !res.ok) res = await fetch('./hamburg_osm.json', { cache: 'no-store' });
-        if (res.ok) {
-            const data = await res.json();
+        const data = await safeParseJsonResponse(res);
+        if (data) {
             window.preferredSpawnCoords = null;
             let customAddrInfo = null;
             try {
@@ -4945,8 +4957,8 @@ async function fetchHamburgSigns() {
     try {
         let res = regionId ? await fetch(`./regions/${regionId}_signs.json`, { cache: 'no-store' }) : null;
         if (!res || !res.ok) res = await fetch('./hamburg_signs.json', { cache: 'no-store' });
-        if (res.ok) {
-            const data = await res.json();
+        const data = await safeParseJsonResponse(res);
+        if (data) {
             let count = 0;
             const poleUsedCount = new Map(), seenSignOnPole = new Set(), poleMatrices = [];
             const placedNoEntryCoords = [];
@@ -5217,8 +5229,8 @@ async function fetchHamburgLights() {
     try {
         let res = regionId ? await fetch(`./regions/${regionId}_lights.json`, { cache: 'no-store' }) : null;
         if (!res || !res.ok) res = await fetch('./hamburg_lights.json', { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await safeParseJsonResponse(res);
+        if (!data) return;
         let added = 0;
 
         (data.features || []).forEach((feat, idx) => {
@@ -5276,8 +5288,8 @@ async function fetchHamburgTrees() {
     try {
         let res = regionId ? await fetch(`./regions/${regionId}_trees.json`, { cache: 'no-store' }) : null;
         if (!res || !res.ok) res = await fetch('./hamburg_trees.json', { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await safeParseJsonResponse(res);
+        if (!data) return;
         const validTrees = [];
 
         const junctionNodes = [];
@@ -5474,8 +5486,8 @@ async function fetchHamburgPois() {
     try {
         let res = regionId ? await fetch(`./regions/${regionId}_pois.json`, { cache: 'no-store' }) : null;
         if (!res || !res.ok) res = await fetch('./hamburg_pois.json', { cache: 'no-store' });
-        if (!res || !res.ok) return;
-        const data = await res.json();
+        const data = await safeParseJsonResponse(res);
+        if (!data) return;
         const pois = Array.isArray(data) ? data : (data.pois || []);
         clearPoiSprites();
 

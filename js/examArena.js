@@ -19,6 +19,7 @@ window.ExamArena = (function () {
         missingSignalReported: false,
         completed: false,
         examFailed: false,
+        graceTimer: 1.0,
         shakeTimer: 0,
         shakeX: 0,
         shakeY: 0,
@@ -392,14 +393,14 @@ window.ExamArena = (function () {
         const nRx = -Math.cos(nYaw), nRz = Math.sin(nYaw);
         const pFx = Math.sin(pYaw), pFz = Math.cos(pYaw);
 
-        for (const off of [-1.35, 0, 1.35]) {
+        for (const off of [-1.15, 0, 1.15]) {
             const cx = playerCar.position.x + pFx * off;
             const cz = playerCar.position.z + pFz * off;
             const dx = cx - npc.mesh.position.x;
             const dz = cz - npc.mesh.position.z;
             const localFwd = dx * nFx + dz * nFz;
             const localLat = dx * nRx + dz * nRz;
-            if (Math.abs(localFwd) < npcHalfL + 0.85 && Math.abs(localLat) < npcHalfW + 0.85) {
+            if (Math.abs(localFwd) < (npcHalfL - 0.22) + 0.63 && Math.abs(localLat) < (npcHalfW - 0.22) + 0.63) {
                 const dist = Math.hypot(playerCar.position.x - npc.mesh.position.x, playerCar.position.z - npc.mesh.position.z) || 1;
                 return {
                     nx: (playerCar.position.x - npc.mesh.position.x) / dist,
@@ -835,6 +836,7 @@ window.ExamArena = (function () {
         state.missingSignalReported = false;
         state.completed = false;
         state.examFailed = false;
+        state.graceTimer = 1.0;
         state.shakeTimer = 0;
         state.shakeX = 0;
         state.shakeY = 0;
@@ -980,6 +982,7 @@ window.ExamArena = (function () {
         }
 
         state.timer += dt;
+        if (state.graceTimer > 0) state.graceTimer = Math.max(0, state.graceTimer - dt);
 
         if (state.phase === 'RED' && state.timer >= 3.5) {
             state.phase = 'GREEN';
@@ -1205,46 +1208,48 @@ window.ExamArena = (function () {
             }
         });
 
-        // Fiziksel NPC Araç Çarpışma Kontrolü
-        for (let i = 0; i < state.npcs.length; i++) {
-            const npc = state.npcs[i];
-            const hit = checkNpcCarCollision(car, npc);
-            if (hit) {
-                state.examFailed = true;
-                state.shakeTimer = 0.45;
-                npc.halted = true;
-                npc.speed = 0;
-                car.position.x += hit.nx * 0.65;
-                car.position.z += hit.nz * 0.65;
-                if (typeof onStopImmediate === 'function') onStopImmediate();
-                const msg = '❌ Kaza! Bekleme noktasını (X) aştınız veya karşı araca yol vermediniz — Sınav Başarısız! (R ile yeniden başlat)';
-                setGuide(msg, '#ef4444');
-                if (showWarning) showWarning(msg);
-                if (reportViolation) reportViolation('critical', 'COLLISION', msg);
-                return;
+        // Fiziksel NPC Araç Çarpışma Kontrolü (1.0 sn başlangıç koruma süresi sonrası)
+        if (state.graceTimer <= 0) {
+            for (let i = 0; i < state.npcs.length; i++) {
+                const npc = state.npcs[i];
+                const hit = checkNpcCarCollision(car, npc);
+                if (hit) {
+                    state.examFailed = true;
+                    state.shakeTimer = 0.45;
+                    npc.halted = true;
+                    npc.speed = 0;
+                    car.position.x += hit.nx * 0.65;
+                    car.position.z += hit.nz * 0.65;
+                    if (typeof onStopImmediate === 'function') onStopImmediate();
+                    const msg = '❌ Kaza! Bekleme noktasını (X) aştınız veya karşı araca yol vermediniz — Sınav Başarısız! (R ile yeniden başlat)';
+                    setGuide(msg, '#ef4444');
+                    if (showWarning) showWarning(msg);
+                    if (reportViolation) reportViolation('critical', 'COLLISION', msg);
+                    return;
+                }
             }
-        }
 
-        // Fiziksel Yaya Çarpışma Kontrolü (mesafe < 2.2 m)
-        for (let i = 0; i < state.pedestrians.length; i++) {
-            const ped = state.pedestrians[i];
-            const distP = Math.hypot(car.position.x - ped.mesh.position.x, car.position.z - ped.mesh.position.z);
-            if (distP < 2.2) {
-                state.examFailed = true;
-                state.shakeTimer = 0.35;
-                if (typeof onStopImmediate === 'function') onStopImmediate();
-                ped.hitReact = true;
-                ped.hitTimer = 0;
-                const d = distP || 1;
-                ped.pushX = (ped.mesh.position.x - car.position.x) / d;
-                ped.pushZ = (ped.mesh.position.z - car.position.z) / d;
-                ped.bubble = attachComicSpeechBubble(ped.mesh);
-                ped.bubblePhase = 0;
-                const msg = '❌ Yayaya çarptınız (StVO § 9 Abs. 3) — Sınav Başarısız! (R ile yeniden başlat)';
-                setGuide(msg, '#ef4444');
-                if (showWarning) showWarning(msg);
-                if (reportViolation) reportViolation('critical', 'PEDESTRIAN_COLLISION', msg);
-                return;
+            // Fiziksel Yaya Çarpışma Kontrolü (mesafe < 1.98 m)
+            for (let i = 0; i < state.pedestrians.length; i++) {
+                const ped = state.pedestrians[i];
+                const distP = Math.hypot(car.position.x - ped.mesh.position.x, car.position.z - ped.mesh.position.z);
+                if (distP < 1.98) {
+                    state.examFailed = true;
+                    state.shakeTimer = 0.35;
+                    if (typeof onStopImmediate === 'function') onStopImmediate();
+                    ped.hitReact = true;
+                    ped.hitTimer = 0;
+                    const d = distP || 1;
+                    ped.pushX = (ped.mesh.position.x - car.position.x) / d;
+                    ped.pushZ = (ped.mesh.position.z - car.position.z) / d;
+                    ped.bubble = attachComicSpeechBubble(ped.mesh);
+                    ped.bubblePhase = 0;
+                    const msg = '❌ Yayaya çarptınız (StVO § 9 Abs. 3) — Sınav Başarısız! (R ile yeniden başlat)';
+                    setGuide(msg, '#ef4444');
+                    if (showWarning) showWarning(msg);
+                    if (reportViolation) reportViolation('critical', 'PEDESTRIAN_COLLISION', msg);
+                    return;
+                }
             }
         }
 

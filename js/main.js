@@ -151,7 +151,33 @@ function showWarning(msg) {
     warningTimer = setTimeout(() => { warningHudEl.style.display = 'none'; }, 3000);
 }
 
+function openStartLobby(fromMenu = false) {
+    const lobby = document.getElementById('start-lobby-overlay');
+    const closeBtn = document.getElementById('lobby-close-btn');
+    if (lobby) lobby.style.display = 'flex';
+    if (closeBtn) closeBtn.style.display = fromMenu ? 'inline-flex' : 'none';
+}
+window.openStartLobby = openStartLobby;
+
+function closeStartLobby() {
+    const lobby = document.getElementById('start-lobby-overlay');
+    if (lobby) lobby.style.display = 'none';
+}
+window.closeStartLobby = closeStartLobby;
+
 function toggleInfoPanel(forceOpen = null) {
+    const lobby = document.getElementById('start-lobby-overlay');
+    if (lobby) {
+        if (forceOpen === false) {
+            closeStartLobby();
+            return;
+        }
+        const isOpen = lobby.style.display !== 'none';
+        const shouldOpen = forceOpen !== null ? forceOpen : !isOpen;
+        if (shouldOpen) openStartLobby(true);
+        else closeStartLobby();
+        return;
+    }
     const panel = document.getElementById('info');
     const btn = document.getElementById('info-toggle-btn');
     if (!panel || !btn) return;
@@ -365,6 +391,7 @@ window.loadSelectedScenario = async function loadSelectedScenario() {
                 }
             });
             showWarning('🎯 Eğitim Kavşağı Yüklendi — StVO § 9 Abs. 3');
+            closeStartLobby();
             return;
         }
     }
@@ -700,6 +727,55 @@ function resetCar() {
 let isRegionLoading = false;
 let selectedAddressCoords = null;
 
+const OVERPASS_MIRRORS = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+];
+
+async function safeFetchJson(url, options = {}, timeoutMs = 25000) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+        const res = await fetch(url, { ...options, signal: controller ? controller.signal : undefined });
+        const text = await res.text();
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+        const trimmed = String(text || '').trim();
+        if (!trimmed || !(trimmed.startsWith('{') || trimmed.startsWith('['))) {
+            throw new Error('Sunucu geçerli JSON döndürmedi');
+        }
+        return JSON.parse(trimmed);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
+async function fetchOverpassWithMirrors(lat, lon, radiusKm) {
+    const radiusM = Math.max(250, Math.min(3500, Math.round(Number(radiusKm) * 1000) || 1000));
+    const ql = `[out:json][timeout:25];(way["highway"](around:${radiusM},${lat},${lon});way["building"](around:${radiusM},${lat},${lon}););out geom;`;
+    let lastErr = null;
+    for (const mirror of OVERPASS_MIRRORS) {
+        try {
+            const data = await safeFetchJson(mirror, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                body: `data=${encodeURIComponent(ql)}`
+            }, 25000);
+            if (data && Array.isArray(data.elements)) {
+                return {
+                    center: { lat: Number(lat), lon: Number(lon), radiusKm: Number(radiusKm) },
+                    elements: data.elements
+                };
+            }
+        } catch (err) {
+            lastErr = err;
+        }
+    }
+    throw lastErr || new Error('Tüm Overpass sunucuları meşgul');
+}
+
 function formatNominatimShortLabel(item) {
     if (!item) return '';
     const addr = item.address || {};
@@ -726,9 +802,7 @@ async function geocodeAddressPhoton(expandedQuery) {
         ? expandedQuery
         : `${expandedQuery} Hamburg`;
     const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=53.55&lon=10.00&limit=5`;
-    const res = await fetch(url, { headers: { Accept: 'application/json' } });
-    if (!res.ok) throw new Error(`Photon HTTP ${res.status}`);
-    const data = await res.json();
+    const data = await safeFetchJson(url, { headers: { Accept: 'application/json' } }, 25000);
     const features = Array.isArray(data?.features) ? data.features : [];
     const mapped = [];
     for (let i = 0; i < features.length; i++) {
@@ -769,13 +843,10 @@ async function geocodeAddressNominatim(rawQuery) {
     const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&countrycodes=de&viewbox=9.70,53.75,10.35,53.38&bounded=1&q=${encodeURIComponent(q)}`;
     let results = [];
     try {
-        const res = await fetch(url, { headers: { Accept: 'application/json' } });
-        if (res.ok) {
-            const data = await res.json();
-            results = Array.isArray(data)
-                ? data.slice(0, 5).map(item => ({ ...item, _provider: 'Nominatim' }))
-                : [];
-        }
+        const data = await safeFetchJson(url, { headers: { Accept: 'application/json' } }, 25000);
+        results = Array.isArray(data)
+            ? data.slice(0, 5).map(item => ({ ...item, _provider: 'Nominatim' }))
+            : [];
     } catch (e) {
         // Nominatim erişilemezse Photon yedeğine geç
     }
@@ -998,33 +1069,45 @@ async function loadRegionFromServer() {
         if (infoEl) infoEl.innerText = statusText;
         showLoading(statusText);
 
-        const res = await fetch('/api/load-region', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ lat, lon, radiusKm })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-            hideLoading();
-            const errTxt = data?.error || `HTTP ${res.status}`;
-            const fallbackMsg = `⚠️ Harita verisi indirilemedi (${errTxt}), sabit konum yükleniyor.`;
-            showWarning(fallbackMsg);
-            if (infoEl) infoEl.innerText = fallbackMsg;
-        } else {
+        let localData = null;
+        try {
+            localData = await safeFetchJson('/api/load-region', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ lat, lon, radiusKm })
+            }, 25000);
+        } catch (apiErr) {
+            localData = null;
+        }
+
+        if (localData && localData.ok) {
+            try { sessionStorage.setItem('hamburg_sim_load_map_now', '1'); } catch (e) {}
             showLoading(customAddressLabel
                 ? `✅ Hazır: ${customAddressLabel} (${radiusKm} km), harita yenileniyor...`
                 : '✅ Bölge hazır, harita yenileniyor...');
             setTimeout(() => location.reload(), 250);
             return;
         }
+
+        // /api/load-region yanıt vermediyse sırayla 3 Overpass aynasını dene
+        const overpassData = await fetchOverpassWithMirrors(lat, lon, radiusKm);
+        if (typeof renderMap === 'function') {
+            centerLat = Number(lat);
+            centerLon = Number(lon);
+            renderMap(overpassData);
+            if (typeof fetchHamburgSigns === 'function') fetchHamburgSigns().catch(() => {});
+        }
+        hideLoading();
+        closeStartLobby();
+        showWarning(customAddressLabel ? `✅ Harita yüklendi: ${customAddressLabel}` : '✅ Hamburg haritası yüklendi!');
     } catch (err) {
         hideLoading();
-        const errTxt = err?.message || 'Bağlantı/zaman aşımı';
-        const fallbackMsg = `⚠️ Harita verisi indirilemedi (${errTxt}), sabit konum yükleniyor.`;
+        const fallbackMsg = '⚠️ Harita sunucuları şu an meşgul veya yanıt vermiyor. Lütfen biraz sonra tekrar deneyin.';
         showWarning(fallbackMsg);
         if (infoEl) infoEl.innerText = fallbackMsg;
     } finally {
         isRegionLoading = false;
-        if (btn) { btn.disabled = false; btn.innerText = '🌍 Yükle'; }
+        if (btn) { btn.disabled = false; btn.innerText = '🌍 Haritayı Yükle ve Başla'; }
     }
 }
 
@@ -1350,8 +1433,9 @@ window.addEventListener('blur', () => {
     if (!mobileLayer) return;
 
     const isTouchDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (window.innerWidth <= 900);
-    if (isTouchDevice) {
+    if (isTouchDevice || /iPad|iPhone|iPod/i.test(navigator.userAgent)) {
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+        renderer.shadowMap.enabled = false;
     }
 
     function updateMobileVisibility(enabled) {
@@ -1973,17 +2057,38 @@ try {
     }
 } catch (e) {}
 initCarAndBusModels();
-fetchOSMData().then(() => fetchHamburgSigns()).finally(() => {
+let shouldLoadHeavyMapNow = false;
+try {
+    shouldLoadHeavyMapNow = sessionStorage.getItem('hamburg_sim_load_map_now') === '1';
+    if (shouldLoadHeavyMapNow) sessionStorage.removeItem('hamburg_sim_load_map_now');
+} catch (e) {}
+
+if (shouldLoadHeavyMapNow) {
+    closeStartLobby();
+    fetchOSMData().then(() => fetchHamburgSigns()).finally(() => {
+        hideLoading();
+    });
+} else {
     hideLoading();
-    try {
-        const persistedScenario = localStorage.getItem('hamburgSim_activeScenario') || sessionStorage.getItem('hamburg_sim_active_scenario');
-        if (persistedScenario === 'left_turn_oststeinbeker' && window.ExamArena) {
-            const sEl = document.getElementById('scenario-select');
-            if (sEl) sEl.value = 'left_turn_oststeinbeker';
-            window.loadSelectedScenario();
-        }
-    } catch (e) {}
-});
+    if (window.ExamArena) {
+        window.ExamArena.start({
+            onPlayerPlaced: (h) => {
+                speed = 0;
+                targetSpeed = 0;
+                camYaw = h;
+                prevCarX = car.position.x;
+                prevCarZ = car.position.z;
+                prevCarYaw = h;
+                setTurnIntent('straight');
+                if (followCamera) {
+                    camera.position.set(car.position.x - Math.sin(h) * 10, car.position.y + 4.5, car.position.z - Math.cos(h) * 10);
+                    camera.lookAt(car.position.x, car.position.y + 1.5, car.position.z);
+                }
+            }
+        });
+    }
+    openStartLobby(false);
+}
 
 const clock = new THREE.Clock();
 let totalTime = 0;
@@ -2917,7 +3022,7 @@ function isSignalRedNearNode(tn) {
 
 function animate() {
     requestAnimationFrame(animate);
-    const dt = Math.min(clock.getDelta(), 0.1);
+    const dt = Math.min(clock.getDelta(), 0.05);
     if (window.isSimulationPaused && window.isSimulationPaused()) {
         renderer.render(scene, camera);
         return;

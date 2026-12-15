@@ -283,6 +283,89 @@
             pointer-events: none;
             white-space: nowrap;
         }
+        #start-lobby-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(8, 12, 18, 0.80);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            z-index: 9000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 14px;
+            overflow-y: auto;
+        }
+        .lobby-card {
+            width: 100%;
+            max-width: 540px;
+            max-height: 92vh;
+            overflow-y: auto;
+            background: rgba(15, 23, 42, 0.94);
+            border: 1px solid rgba(148, 163, 184, 0.28);
+            border-radius: 16px;
+            padding: 16px;
+            color: #f8fafc;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .lobby-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .lobby-title {
+            font-size: 16px;
+            font-weight: 800;
+            color: #f8fafc;
+        }
+        #lobby-close-btn {
+            display: none;
+            padding: 6px 10px;
+            border-radius: 8px;
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            background: rgba(51, 65, 85, 0.85);
+            color: #f8fafc;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .lobby-tabs {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+        .lobby-tab-btn {
+            padding: 10px 8px;
+            border-radius: 10px;
+            border: 1.5px solid rgba(148, 163, 184, 0.28);
+            background: rgba(30, 41, 59, 0.85);
+            color: #cbd5e1;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .lobby-tab-btn.active {
+            background: rgba(2, 132, 199, 0.35);
+            border-color: #38bdf8;
+            color: #ffffff;
+        }
+        .lobby-cta-btn {
+            width: 100%;
+            padding: 11px 14px;
+            border-radius: 10px;
+            border: none;
+            background: #16a34a;
+            color: #ffffff;
+            font-size: 14px;
+            font-weight: 800;
+            cursor: pointer;
+            margin-top: 6px;
+        }
+        .lobby-cta-btn:hover { background: #15803d; }
         @media (max-width: 950px), (pointer: coarse) {
             #top-hud {
                 top: 6px !important;
@@ -336,25 +419,46 @@
     </div>
 
     <div id="info" class="collapsed">
-        <button id="info-toggle-btn" onclick="toggleInfoPanel(); this.blur();">⚙️ Menü ▼</button>
-        <div id="info-body">
-        <div id="info-text">Harita ve StVO trafik levhaları yükleniyor...</div>
-        <div id="editor-bar">
-            <details class="menu-section" open>
-                <summary>🎯 Sınav Senaryoları</summary>
-                <div id="scenario-box" style="margin-top:2px;">
-                    <select id="scenario-select" onchange="startScenario(this.value); this.blur();" style="width:100%; padding:5px; border-radius:5px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.2); font-size:12px; margin-bottom:6px;">
+        <button id="info-toggle-btn" onclick="toggleInfoPanel(); this.blur();">⚙️ Menü</button>
+    </div>
+
+    <div id="start-lobby-overlay">
+        <div class="lobby-card">
+            <div class="lobby-header">
+                <div class="lobby-title">🚗 Hamburg StVO 3D Sürüş Simülatörü</div>
+                <button type="button" id="lobby-close-btn" onclick="closeStartLobby(); this.blur();">✕ Sürüşe Dön</button>
+            </div>
+            <div id="info-text" style="display:none;">Harita ve StVO trafik levhaları yükleniyor...</div>
+
+            <div id="car-model-row" style="margin:0;">
+                <label for="car-model-select" style="font-size:12px; font-weight:700; color:#93c5fd;">🚘 1. Araç Seçimi:</label>
+                <select id="car-model-select" onchange="loadCarModel(this.value); this.blur();" style="flex:1; padding:6px 8px; border-radius:8px; background:#1e293b; color:#fff; border:1px solid rgba(148,163,184,0.3); font-size:13px;">
+                    <option value="./models/2019_volvo_s60.glb" data-rot-y="3.14159265" selected>2019 Volvo S60</option>
+                    <option value="./models/porsche_911_carrera_4s.glb">Porsche 911 Carrera 4s</option>
+                    <option value="./models/renault_9_broadway.glb">Renault 9 Broadway</option>
+                    <option value="./models/ford_mustang_1965.glb">Ford Mustang 1965</option>
+                    <option value="./models/2026_mercedes-benz_cla_sedan_ev.glb">2026 Mercedes-Benz CLA Sedan EV</option>
+                </select>
+            </div>
+
+            <div class="lobby-tabs">
+                <button type="button" id="tab-btn-scenario" class="lobby-tab-btn active">🎯 Sınav Senaryoları</button>
+                <button type="button" id="tab-btn-map" class="lobby-tab-btn">🗺️ Hamburg Haritası &amp; Rota</button>
+            </div>
+
+            <div id="tab-panel-scenario">
+                <div id="scenario-box">
+                    <select id="scenario-select" onchange="startScenario(this.value); this.blur();" style="width:100%; padding:8px; border-radius:8px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.25); font-size:13px;">
+                        <option value="left_turn_oststeinbeker">↰ Kavşakta Sola Dönüş (StVO § 9(1,3) — Eğitim Kavşağı)</option>
                         <option value="free_drive">🚗 Serbest Sürüş (Trafiksiz — Levha & Kural)</option>
                         <option value="rechts_vor_links">⚠️ Rechts vor Links (Sağ Öncelik Pratiği)</option>
-                        <option value="left_turn_oststeinbeker">↰ Kavşakta Sola Dönüş (StVO § 9(1,3) — Eğitim Kavşağı)</option>
                         <option value="right_turn_scenario">↱ Kavşakta Sağa Dönüş (Bisiklet Yolu & Omuz Bakışı)</option>
                     </select>
-                    <button id="loadScenarioBtn" onclick="loadSelectedScenario(); this.blur();" style="width:100%; padding:6px; border-radius:5px; background:#7c3aed; color:#fff; border:1px solid rgba(255,255,255,0.25); font-size:12px; font-weight:bold; cursor:pointer;">🚀 Senaryoyu Yükle</button>
+                    <button id="loadScenarioBtn" class="lobby-cta-btn" onclick="loadSelectedScenario(); this.blur();">🚀 Senaryoyu Başlat</button>
                 </div>
-            </details>
+            </div>
 
-            <details class="menu-section" open>
-                <summary>🗺️ Hamburg Haritası &amp; Rota Öğrenme</summary>
+            <div id="tab-panel-map" style="display:none;">
                 <div class="region-box">
                     <div style="font-size:12px; font-weight:bold; margin-bottom:5px; color:#93c5fd;">📍 Başlangıç Noktası</div>
                     <select id="region-preset" style="display:none;" onchange="applyRegionPreset(this.value); this.blur();">
@@ -379,24 +483,24 @@
                         <button type="button" class="region-grid-btn full-span" data-coords="custom_address">🔍 Özel Konum Gir</button>
                     </div>
                     <div id="addressInputRow" class="mode-row" style="display:none; margin-bottom:5px;">
-                        <input type="text" id="addressInput" placeholder="Adres gir (örn. Mönckebergstraße 7, 20095)" style="flex:1; padding:5px 8px; border-radius:6px; border:1px solid rgba(255,255,255,0.22); background:#1e293b; color:#fff; font-size:12px; min-width:0;">
+                        <input type="text" id="addressInput" placeholder="Adres gir (örn. Mönckebergstraße 7, 20095)" style="flex:1; padding:6px 8px; border-radius:6px; border:1px solid rgba(255,255,255,0.22); background:#1e293b; color:#fff; font-size:12px; min-width:0;">
                     </div>
                     <div id="addressSuggestions" style="display:none; flex-direction:column; gap:2px; margin-bottom:6px; max-height:130px; overflow-y:auto; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.45); border-radius:6px; padding:4px;"></div>
-                    <div class="mode-row">
-                        <select id="region-radius" style="width:76px;" onchange="this.blur();">
+                    <div class="mode-row" style="margin-top:4px;">
+                        <span style="font-size:12px; color:#cbd5e1;">Yarıçap:</span>
+                        <select id="region-radius" style="width:82px;" onchange="this.blur();">
                             <option value="0.6">0.6 km</option>
                             <option value="1.0" selected>1.0 km</option>
                             <option value="2.0">2.0 km</option>
                             <option value="3.0">3.0 km</option>
                             <option value="5.0">5.0 km</option>
                         </select>
-                        <button id="btn-load-region" class="editor-btn" style="flex:1;" onclick="loadRegionFromServer(); this.blur();">🌍 Yükle</button>
                     </div>
                     <input id="coord-lat" type="text" value="53.589691" placeholder="Lat" style="display:none;">
                     <input id="coord-lon" type="text" value="10.103539" placeholder="Lon" style="display:none;">
                 </div>
                 <div id="nav-box" style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.15);">
-                    <div style="font-size:12px; font-weight:bold; margin-bottom:5px; color:#38bdf8;">🧭 Rota Öğrenme (Varış Noktası)</div>
+                    <div style="font-size:12px; font-weight:bold; margin-bottom:5px; color:#38bdf8;">🧭 Rota Öğrenme (İsteğe Bağlı Varış Noktası)</div>
                     <select id="nav-dest-select" onchange="onNavDestSelectChange(this.value); this.blur();" style="width:100%; padding:5px; border-radius:5px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.2); font-size:12px; margin-bottom:5px;">
                         <option value="">🏁 Varış Noktası Seç (≤ 2 km)...</option>
                         <option value="custom_dest">🔍 Özel Varış Adresi Gir...</option>
@@ -405,42 +509,33 @@
                         <input type="text" id="destAddressInput" placeholder="Varış adresi gir (en fazla 2 km)" style="width:100%; box-sizing:border-box; padding:5px 8px; border-radius:6px; border:1px solid rgba(255,255,255,0.22); background:#1e293b; color:#fff; font-size:12px;">
                     </div>
                     <div id="destAddressSuggestions" style="display:none; flex-direction:column; gap:2px; margin-bottom:5px; max-height:110px; overflow-y:auto; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.45); border-radius:6px; padding:4px;"></div>
-                    <div style="font-size:10px; color:#94a3b8; margin-bottom:5px;">ℹ️ Yalnızca başlangıç noktasına en fazla 2 km çapındaki yerler seçilebilir.</div>
-                    <div style="display:flex; gap:5px;">
-                        <button onclick="startNavToSelectedStreet(); this.blur();" style="flex:1; padding:5px; border-radius:5px; background:#0284c7; color:#fff; border:none; font-size:12px; cursor:pointer;">Rotayı Başlat</button>
-                        <button onclick="clearNavigation(); this.blur();" style="padding:5px 8px; border-radius:5px; background:#475569; color:#fff; border:none; font-size:12px; cursor:pointer;">İptal</button>
+                    <div style="display:flex; gap:5px; margin-bottom:6px;">
+                        <button type="button" onclick="startNavToSelectedStreet(); this.blur();" style="flex:1; padding:5px; border-radius:5px; background:#0284c7; color:#fff; border:none; font-size:12px; cursor:pointer;">Rotayı Başlat</button>
+                        <button type="button" onclick="clearNavigation(); this.blur();" style="padding:5px 8px; border-radius:5px; background:#475569; color:#fff; border:none; font-size:12px; cursor:pointer;">İptal</button>
                     </div>
                 </div>
-            </details>
+                <button id="btn-load-region" class="lobby-cta-btn" onclick="loadRegionFromServer(); this.blur();">🌍 Haritayı Yükle ve Başla</button>
+            </div>
+
+            <div id="car-radio-box" style="margin-top:2px;">
+                <button id="btn-radio-toggle" onclick="toggleCarRadio(); this.blur();">📻 Radyo: Kapalı (M)</button>
+                <button id="btn-radio-next" onclick="nextRadioTrack(); this.blur();" title="Sonraki parça">⏭️</button>
+                <input id="radio-volume" type="range" min="0" max="1" step="0.05" value="0.45" oninput="setRadioVolume(this.value)" title="Ses">
+                <label id="btn-radio-file" title="Bilgisayardan MP3 seç">
+                    📂
+                    <input type="file" accept="audio/*" style="display:none;" onchange="loadLocalRadioFile(this)">
+                </label>
+            </div>
 
             <details class="menu-section">
-                <summary>🚘 Araç, Radyo &amp; Kısayollar</summary>
-                <div id="car-model-row">
-                    <label for="car-model-select">🚘 Araç:</label>
-                    <select id="car-model-select" onchange="loadCarModel(this.value); this.blur();">
-                        <option value="./models/porsche_911_carrera_4s.glb">Porsche 911 Carrera 4s</option>
-                        <option value="./models/renault_9_broadway.glb">Renault 9 Broadway</option>
-                        <option value="./models/ford_mustang_1965.glb">Ford Mustang 1965</option>
-                        <option value="./models/2026_mercedes-benz_cla_sedan_ev.glb">2026 Mercedes-Benz CLA Sedan EV</option>
-                        <option value="./models/2019_volvo_s60.glb" data-rot-y="3.14159265">2019 Volvo S60</option>
-                    </select>
-                </div>
-                <div id="car-radio-box">
-                    <button id="btn-radio-toggle" onclick="toggleCarRadio(); this.blur();">📻 Radyo: Kapalı (M)</button>
-                    <button id="btn-radio-next" onclick="nextRadioTrack(); this.blur();" title="Sonraki parça">⏭️</button>
-                    <input id="radio-volume" type="range" min="0" max="1" step="0.05" value="0.45" oninput="setRadioVolume(this.value)" title="Ses">
-                    <label id="btn-radio-file" title="Bilgisayardan MP3 seç">
-                        📂
-                        <input type="file" accept="audio/*" style="display:none;" onchange="loadLocalRadioFile(this)">
-                    </label>
-                </div>
-                <div style="margin-top:8px; display:flex; align-items:center; justify-content:space-between; padding:6px 8px; background:rgba(30,41,59,0.8); border:1px solid rgba(148,163,184,0.22); border-radius:6px; font-size:12px; color:#e2e8f0;">
+                <summary>⌨️ / 📱 Kontroller</summary>
+                <div style="margin-bottom:6px; display:flex; align-items:center; justify-content:space-between; padding:6px 8px; background:rgba(30,41,59,0.8); border:1px solid rgba(148,163,184,0.22); border-radius:6px; font-size:12px; color:#e2e8f0;">
                     <label for="toggle-mobile-controls" style="cursor:pointer; display:flex; align-items:center; gap:6px; width:100%;">
                         <input type="checkbox" id="toggle-mobile-controls">
                         <span>📱 Dokunmatik Kontroller</span>
                     </label>
                 </div>
-                <div id="controls-guide" style="margin-top:8px; padding:8px; background:rgba(30,41,59,0.8); border:1px solid rgba(148,163,184,0.22); border-radius:6px; font-size:11px; color:#cbd5e1;">
+                <div id="controls-guide" style="padding:8px; background:rgba(30,41,59,0.8); border:1px solid rgba(148,163,184,0.22); border-radius:6px; font-size:11px; color:#cbd5e1;">
                     <div style="font-weight:700; color:#93c5fd; margin-bottom:5px;">⌨️ Tuş Kontrolleri</div>
                     <div style="display:grid; grid-template-columns:auto 1fr; gap:3px 8px; line-height:1.35;">
                         <b style="color:#f8fafc;">W / ↑</b><span>İleri (Gaz)</span>
@@ -520,41 +615,58 @@
                 </div>
             </div>
         </div>
-        </div>
-        <script>
-            (function () {
-                const grid = document.getElementById('region-btn-grid');
-                const presetSel = document.getElementById('region-preset');
-                const addrRow = document.getElementById('addressInputRow');
-                const addrInput = document.getElementById('addressInput');
-                const latEl = document.getElementById('coord-lat');
-                const lonEl = document.getElementById('coord-lon');
-                if (!grid || !presetSel) return;
-                grid.addEventListener('click', (e) => {
-                    const btn = e.target.closest('.region-grid-btn');
-                    if (!btn) return;
-                    const coords = btn.getAttribute('data-coords') || '';
-                    grid.querySelectorAll('.region-grid-btn').forEach(b => b.classList.remove('active'));
-                    btn.classList.add('active');
-                    presetSel.value = coords;
-                    if (coords === 'custom_address') {
-                        if (addrRow) addrRow.style.display = 'flex';
-                        presetSel.dispatchEvent(new Event('change'));
-                        if (addrInput) addrInput.focus();
-                    } else {
-                        if (addrRow) addrRow.style.display = 'none';
-                        const parts = coords.split(',');
-                        if (parts.length === 2) {
-                            if (latEl) latEl.value = parts[0].trim();
-                            if (lonEl) lonEl.value = parts[1].trim();
-                        }
-                        presetSel.dispatchEvent(new Event('change'));
-                    }
-                    btn.blur();
-                });
-            })();
-        </script>
     </div>
+    <script>
+        (function () {
+            const tabScen = document.getElementById('tab-btn-scenario');
+            const tabMap = document.getElementById('tab-btn-map');
+            const panelScen = document.getElementById('tab-panel-scenario');
+            const panelMap = document.getElementById('tab-panel-map');
+            if (tabScen && tabMap && panelScen && panelMap) {
+                tabScen.addEventListener('click', () => {
+                    tabScen.classList.add('active');
+                    tabMap.classList.remove('active');
+                    panelScen.style.display = 'block';
+                    panelMap.style.display = 'none';
+                });
+                tabMap.addEventListener('click', () => {
+                    tabMap.classList.add('active');
+                    tabScen.classList.remove('active');
+                    panelMap.style.display = 'block';
+                    panelScen.style.display = 'none';
+                });
+            }
+            const grid = document.getElementById('region-btn-grid');
+            const presetSel = document.getElementById('region-preset');
+            const addrRow = document.getElementById('addressInputRow');
+            const addrInput = document.getElementById('addressInput');
+            const latEl = document.getElementById('coord-lat');
+            const lonEl = document.getElementById('coord-lon');
+            if (!grid || !presetSel) return;
+            grid.addEventListener('click', (e) => {
+                const btn = e.target.closest('.region-grid-btn');
+                if (!btn) return;
+                const coords = btn.getAttribute('data-coords') || '';
+                grid.querySelectorAll('.region-grid-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                presetSel.value = coords;
+                if (coords === 'custom_address') {
+                    if (addrRow) addrRow.style.display = 'flex';
+                    presetSel.dispatchEvent(new Event('change'));
+                    if (addrInput) addrInput.focus();
+                } else {
+                    if (addrRow) addrRow.style.display = 'none';
+                    const parts = coords.split(',');
+                    if (parts.length === 2) {
+                        if (latEl) latEl.value = parts[0].trim();
+                        if (lonEl) lonEl.value = parts[1].trim();
+                    }
+                    presetSel.dispatchEvent(new Event('change'));
+                }
+                btn.blur();
+            });
+        })();
+    </script>
 
     <div id="top-hud">
         <div id="street-row">
