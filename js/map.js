@@ -2123,6 +2123,11 @@ function createBrandLabel(text, x, y, z, rotY = 0, maxWallLen = 14) {
 
 // Harita Oluşturma
 function renderMap(elements) {
+    if (elements && !Array.isArray(elements) && elements.center && elements.center.lat && elements.center.lon) {
+        centerLat = elements.center.lat;
+        centerLon = elements.center.lon;
+    }
+    elements = Array.isArray(elements) ? elements : (Array.isArray(elements?.elements) ? elements.elements : []);
     buildingGrid.clear();
     clearPoiSprites();
     window.navLandmarks.length = 0;

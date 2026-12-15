@@ -810,12 +810,13 @@ async function loadLocalHamburgOsmFiltered(lat, lon, radiusKm) {
         return null;
     }
     const raw = window.__cachedHamburgOsm;
-    if (!raw || !Array.isArray(raw.elements) || raw.elements.length === 0) return null;
+    const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.elements) ? raw.elements : []);
+    if (list.length === 0) return null;
 
     const filtered = [];
     let roadCount = 0;
-    for (let i = 0; i < raw.elements.length; i++) {
-        const el = raw.elements[i];
+    for (let i = 0; i < list.length; i++) {
+        const el = list[i];
         if (!el) continue;
         let inRadius = false;
         if (Array.isArray(el.geometry) && el.geometry.length > 0) {
@@ -1150,10 +1151,17 @@ async function loadRegionFromServer() {
         if (window.ExamArena && window.ExamArena.active) {
             window.ExamArena.stop();
         }
+        const elementsList = Array.isArray(mapData) ? mapData : (Array.isArray(mapData?.elements) ? mapData.elements : []);
+        if (elementsList.length === 0) {
+            throw new Error('Seçilen bölgede yol verisi bulunamadı');
+        }
         if (typeof renderMap === 'function') {
             centerLat = Number(lat);
             centerLon = Number(lon);
-            renderMap(mapData);
+            renderMap(elementsList);
+            if (typeof initialSpawn !== 'undefined' && initialSpawn && initialSpawn.edge && typeof updateRoadHUD === 'function') {
+                updateRoadHUD(initialSpawn.edge);
+            }
             if (typeof fetchHamburgSigns === 'function') fetchHamburgSigns().catch(() => {});
             if (typeof fetchHamburgLights === 'function') fetchHamburgLights().catch(() => {});
             if (typeof fetchHamburgTrees === 'function') fetchHamburgTrees().catch(() => {});
