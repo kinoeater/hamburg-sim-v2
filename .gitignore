@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+venv/
+
+# Environment variables & secrets
+.env
+*.pem
+
+# Build outputs & logs
+dist/
+build/
+*.log
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Backup files
+*.bak
+
+__pycache__/
+*.pyc
+cache/
+
+*.pbf
+.DS_Store
+node_modules/
+
+*.pbf
+venv/
+.venv/
+__pycache__/
+.DS_Store
+node_modules/

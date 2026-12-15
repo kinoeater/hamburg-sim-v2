@@ -1,0 +1,5089 @@
+// --- SAHNE KURULUMU, SÜRÜŞ FİZİĞİ, HUD, EDİTÖR VE ANİMASYON DÖNGÜSÜ ---
+window.SIM_CONFIG = { enableFreeTraffic: false };
+const isFreeTrafficEnabled = () => (!window.SIM_CONFIG || window.SIM_CONFIG.enableFreeTraffic !== false);
+
+function showLoading(msg) {
+    document.getElementById('loading-text').innerText = msg;
+    document.getElementById('loading-overlay').style.display = 'flex';
+}
+function hideLoading() {
+    document.getElementById('loading-overlay').style.display = 'none';
+}
+
+// 1. Sahne, Kamera ve Renderer
+const scene = new THREE.Scene();
+scene.background = (() => {
+    const c = document.createElement('canvas'); c.width = 4; c.height = 256;
+    const ctx = c.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#4a90d9');
+    grad.addColorStop(0.55, '#9cc9ef');
+    grad.addColorStop(1, '#cfe2f3');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 4, 256);
+    return new THREE.CanvasTexture(c);
+})();
+scene.fog = new THREE.Fog(0xcfe2f3, 95, 360);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 1400);
+camera.position.set(0, 150, 200);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+scene.add(new THREE.AmbientLight(0xfff9ee, 0.44));
+const dirLight = new THREE.DirectionalLight(0xfff4d6, 0.65);
+dirLight.position.set(280, 380, -320);
+scene.add(dirLight);
+scene.add(new THREE.HemisphereLight(0x87cefa, 0x5c7a52, 0.30));
+
+// Güneş & Bulutlar
+(function initSun() {
+    const sunPos = new THREE.Vector3(360, 240, -520);
+    const sunCore = new THREE.Mesh(new THREE.SphereGeometry(26, 16, 16), new THREE.MeshBasicMaterial({ color: 0xfff7b8, fog: false }));
+    sunCore.position.copy(sunPos);
+    scene.add(sunCore);
+
+    const glowCanvas = document.createElement('canvas'); glowCanvas.width = 128; glowCanvas.height = 128;
+    const gCtx = glowCanvas.getContext('2d');
+    const grad = gCtx.createRadialGradient(64, 64, 8, 64, 64, 64);
+    grad.addColorStop(0, 'rgba(255, 248, 196, 0.95)');
+    grad.addColorStop(0.35, 'rgba(255, 232, 130, 0.45)');
+    grad.addColorStop(1, 'rgba(255, 232, 130, 0)');
+    gCtx.fillStyle = grad; gCtx.fillRect(0, 0, 128, 128);
+
+    const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(glowCanvas), transparent: true, fog: false, depthWrite: false }));
+    sunGlow.position.copy(sunPos); sunGlow.scale.set(170, 170, 1);
+    scene.add(sunGlow);
+})();
+
+const clouds = [];
+const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x222830, fog: false });
+const puffGeo = new THREE.DodecahedronGeometry(1, 0);
+for (let i = 0; i < 16; i++) {
+    const cloud = new THREE.Group();
+    const puffCount = 3 + (i % 2);
+    for (let j = 0; j < puffCount; j++) {
+        const puff = new THREE.Mesh(puffGeo, cloudMat);
+        const s = 6 + ((i * 7 + j * 5) % 6);
+        puff.scale.set(s * 1.4, s * 0.65, s * 1.05);
+        puff.position.set((j - (puffCount - 1) / 2) * 8.5, (j % 2) * 1.8, ((j * 3) % 4) - 2);
+        cloud.add(puff);
+    }
+    cloud.position.set(-520 + (i * 67) % 1040, 72 + (i * 9) % 38, -480 + (i * 137) % 960);
+    scene.add(cloud);
+    clouds.push({ group: cloud, speed: 1.6 + (i % 4) * 0.55 });
+}
+
+const plane = new THREE.Mesh(new THREE.PlaneGeometry(5000, 5000), new THREE.MeshLambertMaterial({ color: 0x678556 }));
+plane.rotation.x = -Math.PI / 2;
+scene.add(plane);
+
+const car = new THREE.Group();
+car.rotation.order = 'YXZ';
+scene.add(car);
+
+// 2. Sürüş Durumu & HUD
+let currentFromId = null, currentToId = null, initialSpawn = null, currentEdge = null;
+let edgeLength = 1, edgeDist = 0, currentLimitKmh = 30, currentIsOneway = false;
+let speed = 0, targetSpeed = 0, turnIntent = 'straight', laneIndexFromRight = 0, forceLeftPass = false;
+let currentLatOffset = 0;
+let inAccelLane = false;
+let onAuxAccelLane = false;
+let activeTurnAnim = null, followCamera = true, camYaw = null, hazardLights = false, warningTimer = null;
+const freeCamKeys = new Set();
+const heldDriveKeys = new Set();
+let turnSignal = null; // 'left' | 'right' | null
+let shoulderLookHold = 0; // -1: sol, +1: sağ, 0: düz
+let shoulderLookMinTimer = 0;
+let shoulderLookAngle = 0;
+let lastCollisionWarnTime = 0;
+let lastLaneArrowWarnTime = 0, lastLaneArrowWarnMsg = '', lastMandatoryViolationEdge = null;
+let trafficEnabled = isFreeTrafficEnabled();
+let isReverseKeyHeld = false;
+let wasInRoundabout = false;
+let roundaboutEnteredTime = 0;
+let lastRoundaboutEntryHadSignal = false;
+let lastRoundaboutExitHadRightSignal = false;
+
+window.turnDebugLog = [];
+let prevCarX = null, prevCarZ = null, prevCarYaw = null, lastJumpLogTime = -1;
+
+function logTurnEvent(ev, data = {}) {
+    const tVal = (typeof totalTime === 'number') ? +totalTime.toFixed(2) : 0;
+    window.turnDebugLog.push({ t: tVal, ev, data });
+    if (window.turnDebugLog.length > 120) window.turnDebugLog.shift();
+}
+
+window.dumpTurnLog = () => {
+    const json = JSON.stringify(window.turnDebugLog);
+    console.log('TURN_DEBUG_LOG:', json);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(json).catch(() => {});
+    }
+    if (typeof showWarning === 'function') {
+        showWarning('📋 Turn log kopyalandı (' + window.turnDebugLog.length + ' kayıt)');
+    }
+    return json;
+};
+
+const turnHudEl = document.getElementById('turn-hud');
+const streetHudEl = document.getElementById('street-hud');
+const onewayBadgeEl = document.getElementById('oneway-badge');
+const priorityHudEl = document.getElementById('priority-hud');
+const busHudEl = document.getElementById('bus-hud');
+const catHudEl = document.getElementById('cat-hud');
+const zebraHudEl = document.getElementById('zebra-hud');
+const warningHudEl = document.getElementById('warning-hud');
+const speedSignEl = document.getElementById('speed-sign');
+const zoneTagEl = document.getElementById('zone-tag');
+const hudEl = document.getElementById('hud');
+
+function showWarning(msg) {
+    warningHudEl.innerText = msg;
+    warningHudEl.style.display = 'block';
+    clearTimeout(warningTimer);
+    warningTimer = setTimeout(() => { warningHudEl.style.display = 'none'; }, 3000);
+}
+
+function toggleInfoPanel(forceOpen = null) {
+    const panel = document.getElementById('info');
+    const btn = document.getElementById('info-toggle-btn');
+    if (!panel || !btn) return;
+    const shouldOpen = forceOpen !== null ? forceOpen : panel.classList.contains('collapsed');
+    panel.classList.toggle('collapsed', !shouldOpen);
+    btn.innerText = shouldOpen ? '⚙️ Menü ▲' : '⚙️ Menü ▼';
+}
+
+// --- ARAÇ RADYOSU / MÜZİK ÇALAR ---
+const RADIO_PLAYLIST = [
+    { title: 'Ferdi Tayfur', src: './audio/ferdi.mp3' }
+    // İstersen virgül koyup yeni parçalar ekleyebilirsin:
+    // , { title: 'Parça 2', src: './audio/parca2.mp3' }
+];
+let radioIdx = 0;
+let radioAudio = new Audio();
+radioAudio.loop = true;
+radioAudio.volume = 0.45;
+let radioPlaying = false;
+
+function updateRadioUI() {
+    const btn = document.getElementById('btn-radio-toggle');
+    if (!btn) return;
+    const track = RADIO_PLAYLIST[radioIdx];
+    const name = track ? track.title : 'Radyo';
+    btn.innerText = radioPlaying ? `🔊 ${name} (M)` : `📻 Radyo: Kapalı (M)`;
+}
+
+function toggleCarRadio() {
+    if (!RADIO_PLAYLIST.length) return;
+    if (!radioPlaying) {
+        const track = RADIO_PLAYLIST[radioIdx];
+        if (!radioAudio.src || !radioAudio.src.includes(encodeURI(track.src.replace('./', '')))) {
+            radioAudio.src = track.src;
+        }
+        radioAudio.play().then(() => {
+            radioPlaying = true;
+            updateRadioUI();
+            showWarning(`📻 Çalıyor: ${track.title}`);
+        }).catch(() => {
+            showWarning('⚠️ Ses dosyası bulunamadı (audio/ferdi.mp3 kontrol et)');
+        });
+    } else {
+        radioAudio.pause();
+        radioPlaying = false;
+        updateRadioUI();
+        showWarning('🔇 Radyo kapatıldı');
+    }
+}
+
+function nextRadioTrack() {
+    if (!RADIO_PLAYLIST.length) return;
+    radioIdx = (radioIdx + 1) % RADIO_PLAYLIST.length;
+    radioAudio.src = RADIO_PLAYLIST[radioIdx].src;
+    if (radioPlaying) {
+        radioAudio.play().catch(() => {});
+        showWarning(`📻 Çalıyor: ${RADIO_PLAYLIST[radioIdx].title}`);
+    }
+    updateRadioUI();
+}
+
+function setRadioVolume(val) {
+    radioAudio.volume = Math.max(0, Math.min(1, parseFloat(val) || 0));
+}
+
+function loadLocalRadioFile(input) {
+    const file = input && input.files && input.files[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const cleanName = file.name.replace(/\.[^/.]+$/, '').slice(0, 18);
+    RADIO_PLAYLIST.push({ title: cleanName, src: url });
+    radioIdx = RADIO_PLAYLIST.length - 1;
+    radioAudio.src = url;
+    radioAudio.play().then(() => {
+        radioPlaying = true;
+        updateRadioUI();
+        showWarning(`📻 Çalıyor: ${cleanName}`);
+    }).catch(() => {});
+}
+
+function syncTrafficVisibility() {
+    if (typeof trafficCars === 'undefined') return;
+    const allowFree = isFreeTrafficEnabled();
+    trafficCars.forEach(tc => {
+        if (!tc.group) return;
+        const hasValidNode = !!(tc.edge && tc.fromId && tc.toId && typeof roadGraph !== 'undefined' && roadGraph.has(tc.fromId) && roadGraph.has(tc.toId));
+        tc.group.visible = !!(allowFree && trafficEnabled && hasValidNode);
+    });
+}
+
+function setTrafficEnabled(enabled) {
+    trafficEnabled = isFreeTrafficEnabled() ? !!enabled : false;
+    const btn = document.getElementById('btn-traffic-toggle');
+    if (btn) btn.innerText = trafficEnabled ? '🚦 Trafik: Kapalı (Yalnızca Özel Senaryolarda)' : '🛣️ Boş Yol Modu (Trafiksiz)';
+    syncTrafficVisibility();
+}
+
+function toggleTrafficMode() {
+    setTrafficEnabled(!trafficEnabled);
+    showWarning(trafficEnabled ? '🚦 NPC Trafik açıldı' : '🛣️ Trafiksiz Rota Öğrenme Modu aktif');
+}
+
+const SCENARIO_CONFIGS = {
+    free_drive: {
+        id: 'free_drive',
+        title: 'Serbest Sürüş (Trafiksiz — Levha & Kural)',
+        enableTraffic: false
+    },
+    left_turn_oststeinbeker: {
+        id: 'left_turn_oststeinbeker',
+        title: 'Oststeinbeker Weg → Glinder Straße (StVO § 9 Abs. 3)',
+        lat: 53.542649,
+        lon: 10.152261,
+        radiusKm: 0.35,
+        approachStreet: 'Oststeinbeker Weg',
+        oncomingStreet: 'Willinghusener Weg',
+        targetLeftStreet: 'Glinder Straße'
+    },
+    rechts_vor_links: {
+        id: 'rechts_vor_links',
+        title: 'Rechts vor Links (Sağ Öncelik Pratiği)',
+        comingSoon: true,
+        message: 'ℹ️ Rechts vor Links senaryosu yakında eklenecek.'
+    },
+    right_turn_scenario: {
+        id: 'right_turn_scenario',
+        title: 'Kavşakta Sağa Dönüş (Bisiklet Yolu & Omuz Bakışı)',
+        comingSoon: true,
+        message: 'ℹ️ Sağa dönüş senaryosu yakında eklenecek.'
+    }
+};
+window.SCENARIO_CONFIGS = SCENARIO_CONFIGS;
+
+function startScenario(scenarioId) {
+    try { sessionStorage.setItem('hamburg_sim_scenario', scenarioId || 'free_drive'); } catch (e) {}
+    const cfg = SCENARIO_CONFIGS[scenarioId] || SCENARIO_CONFIGS.free_drive;
+    if (cfg.comingSoon) {
+        const infoEl = document.getElementById('info-text');
+        if (infoEl) infoEl.innerText = cfg.message;
+        showWarning(cfg.message);
+        return;
+    }
+    if (cfg.id === 'free_drive') {
+        if (window.ExamArena && window.ExamArena.active) {
+            window.ExamArena.stop();
+        }
+        if (window.PilotLeftTurnScenario && window.PilotLeftTurnScenario.active) {
+            window.PilotLeftTurnScenario.stop();
+        }
+        if (window.LeftTurnScenario && window.LeftTurnScenario.active) {
+            window.LeftTurnScenario.stop();
+        }
+        try { sessionStorage.removeItem('hamburg_sim_active_scenario'); } catch (e) {}
+        try { localStorage.removeItem('hamburgSim_activeScenario'); } catch (e) {}
+        setTrafficEnabled(false);
+        showWarning('🚗 Serbest Sürüş (Trafiksiz — Levha & Kural)');
+    }
+}
+
+window.loadSelectedScenario = async function loadSelectedScenario() {
+    const sel = document.getElementById('scenario-select');
+    const scenarioId = sel ? sel.value : 'free_drive';
+    const cfg = SCENARIO_CONFIGS[scenarioId] || SCENARIO_CONFIGS.free_drive;
+    try { sessionStorage.setItem('hamburg_sim_scenario', cfg.id); } catch (e) {}
+
+    if (cfg.comingSoon) {
+        const infoEl = document.getElementById('info-text');
+        if (infoEl) infoEl.innerText = cfg.message;
+        showWarning(cfg.message);
+        return;
+    }
+
+    if (cfg.id === 'free_drive') {
+        if (window.ExamArena && window.ExamArena.active) {
+            window.ExamArena.stop();
+        }
+        if (window.PilotLeftTurnScenario && window.PilotLeftTurnScenario.active) {
+            window.PilotLeftTurnScenario.stop();
+        }
+        if (window.LeftTurnScenario && window.LeftTurnScenario.active) {
+            window.LeftTurnScenario.stop();
+        }
+        try { sessionStorage.removeItem('hamburg_sim_active_scenario'); } catch (e) {}
+        try { localStorage.removeItem('hamburgSim_activeScenario'); } catch (e) {}
+        setTrafficEnabled(false);
+        showWarning('🚗 Serbest Sürüş (Trafiksiz — Levha & Kural)');
+        return;
+    }
+
+    if (cfg.id === 'left_turn_oststeinbeker') {
+        if (window.PilotLeftTurnScenario && window.PilotLeftTurnScenario.active) {
+            window.PilotLeftTurnScenario.stop();
+        }
+        setTrafficEnabled(false);
+        try { sessionStorage.setItem('hamburg_sim_active_scenario', cfg.id); } catch (e) {}
+        try { localStorage.setItem('hamburgSim_activeScenario', cfg.id); } catch (e) {}
+        if (window.ExamArena) {
+            window.ExamArena.start({
+                onPlayerPlaced: (h) => {
+                    speed = 0;
+                    targetSpeed = 0;
+                    camYaw = h;
+                    prevCarX = car.position.x;
+                    prevCarZ = car.position.z;
+                    prevCarYaw = h;
+                    setTurnIntent('straight');
+                    if (followCamera) {
+                        camera.position.set(car.position.x - Math.sin(h) * 10, car.position.y + 4.5, car.position.z - Math.cos(h) * 10);
+                        camera.lookAt(car.position.x, car.position.y + 1.5, car.position.z);
+                    }
+                }
+            });
+            showWarning('🎯 Eğitim Kavşağı Yüklendi — StVO § 9 Abs. 3');
+            return;
+        }
+    }
+
+    if (false && cfg.id === 'left_turn_oststeinbeker') {
+        const curLat = typeof centerLat === 'number' ? centerLat : 0;
+        const curLon = typeof centerLon === 'number' ? centerLon : 0;
+        const distKm = typeof haversineKm === 'function' ? haversineKm(curLat, curLon, cfg.lat, cfg.lon) : 99;
+        if (distKm <= 0.2 && typeof roadGraph !== 'undefined' && roadGraph.size > 0) {
+            try { sessionStorage.setItem('hamburg_sim_active_scenario', cfg.id); } catch (e) {}
+            if (window.PilotLeftTurnScenario) window.PilotLeftTurnScenario.start(cfg);
+            return;
+        }
+        if (isRegionLoading) return;
+        isRegionLoading = true;
+        const loadBtn = document.getElementById('loadScenarioBtn');
+        if (loadBtn) { loadBtn.disabled = true; loadBtn.innerText = '⏳ Yükleniyor...'; }
+        const infoEl = document.getElementById('info-text');
+        const msg = `⏳ Senaryo yükleniyor: ${cfg.title} (${cfg.radiusKm} km)...`;
+        if (infoEl) infoEl.innerText = msg;
+        showLoading(msg);
+        try {
+            sessionStorage.setItem('hamburg_sim_active_scenario', cfg.id);
+            sessionStorage.removeItem('hamburg_sim_custom_address');
+            const res = await fetch('/api/load-region', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ lat: String(cfg.lat), lon: String(cfg.lon), radiusKm: String(cfg.radiusKm) })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+                hideLoading();
+                showWarning(`⚠️ Senaryo haritası indirilemedi (${data?.error || res.status}).`);
+            } else {
+                showLoading('✅ Senaryo kavşağı hazır, sahne yenileniyor...');
+                setTimeout(() => location.reload(), 250);
+                return;
+            }
+        } catch (err) {
+            hideLoading();
+            showWarning('⚠️ Senaryo yüklenirken sunucuya bağlanılamadı.');
+        } finally {
+            isRegionLoading = false;
+            if (loadBtn) { loadBtn.disabled = false; loadBtn.innerText = '🚀 Senaryoyu Yükle'; }
+        }
+    }
+};
+
+function setReadyInfo(sourceLabel) {
+    document.getElementById('info-text').innerHTML =
+        `<b>StVO Simülasyonu Hazır!</b> <span style="color:#00ffcc">(${sourceLabel})</span><br>` +
+        `<b>W/↑</b>: İleri | <b>S/↓ / Space</b>: Fren / Dur<br>` +
+        `<b>A/←</b>: Sol | <b>D/→</b>: Sağ | <b>Q/E</b>: Sola Geç / Şerit<br>` +
+        `<b>U</b>: U Dönüşü | <b>R</b>: Sıfırla | <b>C</b>: Kamera`;
+}
+
+function getActiveSpeedLimitKmh(edge) {
+    if (!edge) return 30;
+    const base = edge.maxspeed || 30;
+    const mx = car ? car.position.x : 0, mz = car ? car.position.z : 0;
+    for (let i = 0; i < baustelleZones.length; i++) {
+        if (distToSegment(mx, mz, baustelleZones[i]).dist < 16) return Math.min(base, baustelleZones[i].speedLimit || 30);
+    }
+    return base;
+}
+
+function applySpeedSignHUD(limitKmh, isRicht = false) {
+    speedSignEl.innerText = limitKmh;
+    speedSignEl.classList.toggle('richt-sign', isRicht);
+    speedSignEl.style.fontSize = limitKmh >= 100 ? '20px' : '25px';
+}
+
+function updateRoadHUD(edge) {
+    currentEdge = edge;
+    if (edge.name) streetHudEl.innerText = edge.name;
+    else if (edge.highway === 'motorway') streetHudEl.innerText = 'Autobahn';
+    else if (edge.highway === 'motorway_link') streetHudEl.innerText = 'Autobahn Bağlantı (Auffahrt / Ausfahrt)';
+    else streetHudEl.innerText = edge.highway === 'service' ? 'Otopark / Servis Yolu' : 'Yan Yol';
+
+    currentLimitKmh = getActiveSpeedLimitKmh(edge);
+    applySpeedSignHUD(currentLimitKmh, edge.highway === 'motorway' && currentLimitKmh >= 130);
+    zoneTagEl.style.display = edge.isZone ? 'block' : 'none';
+    currentIsOneway = !!edge.isOneway;
+    onewayBadgeEl.style.display = edge.isTrueEinbahn ? 'block' : 'none';
+    if (targetSpeed > 0) targetSpeed = currentLimitKmh / 3.6;
+}
+
+function setTurnIntent(intent, reason = 'manual') {
+    const previousIntent = turnIntent;
+    if (intent === 'straight' && previousIntent !== 'straight') {
+        console.warn(`[INTENT_CANCEL] previous=${previousIntent} reason=${reason} street=${currentEdge?.name ?? ''} highway=${currentEdge?.highway ?? ''} node=${currentToId} distance=${edgeLength - edgeDist}`);
+    }
+    turnIntent = intent;
+    if (intent === 'left') { turnHudEl.innerText = "⬅️ İlk Soldan Dönülecek (İptal: A / ←)"; turnHudEl.style.color = "#00ff88"; }
+    else if (intent === 'right') { turnHudEl.innerText = "➡️ İlk Sağdan Dönülecek (İptal: D / →)"; turnHudEl.style.color = "#00ff88"; }
+    else { turnHudEl.innerText = "⬆️ Düz Devam"; turnHudEl.style.color = "#ffcc00"; }
+}
+
+function getActiveAutobahnZone(px, pz, carHeading) {
+    for (let i = 0; i < autobahnLaneZones.length; i++) {
+        const z = autobahnLaneZones[i];
+        if (Math.abs(normalizeAngle(z.heading - carHeading)) > 0.7) continue;
+        const dx = z.x2 - z.x1, dz = z.z2 - z.z1;
+        const lenSq = dx * dx + dz * dz;
+        const segLen = Math.sqrt(lenSq) || 1;
+        const t = lenSq > 0 ? Math.max(0, Math.min(1, ((px - z.x1) * dx + (pz - z.z1) * dz) / lenSq)) : 0;
+        const cx = z.x1 + t * dx, cz = z.z1 + t * dz;
+        if (Math.hypot(px - cx, pz - cz) < z.baseHalfW + z.extraW + 2.5) {
+            return {
+                ...z,
+                exactDistFromMerge: (z.distFromMerge || 0) + t * segLen,
+                exactDistToExit: (z.distToExit || 0) + (1 - t) * segLen
+            };
+        }
+    }
+    return null;
+}
+
+function getMaxLaneIndex(edge) {
+    if (!edge) return 0;
+    if (edge.isOneway) {
+        const lanes = Math.max(1, edge.totalLanes || (edge.width >= 9.4 ? 3 : (edge.width >= 6.5 ? 2 : 1)));
+        return Math.max(0, lanes - 1);
+    }
+    const own = edge.ownLanes || (edge.resolvedTurnLanes ? edge.resolvedTurnLanes.length : 1);
+    return Math.max(0, own - 1);
+}
+
+function getTargetLaneOffset(edge, intent, distLeft) {
+    const w = (edge && edge.width) ? edge.width : 7.0;
+    const halfW = w * 0.5;
+    const maxSafeOff = Math.max(0, halfW - 1.15);
+
+    if (edge && edge.highway === 'motorway_link' && distLeft < 40 && currentToId) {
+        const mergeNode = roadGraph.get(currentToId);
+        const nextMotorway = mergeNode && mergeNode.neighbors.find(next => next.highway === 'motorway');
+        if (nextMotorway) {
+            const progress = Math.max(0, Math.min(1, (40 - Math.max(0, distLeft)) / 40));
+            const easedProgress = progress * progress * (3 - 2 * progress);
+            return ((nextMotorway.width || 9.6) * 0.5 + 1.6) * easedProgress;
+        }
+    }
+
+    if (forceLeftPass) {
+        return -Math.max(2.1, (w / 2) - 1.25);
+    }
+
+    // Tek şeritli rampalar / tek yönlü dar yollar: tam ortadan git
+    if (edge && edge.isOneway && (edge.highway.endsWith('_link') || (edge.totalLanes && edge.totalLanes <= 1))) {
+        return 0;
+    }
+
+    // Çok şeritli tek yönlü yollar (Autobahn ve çok şeritli ana caddeler): her şeridi tam ortala
+    if (edge && edge.isOneway) {
+        const lanes = Math.max(1, edge.totalLanes || (w >= 9.4 ? 3 : (w >= 6.5 ? 2 : 1)));
+        const laneW = w / lanes;
+        const laneCenter = (idxFromRight) => {
+            const c = Math.max(0, Math.min(lanes - 1, idxFromRight));
+            const idxFromLeft = (lanes - 1) - c;
+            return Math.max(-maxSafeOff, Math.min(maxSafeOff, -halfW + laneW * (idxFromLeft + 0.5)));
+        };
+
+        if (edge.highway === 'motorway') {
+            const az = getActiveAutobahnZone(car.position.x, car.position.z, car.rotation.y);
+            if (az && az.type === 'decel' && intent === 'right' && az.exactDistToExit <= az.decelLen) {
+                return az.isNativeLane ? laneCenter(0) : (az.baseHalfW + az.extraW * 0.5);
+            }
+            if (inAccelLane && az && az.type === 'accel' && az.exactDistFromMerge < az.accelLen - 45) {
+                return az.isNativeLane ? laneCenter(0) : (az.baseHalfW + az.extraW * 0.5);
+            }
+            // Ana gövdeye dahil native hızlanma/yavaşlama şeridi varsa ana sağ şeridi 1 içeriden başlat
+            const baseIdx = (az && az.isNativeLane && !az.hasAuxRightLane && lanes >= 3)
+                ? (laneIndexFromRight + 1)
+                : laneIndexFromRight;
+            return laneCenter(baseIdx);
+        }
+
+        if (lanes >= 2) return laneCenter(laneIndexFromRight);
+    }
+
+    if (edge && !edge.isOneway) {
+        const own = Math.max(1, edge.ownLanes || (edge.resolvedTurnLanes ? edge.resolvedTurnLanes.length : 1));
+        if (laneIndexFromRight >= own) {
+            return -Math.max(2.1, (w / 2) - 1.25);
+        }
+        if (own >= 2) {
+            const clampedIdx = Math.max(0, Math.min(own - 1, laneIndexFromRight));
+            const laneW = halfW / own;
+            const idxFromCenter = (own - 1) - clampedIdx;
+            return Math.max(1.15, Math.min(maxSafeOff, laneW * (idxFromCenter + 0.5)));
+        }
+    }
+
+    const specs = edge && edge.resolvedTurnLanes ? edge.resolvedTurnLanes : null;
+    if (specs && specs.length > 1 && distLeft < 26) {
+        let idx = -1;
+        if (intent === 'left') idx = specs.findIndex(s => s.includes('left'));
+        else if (intent === 'right') { for (let i = specs.length - 1; i >= 0; i--) if (specs[i].includes('right')) { idx = i; break; } }
+        else idx = specs.findIndex(s => s.includes('through'));
+        if (idx >= 0) {
+            const { minR, maxR } = getApproachBand(edge);
+            const safeMinR = Math.max(-halfW + 0.35, minR), safeMaxR = Math.min(halfW - 0.35, maxR);
+            return Math.max(-maxSafeOff, Math.min(maxSafeOff, safeMinR + ((safeMaxR - safeMinR) / specs.length) * (idx + 0.5)));
+        }
+    }
+
+    if (edge && edge.isTrueEinbahn) {
+        let willTurn = false;
+        if (intent !== 'straight' && currentFromId && currentToId && distLeft < 12) {
+            const prev = pickNextEdge(currentFromId, currentToId, intent, false);
+            if (prev && prev.edge) willTurn = (intent === 'right' && prev.angle <= -(12 * Math.PI) / 180) || (intent === 'left' && prev.angle >= (12 * Math.PI) / 180);
+        }
+        return willTurn ? ((intent === 'right' ? 1 : -1) * Math.min(w * 0.32, maxSafeOff)) : 0;
+    }
+
+    return Math.min(Math.max(1.2, w * 0.25), maxSafeOff);
+}
+
+function adjustInitialSpawnDistance() {
+    if (!initialSpawn || initialSpawn._backedUp || !initialSpawn.edge) return;
+    initialSpawn._backedUp = true;
+    if (initialSpawn.edge.highway !== 'service' || typeof roadGraph === 'undefined') return;
+
+    const TARGET_BACK_M = 26.0;
+    let curFromId = initialSpawn.fromId;
+    let curToId = initialSpawn.toId;
+    let curEdge = initialSpawn.edge;
+    let totalLen = curEdge.len || 0;
+    const visited = new Set([curToId, curFromId]);
+
+    let guard = 0;
+    while (totalLen < 24.0 && guard++ < 8) {
+        const fromNode = roadGraph.get(curFromId);
+        const toNode = roadGraph.get(curToId);
+        if (!fromNode || !toNode || !fromNode.incoming || fromNode.incoming.length === 0) break;
+
+        const curH = Math.atan2(toNode.x - fromNode.x, toNode.z - fromNode.z);
+        let bestPrev = null;
+        let bestScore = Infinity;
+
+        for (let i = 0; i < fromNode.incoming.length; i++) {
+            const inc = fromNode.incoming[i];
+            if (!inc || visited.has(inc.from) || !roadGraph.has(inc.from)) continue;
+            const incNode = roadGraph.get(inc.from);
+            const prevEdge = (incNode.neighbors || []).find(e => e.to === curFromId && e.highway === 'service');
+            if (!prevEdge) continue;
+            const prevH = Math.atan2(fromNode.x - incNode.x, fromNode.z - incNode.z);
+            const diff = Math.abs(normalizeAngle(prevH - curH));
+            if (diff > 1.15) continue;
+            const sc = diff - Math.min(prevEdge.len || 0, 20) * 0.01;
+            if (sc < bestScore) {
+                bestScore = sc;
+                bestPrev = { fromId: inc.from, toId: curFromId, edge: prevEdge };
+            }
+        }
+        if (!bestPrev) break;
+        visited.add(bestPrev.fromId);
+        curFromId = bestPrev.fromId;
+        curToId = bestPrev.toId;
+        curEdge = bestPrev.edge;
+        totalLen += (curEdge.len || 0);
+    }
+
+    initialSpawn.fromId = curFromId;
+    initialSpawn.toId = curToId;
+    initialSpawn.edge = curEdge;
+
+    const edgeLen = Math.max(0.5, curEdge.len || 1);
+    if (totalLen >= 24.0) {
+        const excess = totalLen - TARGET_BACK_M;
+        initialSpawn.edgeDist = Math.max(0, Math.min(edgeLen - 0.5, excess));
+    } else {
+        initialSpawn.edgeDist = Math.min(edgeLen - 0.5, edgeLen * 0.15);
+    }
+}
+
+function resetCar() {
+    turnSignal = null;
+    if (window.ExamArena && window.ExamArena.active) {
+        speed = 0;
+        targetSpeed = 0;
+        isReverseKeyHeld = false;
+        setTurnIntent('straight');
+        window.ExamArena.reset({
+            onPlayerPlaced: (h) => {
+                camYaw = h;
+                prevCarX = car.position.x;
+                prevCarZ = car.position.z;
+                prevCarYaw = h;
+                if (followCamera) {
+                    camera.position.set(car.position.x - Math.sin(h) * 10, car.position.y + 4.5, car.position.z - Math.cos(h) * 10);
+                    camera.lookAt(car.position.x, car.position.y + 1.5, car.position.z);
+                }
+            }
+        });
+        return;
+    }
+    if (!initialSpawn) return;
+    adjustInitialSpawnDistance();
+    currentFromId = initialSpawn.fromId; currentToId = initialSpawn.toId;
+    const edgeDistTarget = (initialSpawn.edgeDist !== undefined) ? initialSpawn.edgeDist : 0;
+    edgeLength = initialSpawn.edge.len; edgeDist = Math.max(0, Math.min(edgeLength - 0.5, edgeDistTarget)); speed = 0; targetSpeed = 0;
+    laneIndexFromRight = 0; forceLeftPass = false; inAccelLane = false; onAuxAccelLane = false; activeTurnAnim = null; camYaw = null;
+    isReverseKeyHeld = false;
+    wasInRoundabout = !!(initialSpawn.edge && initialSpawn.edge.isRoundabout); roundaboutEnteredTime = 0;
+    lastRoundaboutEntryHadSignal = false; lastRoundaboutExitHadRightSignal = false;
+    lastLaneArrowWarnTime = 0; lastLaneArrowWarnMsg = ''; lastMandatoryViolationEdge = null;
+    setTurnIntent('straight'); updateRoadHUD(initialSpawn.edge);
+    const fn = roadGraph.get(currentFromId), tn = roadGraph.get(currentToId);
+    const h = Math.atan2(tn.x - fn.x, tn.z - fn.z);
+    currentLatOffset = getTargetLaneOffset(initialSpawn.edge, 'straight', Math.max(0, edgeLength - edgeDist));
+    const eY1 = (initialSpawn.edge && initialSpawn.edge.y1 !== undefined) ? initialSpawn.edge.y1 : ((initialSpawn.edge && initialSpawn.edge.yOffset) ? initialSpawn.edge.yOffset : 0.12);
+    const eY2 = (initialSpawn.edge && initialSpawn.edge.y2 !== undefined) ? initialSpawn.edge.y2 : eY1;
+    const ratio = edgeLength > 0 ? (edgeDist / edgeLength) : 0;
+    const startY = eY1 + (eY2 - eY1) * ratio;
+    car.position.set(
+        fn.x + (tn.x - fn.x) * ratio - Math.cos(h) * currentLatOffset,
+        startY,
+        fn.z + (tn.z - fn.z) * ratio + Math.sin(h) * currentLatOffset
+    );
+    car.rotation.set(0, h, 0);
+    prevCarX = car.position.x;
+    prevCarZ = car.position.z;
+    prevCarYaw = car.rotation.y;
+    if (followCamera) {
+        const camOff = new THREE.Vector3(0, 4.5, -10).applyAxisAngle(new THREE.Vector3(0, 1, 0), car.rotation.y);
+        camera.position.copy(car.position).add(camOff);
+    }
+    if (isFreeTrafficEnabled() && typeof trafficCars !== 'undefined') trafficCars.forEach((tc, idx) => respawnTrafficNearCar(tc, 30 + (idx % 5) * 14, 100));
+}
+
+// 3. Bölge Seçimi, Adres Arama (Nominatim) & Yükleme Kilidi
+let isRegionLoading = false;
+let selectedAddressCoords = null;
+
+function formatNominatimShortLabel(item) {
+    if (!item) return '';
+    const addr = item.address || {};
+    const firstDisplay = String(item.display_name ?? '').split(',')[0].trim();
+    const road = addr.road || addr.pedestrian || addr.footway || addr.residential || addr.suburb || firstDisplay || '';
+    const num = addr.house_number ? ` ${addr.house_number}` : '';
+    const district = addr.suburb || addr.city_district || addr.quarter || '';
+    if (road) {
+        const showDistrict = district && String(road).toLowerCase() !== String(district).toLowerCase();
+        return `${road}${num}${showDistrict ? `, ${district}` : ''}`;
+    }
+    return String(item.display_name ?? '').split(',').slice(0, 2).join(',').trim();
+}
+
+function expandGermanAddressAbbrev(rawQuery) {
+    return String(rawQuery ?? '')
+        .trim()
+        .replace(/str\.(?=\s|$|,)/gi, 'straße')
+        .replace(/\bstr\.?\b/gi, 'straße');
+}
+
+async function geocodeAddressPhoton(expandedQuery) {
+    const q = String(expandedQuery ?? '').toLowerCase().includes('hamburg')
+        ? expandedQuery
+        : `${expandedQuery} Hamburg`;
+    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=53.55&lon=10.00&limit=5`;
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`Photon HTTP ${res.status}`);
+    const data = await res.json();
+    const features = Array.isArray(data?.features) ? data.features : [];
+    const mapped = [];
+    for (let i = 0; i < features.length; i++) {
+        const f = features[i];
+        const coords = f?.geometry?.coordinates;
+        if (!Array.isArray(coords) || coords.length < 2) continue;
+        const lon = Number(coords[0]);
+        const lat = Number(coords[1]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        if (lat < 53.35 || lat > 53.78 || lon < 9.65 || lon > 10.40) continue;
+        const p = f.properties || {};
+        const road = p.street || p.name || p.district || '';
+        const num = p.housenumber || '';
+        const suburb = p.district || p.suburb || p.city || 'Hamburg';
+        const displayName = [road ? `${road}${num ? ` ${num}` : ''}` : '', suburb, 'Hamburg'].filter(Boolean).join(', ');
+        mapped.push({
+            _provider: 'Photon',
+            lat: String(lat),
+            lon: String(lon),
+            display_name: displayName,
+            address: {
+                road: p.street || p.name || '',
+                house_number: num,
+                suburb: p.district || p.suburb || '',
+                city: p.city || 'Hamburg'
+            }
+        });
+    }
+    return mapped.slice(0, 5);
+}
+
+async function geocodeAddressNominatim(rawQuery) {
+    const expanded = expandGermanAddressAbbrev(rawQuery);
+    if (!expanded) return [];
+    const q = String(expanded).toLowerCase().includes('hamburg')
+        ? expanded
+        : `${expanded}, Hamburg, Deutschland`;
+    const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&countrycodes=de&viewbox=9.70,53.75,10.35,53.38&bounded=1&q=${encodeURIComponent(q)}`;
+    let results = [];
+    try {
+        const res = await fetch(url, { headers: { Accept: 'application/json' } });
+        if (res.ok) {
+            const data = await res.json();
+            results = Array.isArray(data)
+                ? data.slice(0, 5).map(item => ({ ...item, _provider: 'Nominatim' }))
+                : [];
+        }
+    } catch (e) {
+        // Nominatim erişilemezse Photon yedeğine geç
+    }
+    if (results.length > 0) return results;
+    return await geocodeAddressPhoton(expanded);
+}
+
+function hideAddressSuggestions() {
+    const box = document.getElementById('addressSuggestions');
+    if (box) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+    }
+}
+
+function applyResolvedAddress(item, queryText) {
+    const lat = Number(item.lat);
+    const lon = Number(item.lon);
+    const label = formatNominatimShortLabel(item) || queryText;
+    selectedAddressCoords = { lat, lon, label, query: label };
+
+    const addrEl = document.getElementById('addressInput');
+    if (addrEl) addrEl.value = label;
+    const latEl = document.getElementById('coord-lat');
+    const lonEl = document.getElementById('coord-lon');
+    if (latEl) latEl.value = lat.toFixed(6);
+    if (lonEl) lonEl.value = lon.toFixed(6);
+    const presetEl = document.getElementById('region-preset');
+    if (presetEl) presetEl.value = 'custom_address';
+    const rowEl = document.getElementById('addressInputRow');
+    if (rowEl) rowEl.style.display = 'flex';
+    return selectedAddressCoords;
+}
+
+function renderAddressSuggestions(results, queryText) {
+    const box = document.getElementById('addressSuggestions');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!results || results.length === 0) {
+        box.style.display = 'none';
+        return;
+    }
+    results.forEach(item => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.style.cssText = 'text-align:left; background:transparent; color:#e2e8f0; border:none; border-radius:4px; padding:4px 6px; font-size:11px; cursor:pointer;';
+        btn.innerText = formatNominatimShortLabel(item) || item.display_name;
+        btn.title = item.display_name || '';
+        btn.onmouseenter = () => { btn.style.background = 'rgba(56,189,248,0.22)'; };
+        btn.onmouseleave = () => { btn.style.background = 'transparent'; };
+        btn.onclick = () => {
+            applyResolvedAddress(item, queryText);
+            hideAddressSuggestions();
+            loadRegionFromServer();
+        };
+        box.appendChild(btn);
+    });
+    box.style.display = 'flex';
+}
+
+(function bindAddressInput() {
+    const addrEl = document.getElementById('addressInput');
+    if (!addrEl) return;
+    addrEl.addEventListener('input', () => {
+        selectedAddressCoords = null;
+        if (!addrEl.value.trim()) hideAddressSuggestions();
+    });
+    addrEl.addEventListener('keydown', async (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const queryText = addrEl.value.trim();
+        if (!queryText || isRegionLoading) return;
+        const radiusKm = document.getElementById('region-radius')?.value || '1.0';
+        const presetVal = document.getElementById('region-preset')?.value || '';
+        const infoEl = document.getElementById('info-text');
+        if (infoEl) infoEl.innerText = `🔍 Adres aranıyor: ${queryText}...`;
+        try {
+            const results = await geocodeAddressNominatim(queryText);
+            if (!results.length) {
+                hideAddressSuggestions();
+                const fallbackMsg = `⚠️ '${queryText}' bulunamadı, bu nedenle sabit konum yükleniyor.`;
+                showWarning(fallbackMsg);
+                if (infoEl) infoEl.innerText = fallbackMsg;
+                return;
+            }
+            const first = applyResolvedAddress(results[0], queryText);
+            if (infoEl) infoEl.innerText = `Yükleniyor: ${first.label} (${radiusKm} km)...`;
+            if (results.length > 1) {
+                renderAddressSuggestions(results, queryText);
+            } else {
+                hideAddressSuggestions();
+                loadRegionFromServer();
+            }
+        } catch (err) {
+            const fallbackMsg = `⚠️ '${queryText}' bulunamadı, bu nedenle sabit konum yükleniyor.`;
+            showWarning(fallbackMsg);
+            if (infoEl) infoEl.innerText = fallbackMsg;
+        }
+    });
+})();
+
+function syncRegionPresetDropdown(lat, lon, radiusKm) {
+    const sel = document.getElementById('region-preset');
+    const rowEl = document.getElementById('addressInputRow');
+    if (sel) {
+        let matched = false;
+        for (const opt of sel.options) {
+            if (opt.value === 'custom_address' || opt.value === 'custom') continue;
+            const [oLat, oLon] = opt.value.split(',').map(s => Number(s.trim()));
+            if (Math.abs(oLat - lat) < 0.0005 && Math.abs(oLon - lon) < 0.0005) { sel.value = opt.value; matched = true; break; }
+        }
+        if (!matched) {
+            sel.value = 'custom_address';
+            if (rowEl) rowEl.style.display = 'flex';
+        } else {
+            if (rowEl) rowEl.style.display = 'none';
+            hideAddressSuggestions();
+        }
+    }
+    const rs = document.getElementById('region-radius');
+    if (rs && radiusKm) rs.value = Number(radiusKm).toFixed(1);
+}
+
+function applyRegionPreset(val) {
+    const rowEl = document.getElementById('addressInputRow');
+    const addrEl = document.getElementById('addressInput');
+    if (val === 'custom_address') {
+        if (rowEl) rowEl.style.display = 'flex';
+        if (addrEl) setTimeout(() => addrEl.focus(), 0);
+        return;
+    }
+    if (val === 'custom') return;
+    selectedAddressCoords = null;
+    if (rowEl) rowEl.style.display = 'none';
+    if (addrEl) addrEl.value = '';
+    hideAddressSuggestions();
+    const [lat, lon] = val.split(',').map(s => s.trim());
+    document.getElementById('coord-lat').value = lat;
+    document.getElementById('coord-lon').value = lon;
+}
+
+document.getElementById('coord-lat').addEventListener('paste', (e) => {
+    const text = (e.clipboardData || window.clipboardData).getData('text').trim();
+    if (text.includes(',')) {
+        e.preventDefault();
+        const parts = text.split(',').map(s => s.trim());
+        if (parts.length >= 2) {
+            document.getElementById('coord-lat').value = parts[0];
+            document.getElementById('coord-lon').value = parts[1];
+            document.getElementById('region-preset').value = 'custom';
+        }
+    }
+});
+
+async function loadRegionFromServer() {
+    try { localStorage.removeItem('hamburgSim_activeScenario'); } catch (e) {}
+    if (window.ExamArena && window.ExamArena.active) {
+        window.ExamArena.stop();
+    }
+    if (isRegionLoading) return;
+    isRegionLoading = true;
+    speed = 0; targetSpeed = 0;
+    const btn = document.getElementById('btn-load-region');
+    if (btn) { btn.disabled = true; btn.innerText = '⏳...'; }
+    const infoEl = document.getElementById('info-text');
+
+    try {
+        const presetEl = document.getElementById('region-preset');
+        const presetVal = presetEl ? presetEl.value : '';
+        const isCustomAddrMode = presetVal === 'custom_address';
+        const addrEl = document.getElementById('addressInput');
+        const rawAddress = addrEl ? addrEl.value.trim() : '';
+        const addrQuery = (isCustomAddrMode && rawAddress) ? rawAddress : '';
+        const radiusKm = document.getElementById('region-radius')?.value || '1.0';
+        let customAddressLabel = '';
+
+        if (isCustomAddrMode && !addrQuery) {
+            showWarning('⚠️ Lütfen bir adres girin.');
+            if (infoEl) infoEl.innerText = 'Adres girilmedi';
+            return;
+        }
+
+        if (addrQuery) {
+            if (!selectedAddressCoords || selectedAddressCoords.query !== addrQuery) {
+                if (infoEl) infoEl.innerText = `🔍 Adres aranıyor: ${addrQuery}...`;
+                const results = await geocodeAddressNominatim(addrQuery);
+                if (!results.length) {
+                    hideAddressSuggestions();
+                    const fallbackMsg = `⚠️ '${addrQuery}' bulunamadı, bu nedenle sabit konum yükleniyor.`;
+                    showWarning(fallbackMsg);
+                    if (infoEl) infoEl.innerText = fallbackMsg;
+                    return;
+                }
+                applyResolvedAddress(results[0], addrQuery);
+                if (results.length > 1) renderAddressSuggestions(results, addrQuery);
+                else hideAddressSuggestions();
+            }
+            customAddressLabel = selectedAddressCoords ? selectedAddressCoords.label : addrQuery;
+            try {
+                sessionStorage.setItem('hamburg_sim_custom_address', JSON.stringify({
+                    lat: Number(document.getElementById('coord-lat')?.value),
+                    lon: Number(document.getElementById('coord-lon')?.value),
+                    label: customAddressLabel
+                }));
+            } catch (e) {}
+        } else {
+            try { sessionStorage.removeItem('hamburg_sim_custom_address'); } catch (e) {}
+        }
+
+        const lat = String(document.getElementById('coord-lat')?.value ?? '').trim();
+        const lon = String(document.getElementById('coord-lon')?.value ?? '').trim();
+        if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) {
+            showWarning('⚠️ Geçerli koordinat bulunamadı, sabit konum yükleniyor.');
+            if (infoEl) infoEl.innerText = 'Geçersiz koordinat';
+            return;
+        }
+        const statusText = customAddressLabel
+            ? `Yükleniyor: ${customAddressLabel} (${radiusKm} km)...`
+            : `⏳ Bölge hazırlanıyor (${lat}, ${lon} — ${radiusKm} km)...`;
+        if (infoEl) infoEl.innerText = statusText;
+        showLoading(statusText);
+
+        const res = await fetch('/api/load-region', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ lat, lon, radiusKm })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+            hideLoading();
+            const errTxt = data?.error || `HTTP ${res.status}`;
+            const fallbackMsg = `⚠️ Harita verisi indirilemedi (${errTxt}), sabit konum yükleniyor.`;
+            showWarning(fallbackMsg);
+            if (infoEl) infoEl.innerText = fallbackMsg;
+        } else {
+            showLoading(customAddressLabel
+                ? `✅ Hazır: ${customAddressLabel} (${radiusKm} km), harita yenileniyor...`
+                : '✅ Bölge hazır, harita yenileniyor...');
+            setTimeout(() => location.reload(), 250);
+            return;
+        }
+    } catch (err) {
+        hideLoading();
+        const errTxt = err?.message || 'Bağlantı/zaman aşımı';
+        const fallbackMsg = `⚠️ Harita verisi indirilemedi (${errTxt}), sabit konum yükleniyor.`;
+        showWarning(fallbackMsg);
+        if (infoEl) infoEl.innerText = fallbackMsg;
+    } finally {
+        isRegionLoading = false;
+        if (btn) { btn.disabled = false; btn.innerText = '🌍 Yükle'; }
+    }
+}
+
+// 4. Özel Tabela & Sınav Rotası Editörü
+let editorMode = 'drive';
+const STORAGE_SIGNS_KEY = 'hamburg_sim_custom_signs_v1';
+const STORAGE_ROUTE_KEY = 'hamburg_sim_exam_route_v1';
+const customSignMeshes = [], customSignData = [], routePointMeshes = [];
+let routeLineMesh = null, examRoutePoints = [];
+const raycaster = new THREE.Raycaster(), pointerNDC = new THREE.Vector2();
+let pointerDownPos = { x: 0, y: 0 };
+
+function setEditorMode(mode) {
+    editorMode = mode;
+    document.getElementById('btn-drive').classList.toggle('active', mode === 'drive');
+    document.getElementById('btn-sign').classList.toggle('active', mode === 'sign');
+    document.getElementById('btn-route').classList.toggle('active', mode === 'route');
+    document.getElementById('sub-controls').style.display = mode === 'drive' ? 'none' : 'flex';
+    document.getElementById('sign-picker').style.display = mode === 'sign' ? 'flex' : 'none';
+    document.getElementById('route-picker').style.display = mode === 'route' ? 'flex' : 'none';
+    if (mode !== 'drive') { followCamera = false; controls.enabled = true; }
+    else controls.enabled = !followCamera;
+}
+
+function saveCustomData() {
+    try {
+        localStorage.setItem(STORAGE_SIGNS_KEY, JSON.stringify(customSignData));
+        localStorage.setItem(STORAGE_ROUTE_KEY, JSON.stringify(examRoutePoints));
+    } catch (e) {}
+}
+
+function placeCustomSign(x, z, type, value, azimutDeg, persist = true) {
+    if (type === 'bus_stop_hazard' || type === 'bus_stop_depart') {
+        const r = findNearestRoadInfo(x, z);
+        if (r) createBusStopAt(r.x, r.z, r.angle, r.width / 2, true, type === 'bus_stop_depart' ? 'departing' : 'hazard', r.y || 0);
+    } else if (type === 'zebra') {
+        const r = findNearestRoadInfo(x, z);
+        if (r) createZebraCrossing(r.x, r.z, r.angle, r.width);
+    } else {
+        customSignMeshes.push(addSign3DToScene(x, z, type, value, azimutDeg));
+        if ([
+            'stop', 'give_way', 'no_entry', 'priority', 'rvl', 'baustelle',
+            'autobahn', 'autobahn_end', 'kraftfahrstrasse', 'kraftfahrstrasse_end',
+            'ausfahrt', 'ausfahrt_300', 'ausfahrt_200', 'ausfahrt_100',
+            'richt_130', 'speed_end', 'speed30_kita', 'speed30_schule', 'speed30_krankenhaus', 'speed30_laerm'
+        ].includes(type)) {
+            hamburgPrioritySigns.push({ x, z, type, nr: 'CUSTOM', azimut: azimutDeg });
+        }
+    }
+    if (persist) { customSignData.push({ x, z, type, value, azimut: azimutDeg }); saveCustomData(); }
+}
+
+function rebuildRouteVisuals() {
+    routePointMeshes.forEach(m => scene.remove(m)); routePointMeshes.length = 0;
+    if (routeLineMesh) { scene.remove(routeLineMesh); routeLineMesh.geometry.dispose(); routeLineMesh = null; }
+    const pinGeo = new THREE.CylinderGeometry(0.45, 0.45, 2.2, 8);
+    const pinMat = new THREE.MeshBasicMaterial({ color: 0x00e676 });
+    const capGeo = new THREE.SphereGeometry(0.8, 8, 8);
+    examRoutePoints.forEach((pt, idx) => {
+        const g = new THREE.Group(); g.position.set(pt.x, 0, pt.z);
+        const st = new THREE.Mesh(pinGeo, pinMat); st.position.y = 1.1;
+        const hd = new THREE.Mesh(capGeo, new THREE.MeshBasicMaterial({ color: idx === examRoutePoints.length - 1 ? 0xff3d00 : 0xffd700 })); hd.position.y = 2.4;
+        g.add(st, hd); scene.add(g); routePointMeshes.push(g);
+    });
+    if (examRoutePoints.length >= 2) {
+        routeLineMesh = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(examRoutePoints.map(p => new THREE.Vector3(p.x, 0.25, p.z))),
+            new THREE.LineBasicMaterial({ color: 0x00ff88 })
+        );
+        scene.add(routeLineMesh);
+    }
+    document.getElementById('route-count-label').innerText = `Rota noktası: ${examRoutePoints.length}`;
+}
+
+function addRoutePoint(x, z, persist = true) { examRoutePoints.push({ x, z }); rebuildRouteVisuals(); if (persist) saveCustomData(); }
+function undoRoutePoint() { if (examRoutePoints.length) { examRoutePoints.pop(); rebuildRouteVisuals(); saveCustomData(); } }
+function exportExamRoute() {
+    const payload = { city: "Hamburg", createdAt: new Date().toISOString(), signs: customSignData.map(s => ({ ...s, ...xzToLatLon(s.x, s.z) })), route: examRoutePoints.map((p, i) => ({ order: i + 1, ...p, ...xzToLatLon(p.x, p.z) })) };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
+    const a = document.createElement('a'); a.href = url; a.download = "hamburg_sinav_rotasi.json"; a.click(); URL.revokeObjectURL(url);
+}
+function clearCustomData() {
+    customSignMeshes.forEach(m => scene.remove(m)); customSignMeshes.length = 0; customSignData.length = 0;
+    for (let i = hamburgPrioritySigns.length - 1; i >= 0; i--) if (String(hamburgPrioritySigns[i].nr).startsWith('CUSTOM')) hamburgPrioritySigns.splice(i, 1);
+    examRoutePoints = []; rebuildRouteVisuals();
+    localStorage.removeItem(STORAGE_SIGNS_KEY); localStorage.removeItem(STORAGE_ROUTE_KEY);
+    showWarning("🗑️ Özel tabelalar ve sınav rotası temizlendi");
+}
+function loadSavedCustomData() {
+    try {
+        const rs = localStorage.getItem(STORAGE_SIGNS_KEY);
+        if (rs) JSON.parse(rs).forEach(s => { customSignData.push(s); placeCustomSign(s.x, s.z, s.type, s.value || '', s.azimut ?? null, false); });
+        const rr = localStorage.getItem(STORAGE_ROUTE_KEY);
+        if (rr) { examRoutePoints = JSON.parse(rr); rebuildRouteVisuals(); }
+    } catch (e) {}
+}
+
+renderer.domElement.addEventListener('pointerdown', e => { pointerDownPos = { x: e.clientX, y: e.clientY }; });
+renderer.domElement.addEventListener('pointerup', e => {
+    if (isRegionLoading || editorMode === 'drive' || Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 6) return;
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointerNDC.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointerNDC, camera);
+    const hit = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit)) return;
+    if (editorMode === 'sign') {
+        const [type, val] = document.getElementById('custom-sign-select').value.split('|');
+        const az = ((-Math.atan2(camera.position.x - hit.x, camera.position.z - hit.z) * 180) / Math.PI + 360) % 360;
+        placeCustomSign(hit.x, hit.z, type, val, az, true);
+        showWarning(`✅ Eklendi (${type})`);
+    } else {
+        addRoutePoint(hit.x, hit.z, true);
+        showWarning(`📍 Rota noktası #${examRoutePoints.length} eklendi`);
+    }
+});
+
+window.addEventListener('keydown', (e) => {
+    if (typeof window.isSimulationPaused === 'function' && window.isSimulationPaused()) {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (typeof window.resumeAfterError === 'function') window.resumeAfterError();
+        }
+        return;
+    }
+    if (isRegionLoading) return;
+    const activeTag = document.activeElement ? document.activeElement.tagName : '';
+    if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') return;
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'n' || e.key === 'N')) {
+        e.preventDefault();
+        toggleMinimap();
+        return;
+    }
+    const k = String(e?.key ?? '').toLowerCase();
+    if (!k) return;
+    if (['a', 'd'].includes(k) || (!e.shiftKey && (k === 'arrowleft' || k === 'arrowright'))) {
+        heldDriveKeys.add(k);
+    }
+    if (!followCamera && ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'q', 'e', 'shift'].includes(k)) {
+        freeCamKeys.add(k);
+        e.preventDefault();
+        return;
+    }
+    if (e.shiftKey && k === 'l') {
+        e.preventDefault();
+        toggleLeftTurnScenario();
+        return;
+    }
+    if (e.shiftKey && k === 'a') {
+        e.preventDefault();
+        if (window.AutoAudit) {
+            if (window.AutoAudit.active) {
+                window.AutoAudit.finish();
+            } else {
+                window.AutoAudit.start();
+            }
+        }
+        return;
+    }
+    const isSolidMergeSection = onAuxAccelLane &&
+        currentEdge && currentEdge.solidMergeLen &&
+        edgeDist < currentEdge.solidMergeLen;
+    if (isSolidMergeSection && ['a', 'arrowleft', 'q'].includes(k)) {
+        e.preventDefault();
+        if (!e.repeat) showWarning('⛔ Zeichen 295 — Düz beyaz çizgiyi geçmek yasak!');
+        return;
+    }
+    if (onAuxAccelLane && ['a', 'arrowleft'].includes(k)) {
+        onAuxAccelLane = false;
+        inAccelLane = false;
+        laneIndexFromRight = 0;
+        forceLeftPass = false;
+    }
+    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
+    if (k === 'w' || k === 'arrowup') {
+        if (window.ExamArena && window.ExamArena.active && window.ExamArena.examFailed) {
+            isReverseKeyHeld = false;
+            targetSpeed = 0;
+            return;
+        }
+        isReverseKeyHeld = false;
+        if (window.ExamArena && window.ExamArena.active) {
+            const maxKmh = window.ExamArena.isExitedWest ? 20 : 12;
+            targetSpeed = maxKmh / 3.6;
+        } else {
+            targetSpeed = currentLimitKmh / 3.6;
+        }
+        toggleInfoPanel(false);
+    }
+    else if (k === 's' || k === 'arrowdown') { isReverseKeyHeld = true; targetSpeed = 0; }
+    else if (k === ' ') { isReverseKeyHeld = false; targetSpeed = 0; }
+    else if ((!e.ctrlKey && !e.metaKey && k === 'z') || (e.shiftKey && k === 'arrowleft')) {
+        shoulderLookHold = -1;
+        shoulderLookMinTimer = Math.max(shoulderLookMinTimer, 0.7);
+        if (window.ExamArena && window.ExamArena.active) {
+            window.ExamArena.notifyShoulderLook('left');
+        }
+    }
+    else if ((!e.ctrlKey && !e.metaKey && k === 'x') || (e.shiftKey && k === 'arrowright')) {
+        shoulderLookHold = 1;
+        shoulderLookMinTimer = Math.max(shoulderLookMinTimer, 0.7);
+        if (window.ExamArena && window.ExamArena.active) {
+            window.ExamArena.notifyShoulderLook('right');
+        }
+    }
+    else if (k === 'a' || k === 'arrowleft') {
+        if (!(window.ExamArena && window.ExamArena.active)) {
+            setTurnIntent(turnIntent === 'left' ? 'straight' : 'left');
+        }
+    }
+    else if (k === 'd' || k === 'arrowright') {
+        if (!(window.ExamArena && window.ExamArena.active)) {
+            setTurnIntent(turnIntent === 'right' ? 'straight' : 'right');
+        }
+    }
+    else if (k === 'q') {
+        turnSignal = (turnSignal === 'left') ? null : 'left';
+        if (window.ExamArena && window.ExamArena.active) {
+            if (turnSignal === 'left') window.ExamArena.notifyLeftSignal();
+        }
+        if (window.PilotLeftTurnScenario && window.PilotLeftTurnScenario.active) {
+            if (turnSignal === 'left') window.PilotLeftTurnScenario.notifyLeftSignal();
+        }
+    } else if (k === 'e') {
+        turnSignal = (turnSignal === 'right') ? null : 'right';
+    } else if (k === 'u') {
+        if (currentIsOneway) {
+            reportExamViolation('critical', 'EINBAHN_UTURN', 'Tek yönlü yolda (Einbahnstraße) U dönüşü denemesi');
+            return showWarning("⛔ Tek yönlü yolda U dönüşü yasak!");
+        }
+        if (currentFromId && currentToId) {
+            [currentFromId, currentToId] = [currentToId, currentFromId];
+            edgeDist = edgeLength - edgeDist; activeTurnAnim = null; laneIndexFromRight = 0; forceLeftPass = false; setTurnIntent('straight');
+        }
+    } else if (k === 'r') resetCar();
+    else if (k === 'c') {
+        followCamera = !followCamera; controls.enabled = !followCamera;
+        if (!followCamera) { camera.position.set(car.position.x, car.position.y + 80, car.position.z + 80); controls.target.copy(car.position); }
+    } else if (k === 'f') {
+        if (window.ExamArena && window.ExamArena.active) return;
+        if (onAuxAccelLane) {
+            onAuxAccelLane = false;
+            inAccelLane = false;
+            laneIndexFromRight = 0;
+            forceLeftPass = false;
+            showWarning("⬅️ Hızlanma şeridinden ana sağ şeride katıldınız!");
+        } else if (inAccelLane) {
+            inAccelLane = false;
+            laneIndexFromRight = 0;
+            forceLeftPass = false;
+            showWarning("⬅️ Hızlanma şeridinden ana sağ şeride katıldınız!");
+        } else {
+            const busAheadForPass = (typeof busStops !== 'undefined') && busStops.some(st => {
+                if (!st.hasBus || !st.busGroup) return false;
+                const dx = st.busX - car.position.x;
+                const dz = st.busZ - car.position.z;
+                const fwd = dx * Math.sin(car.rotation.y) + dz * Math.cos(car.rotation.y);
+                const lat = Math.abs(dx * (-Math.cos(car.rotation.y)) + dz * Math.sin(car.rotation.y));
+                return fwd > 1 && fwd < 30 && lat < 3.5;
+            });
+            const maxIdx = getMaxLaneIndex(currentEdge);
+            if ((!currentEdge || (!currentEdge.isOneway && maxIdx === 0)) && !busAheadForPass) {
+                const laneMsg = currentEdge && currentEdge.hasSolidCenterLine
+                    ? "⛔ Düz çizgi (Zeichen 295) — Karşı şeride geçilemez!"
+                    : "⛔ Karşıdan gelen trafik şeridine geçilemez!";
+                showWarning(laneMsg);
+                reportExamViolation('critical', 'ONCOMING_LANE', currentEdge && currentEdge.hasSolidCenterLine ? 'Düz çizgi (Zeichen 295) ihlali' : 'Karşıdan gelen trafik şeridine geçme denemesi');
+            } else if (laneIndexFromRight < maxIdx) {
+                laneIndexFromRight++;
+                const label = (maxIdx >= 2 && laneIndexFromRight === 1) ? "Orta şeride" : "Sol şeride";
+                showWarning(`⬅️ ${label} geçiliyor (Sağ şerit: G)`);
+            } else if (busAheadForPass || currentLatOffset > -2.0) {
+                forceLeftPass = true;
+                if (laneIndexFromRight === 0) laneIndexFromRight = 1;
+                showWarning(busAheadForPass ? '⚠️ Otobüsü geçmek için karşı şeride geçildi — Dikkatli ol! (Sağ şerit: G)' : '⬅️ Sol kenara yaklaşılıyor (Sağ şerit: G)');
+            } else {
+                showWarning("⬅️ Zaten en sol şerittesiniz (Sağ şerit: G)");
+            }
+        }
+    } else if (k === 'g') {
+        if (window.ExamArena && window.ExamArena.active) return;
+        if (forceLeftPass || laneIndexFromRight > 0) {
+            forceLeftPass = false;
+            if (laneIndexFromRight > 0) laneIndexFromRight--;
+            const maxIdx = getMaxLaneIndex(currentEdge);
+            const label = (maxIdx >= 2 && laneIndexFromRight === 1) ? "Orta şeride" : "Sağ şeride";
+            showWarning(`➡️ ${label} geçiliyor (Sol şerit: F)`);
+        } else {
+            showWarning("➡️ Zaten en sağ şerittesiniz");
+        }
+    } else if (k === 'm') {
+        toggleCarRadio();
+    }
+});
+
+window.addEventListener('keyup', (e) => {
+    const k = String(e?.key ?? '').toLowerCase();
+    if (!k) return;
+    freeCamKeys.delete(k);
+    heldDriveKeys.delete(k);
+    if (k === 'z' || (k === 'arrowleft' && shoulderLookHold === -1)) {
+        if (shoulderLookHold === -1) shoulderLookHold = 0;
+    }
+    if (k === 'x' || (k === 'arrowright' && shoulderLookHold === 1)) {
+        if (shoulderLookHold === 1) shoulderLookHold = 0;
+    }
+    if (k === 's' || k === 'arrowdown') {
+        isReverseKeyHeld = false;
+    }
+});
+
+window.addEventListener('blur', () => {
+    freeCamKeys.clear();
+    heldDriveKeys.clear();
+    shoulderLookHold = 0;
+    shoulderLookMinTimer = 0;
+    isReverseKeyHeld = false;
+});
+
+(function initMobileTouchControls() {
+    const mobileLayer = document.getElementById('mobile-controls');
+    const toggleCb = document.getElementById('toggle-mobile-controls');
+    const portraitHint = document.getElementById('mobile-portrait-hint');
+    if (!mobileLayer) return;
+
+    const isTouchDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (window.innerWidth <= 900);
+    if (isTouchDevice) {
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    }
+
+    function updateMobileVisibility(enabled) {
+        mobileLayer.style.display = enabled ? 'block' : 'none';
+        if (portraitHint) {
+            const isPortrait = window.innerHeight > window.innerWidth;
+            portraitHint.style.display = (enabled && isPortrait) ? 'block' : 'none';
+        }
+    }
+
+    if (toggleCb) {
+        toggleCb.checked = isTouchDevice;
+        toggleCb.addEventListener('change', () => updateMobileVisibility(toggleCb.checked));
+    }
+    updateMobileVisibility(isTouchDevice);
+
+    window.addEventListener('resize', () => {
+        updateMobileVisibility(toggleCb ? toggleCb.checked : isTouchDevice);
+    });
+    window.addEventListener('orientationchange', () => {
+        setTimeout(() => updateMobileVisibility(toggleCb ? toggleCb.checked : isTouchDevice), 120);
+    });
+
+    const activeTouchKeys = new Set();
+    const shoulderTimers = new Map();
+
+    function fireKey(type, key) {
+        window.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
+    }
+
+    function releaseKey(btn, key) {
+        if (btn) btn.classList.remove('active');
+        if (key === 'z' || key === 'x') return; // 900 ms zamanlayıcı serbest bırakır
+        if (activeTouchKeys.has(key)) {
+            activeTouchKeys.delete(key);
+            fireKey('keyup', key);
+        }
+    }
+
+    mobileLayer.querySelectorAll('[data-key]').forEach((btn) => {
+        const key = btn.getAttribute('data-key');
+        if (!key) return;
+
+        btn.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            btn.classList.add('active');
+            if (key === 'z' || key === 'x') {
+                if (shoulderTimers.has(key)) clearTimeout(shoulderTimers.get(key));
+                activeTouchKeys.add(key);
+                fireKey('keydown', key);
+                shoulderTimers.set(key, setTimeout(() => {
+                    shoulderTimers.delete(key);
+                    activeTouchKeys.delete(key);
+                    fireKey('keyup', key);
+                }, 900));
+            } else {
+                if (!activeTouchKeys.has(key)) {
+                    activeTouchKeys.add(key);
+                    fireKey('keydown', key);
+                }
+            }
+        });
+
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => {
+            btn.addEventListener(ev, (e) => {
+                e.preventDefault();
+                releaseKey(btn, key);
+            });
+        });
+    });
+
+    window.addEventListener('blur', () => {
+        activeTouchKeys.forEach((k) => fireKey('keyup', k));
+        activeTouchKeys.clear();
+        mobileLayer.querySelectorAll('.touch-btn.active').forEach((b) => b.classList.remove('active'));
+    });
+})();
+
+// 5. Öncelik, Çarpışma ve Dönüş Mantığı
+function showPriorityBanner(type, detail = '') {
+    const styles = {
+        priority: ["🔶 Vorfahrt — Öncelik Sende", "#ffd700", "#111"],
+        stop: ["🛑 STOP — Tam dur! 3 sn bekle, yol boşsa geç", "#d91e18", "#fff"],
+        give_way: ["🔻 Vorfahrt gewähren — Gelen varsa bekle", "#ff5555", "#fff"],
+        no_entry: [`⛔ Verbot der Einfahrt — ${detail || 'Einbahnstraße'} (Ters giriş yasak!)`, "#d91e18", "#fff"],
+        baustelle: ["🚧 Baustelle — 30 km/h ile yavaşla", "#fb923c", "#111"],
+        autobahn: ["🛣️ Autobahn (Zeichen 330.1) — Katılımda hızlan ve ayna/omuz kontrolü yap!", "#0055aa", "#fff"],
+        autobahn_end: ["🛣️ Ende der Autobahn (Zeichen 330.2) — Şehir içi hıza in!", "#0055aa", "#fff"],
+        kraftfahrstrasse: ["🚗 Kraftfahrstraße (Zeichen 331.1) — Min. 60 km/h", "#0055aa", "#fff"],
+        kraftfahrstrasse_end: ["🚗 Ende der Kraftfahrstraße (Zeichen 331.2)", "#0055aa", "#fff"],
+        ausfahrt: ["↗️ Ausfahrt (Zeichen 333) — Otoban Çıkışı (Çıkış şeridinde yavaşla)", "#0055aa", "#fff"],
+        ausfahrt_300: ["📏 Ausfahrt 300 m (Zeichen 450) — Sağ şeride geç, çıkışa hazırlan!", "#0055aa", "#fff"],
+        ausfahrt_200: ["📏 Ausfahrt 200 m (Zeichen 450) — Sağ şeritte kal, çıkış yaklaşıyor!", "#0055aa", "#fff"],
+        ausfahrt_100: ["📏 Ausfahrt 100 m (Zeichen 450) — Şimdi sağ sinyali yak (D / →), 100 m sonra çıkış şeridi!", "#0055aa", "#fff"],
+        accel_lane: ["🛣️ Einfädelungsstreifen (Hızlanma Şeridi) — Hızlan, ayna/omuz kontrolü yap ve katıl!", "#0055aa", "#fff"],
+        decel_lane: ["↗️ Ausfädelungsstreifen (Yavaşlama Şeridi) — Ana yoldan ayrıldın, şimdi yavaşla!", "#0055aa", "#fff"],
+        richt_130: ["🟦 Richtgeschwindigkeit 130 km/h — Tavsiye edilen otoban hızı", "#0055aa", "#fff"],
+        speed_end: ["⚪ Hız Sınırı Sonu (Zeichen 282) — Richtgeschwindigkeit 130 km/h", "#e5e7eb", "#111"],
+        rvl: ["⚠️ Rechts vor Links — Sağdakine Yol Ver", "#ffcc00", "#111"],
+        gelbblinker: ["⚠️ Gelbblinker — Rechts vor Links", "#ffcc00", "#111"],
+        signal: ["🚦 Trafik Işığı (Ampel) — Işığa Göre Hareket Et", "#222", "#fff"],
+        speed30_kita: ["🧸 30 + Kindergarten (6-22h) — Çocuklara dikkat!", "#ffe066", "#111"],
+        speed30_schule: ["🏫 30 + Schule — Okul bölgesi (30 km/h)", "#ffe066", "#111"],
+        speed30_krankenhaus: ["🏥 30 + Krankenhaus — Hastane bölgesi", "#e3f2fd", "#111"],
+        speed30_laerm: ["🌙 30 + Lärmschutz (22-6h)", "#e0e7ff", "#111"],
+        oncoming_left: ["⚠️ Gegenverkehr — Sola dönüşte karşıdan gelene yol ver!", "#dc2626", "#fff"],
+        sperrflaeche_wait: ["⏸️ Sperrfläche — Taralı alanın gerisinde bekle!", "#f59e0b", "#111"],
+        left_turn_yield: ["⬅️ Karşıdan gelene yol ver!", "#dc2626", "#fff"],
+        zebra_yield: ["🚶 Zebrastreifen (StVO § 26) — Yayaya yol ver!", "#dc2626", "#fff"],
+        cyclist_right: ["🚲 Bisikletli geliyor! Sağa dönüşte yol ver!", "#dc2626", "#fff"],
+        roundabout: ["🔄 Kreisverkehr — İçerideki araca yol ver! (Girerken sinyal verme)", "#00549f", "#fff"]
+    };
+    const st = styles[type];
+    if (!st) return;
+    priorityHudEl.innerText = st[0]; priorityHudEl.style.background = st[1]; priorityHudEl.style.color = st[2];
+    priorityHudEl.style.display = 'block';
+}
+
+function checkCrossingCats() {
+    if (currentEdge && (currentEdge.highway === 'motorway' || currentEdge.highway === 'motorway_link')) { catHudEl.style.display = 'none'; return false; }
+    const s = Math.sin(car.rotation.y), c = Math.cos(car.rotation.y);
+    let stop = false;
+    for (let i = 0; i < crossingCats.length; i++) {
+        const cat = crossingCats[i];
+        if (!cat.activeOnRoad) continue;
+        const dx = cat.group.position.x - car.position.x, dz = cat.group.position.z - car.position.z;
+        const fwd = dx * s + dz * c, lat = Math.abs(dx * (-c) + dz * s);
+        if (fwd > 1.8 && fwd < 19 && lat < 6.5) { stop = true; break; }
+    }
+    if (stop) {
+        if (speed > 0.6) {
+            catHudEl.innerText = "🚨 GEFAHRENBREMSUNG! (Acil Durum Freni) — Yola Kedi Çıktı! Frene sonuna kadar bas!";
+            catHudEl.style.background = "#dc2626";
+        } else {
+            catHudEl.innerText = "✅ GEFAHRENBREMSUNG Tamamlandı! (Acil Durum Freni) — Kedi geçene kadar bekle";
+            catHudEl.style.background = "#15803d";
+        }
+        catHudEl.style.display = 'block';
+    } else catHudEl.style.display = 'none';
+    return stop;
+}
+
+function checkZebraAndPedestrians() {
+    if (currentEdge && (currentEdge.highway === 'motorway' || currentEdge.highway === 'motorway_link')) { zebraHudEl.style.display = 'none'; return false; }
+    const s = Math.sin(car.rotation.y), c = Math.cos(car.rotation.y);
+    let near = false, stop = false;
+    for (let i = 0; i < zebraLocations.length; i++) {
+        const dx = zebraLocations[i].x - car.position.x, dz = zebraLocations[i].z - car.position.z;
+        const fwd = dx * s + dz * c, lat = Math.abs(dx * (-c) + dz * s);
+        if (fwd > -4 && fwd < 32 && lat < 9.5) { near = true; break; }
+    }
+    for (let i = 0; i < pedestrians.length; i++) {
+        const p = pedestrians[i];
+        if (!p.activeOnRoad) continue;
+        const dx = p.zx - car.position.x, dz = p.zz - car.position.z;
+        const fwd = dx * s + dz * c, lat = Math.abs(dx * (-c) + dz * s);
+        if (fwd > 2.5 && fwd < 18 && lat < 7.5) {
+            stop = true;
+            if (fwd < 8.0 && speed > 2.2) {
+                reportExamViolation('critical', 'ZEBRA_VIOLATION', 'Yaya geçidinde yayaya yol verilmedi (StVO § 26)');
+            }
+            break;
+        }
+    }
+    if (stop) { zebraHudEl.innerText = "🛑 Yaya Geçidinde Yaya Var — Dur ve Yol Ver! (StVO § 26)"; zebraHudEl.style.background = "#d91e18"; zebraHudEl.style.display = 'block'; }
+    else if (near) { zebraHudEl.innerText = "🚶 Zebrastreifen (Yaya Geçidi) — Yayalara Dikkat!"; zebraHudEl.style.background = "rgba(15,118,110,0.94)"; zebraHudEl.style.display = 'block'; }
+    else zebraHudEl.style.display = 'none';
+    return stop;
+}
+
+function checkNearbyBuses() {
+    const s = Math.sin(car.rotation.y), c = Math.cos(car.rotation.y);
+    let speedCap = Infinity, mustStop = false, stopReason = null, activeStop = null;
+    for (let i = 0; i < busStops.length; i++) {
+        const st = busStops[i];
+        if (!st.hasBus || st.departState === 'gone') continue;
+        const dx = st.busX - car.position.x, dz = st.busZ - car.position.z;
+        const fwd = dx * s + dz * c, rd = dx * (-c) + dz * s;
+        const sameDir = Math.abs(normalizeAngle(st.heading - car.rotation.y)) < 1.05;
+
+        if (st.busMode === 'departing' && sameDir && fwd > 2 && fwd < 28 && Math.abs(rd) < 9.5) {
+            if (st.departState === 'waiting') st.departState = 'pulling_out';
+            if (st.departProgress < 16) { mustStop = true; stopReason = 'departing'; activeStop = st; speedCap = 0; break; }
+        }
+        if (sameDir && fwd > 4.2 && fwd < 11.4 && Math.abs(rd) < 2.45) {
+            mustStop = true; stopReason = 'blocked'; activeStop = st; speedCap = 0; break;
+        }
+        if (fwd > -8 && fwd < 28 && Math.abs(rd) < 10) {
+            activeStop = st;
+            const cap = st.busMode === 'hazard' ? 2.1 : 6.1;
+            if (cap < speedCap) speedCap = cap;
+        }
+    }
+    if (mustStop && stopReason === 'departing') { busHudEl.innerText = "🚌 Otobüs Sol Sinyal Verdi — Duraktan Çıkışına Yol Ver!"; busHudEl.style.background = "#2563eb"; busHudEl.style.color = "#fff"; busHudEl.style.display = 'block'; }
+    else if (mustStop && stopReason === 'blocked') { busHudEl.innerText = "🛑 Önünde Otobüs Var! Sola geçmek için Q tuşuna bas (Normal: E)"; busHudEl.style.background = "#d91e18"; busHudEl.style.color = "#fff"; busHudEl.style.display = 'block'; }
+    else if (activeStop) {
+        busHudEl.innerText = activeStop.busMode === 'hazard' ? "🚌 Haltestelle (Warnblinker!) — Adım Hızıyla (7 km/h) Geç! (StVO § 20)" : "🚌 Otobüs Durağı (Haltestelle) — Yavaşla ve Dikkat Et!";
+        busHudEl.style.background = activeStop.busMode === 'hazard' ? "#f59e0b" : "#15803d";
+        busHudEl.style.color = activeStop.busMode === 'hazard' ? "#111" : "#fff";
+        busHudEl.style.display = 'block';
+    } else busHudEl.style.display = 'none';
+    return { speedCap, mustStop };
+}
+
+function getForbiddenOnewayMatch(nextNode) {
+    if (!nextNode || turnIntent === 'straight') return null;
+    const picked = pickNextEdge(currentFromId, currentToId, turnIntent, false);
+    if (picked && picked.edge && ((turnIntent === 'right' && picked.angle < -0.15) || (turnIntent === 'left' && picked.angle > 0.15))) return null;
+    if (turnIntent === 'left' && picked && picked.edge && Math.abs(picked.angle) < 0.35) return null;
+    const th = normalizeAngle(car.rotation.y + (turnIntent === 'right' ? -Math.PI / 2 : Math.PI / 2));
+    for (let i = 0; i < onewayEdges.length; i++) {
+        const oe = onewayEdges[i];
+        if (oe.toId === nextNode.id && oe.fromId !== currentFromId && Math.abs(normalizeAngle(th - oe.forbiddenHeading)) < 0.55) return oe.name;
+    }
+    return null;
+}
+
+function hasIncomingTrafficFromRight(prevId, nextNode) {
+    if (!nextNode || !nextNode.incoming || !nextNode.incoming.length) return false;
+    const pn = roadGraph.get(prevId); if (!pn) return false;
+    const mh = Math.atan2(nextNode.x - pn.x, nextNode.z - pn.z);
+    for (let i = 0; i < nextNode.incoming.length; i++) {
+        const inc = nextNode.incoming[i];
+        if (inc.from === prevId) continue;
+        const rel = normalizeAngle(Math.atan2(inc.x - nextNode.x, inc.z - nextNode.z) - mh);
+        if (rel < -0.35 && rel > -2.4) return true;
+    }
+    return false;
+}
+
+function updateUpcomingPriority() {
+    if (!currentToId || !currentEdge) { priorityHudEl.style.display = 'none'; return; }
+    const al = getActiveSpeedLimitKmh(currentEdge);
+    if (al !== currentLimitKmh) {
+        currentLimitKmh = al;
+        applySpeedSignHUD(al, currentEdge.highway === 'motorway' && al >= 130);
+        if (targetSpeed > 0) targetSpeed = al / 3.6;
+    }
+
+    const distLeft = edgeLength - edgeDist, nextNode = roadGraph.get(currentToId);
+    const fm = distLeft < 28 ? getForbiddenOnewayMatch(nextNode) : null;
+    if (fm) {
+        showPriorityBanner('no_entry', fm);
+        if (distLeft < 8 && speed > 1.2) {
+            reportExamViolation('critical', 'EINBAHN_ENTRY', `Tek yönlü yola (Einbahnstraße) ters giriş: ${fm}`);
+        }
+        return;
+    }
+
+    const sy = Math.sin(car.rotation.y), cy = Math.cos(car.rotation.y);
+    let detected = null, bestScore = Infinity;
+    for (let i = 0; i < hamburgPrioritySigns.length; i++) {
+        const s = hamburgPrioritySigns[i];
+        if (s.type === 'no_entry') continue;
+        const dx = s.x - car.position.x, dz = s.z - car.position.z;
+        if (Math.abs(dx) > 55 || Math.abs(dz) > 55) continue;
+        const fwd = dx * sy + dz * cy, rd = dx * (-cy) + dz * sy;
+        if (fwd > 1 && fwd < 48 && rd > -2.5 && rd < 15.5) {
+            if (s.azimut !== null) {
+                const rad = s.azimut * Math.PI / 180;
+                if (sy * Math.sin(rad) + cy * (-Math.cos(rad)) < 0.3) continue;
+            }
+            const sc = fwd + Math.abs(rd) * 1.5;
+            if (sc < bestScore) { bestScore = sc; detected = s; }
+        }
+    }
+    if (detected) { showPriorityBanner(detected.type); return; }
+    if (distLeft > 35) { priorityHudEl.style.display = 'none'; return; }
+
+    const sign = nodeSigns.get(currentToId);
+    if (sign === 'signal') {
+        const tl = getNearestTrafficLight(nextNode, 25);
+        if (tl && tl.state && tl.state.main === 'blink_yellow') showPriorityBanner('gelbblinker');
+        else showPriorityBanner('signal');
+    } else if (sign === 'stop' || sign === 'give_way') showPriorityBanner(sign);
+    else if (nextNode && hasIncomingTrafficFromRight(currentFromId, nextNode) && !mainRoadTypes.includes(currentEdge.highway)) {
+        showPriorityBanner('rvl');
+        const pn = roadGraph.get(currentFromId);
+        if (typeof spawnRightPriorityTraffic === 'function' && pn) spawnRightPriorityTraffic(nextNode, Math.atan2(nextNode.x - pn.x, nextNode.z - pn.z));
+    }
+    else priorityHudEl.style.display = 'none';
+}
+
+function pickNextEdge(prevId, currId, intent, consumeIntent = true) {
+    const pn = roadGraph.get(prevId), cn = roadGraph.get(currId);
+    if (!pn || !cn) return null;
+    const dxIn = cn.x - pn.x, dzIn = cn.z - pn.z;
+    const lenIn = Math.hypot(dxIn, dzIn) || 1;
+    const curDirX = dxIn / lenIn, curDirZ = dzIn / lenIn;
+    const rightX = -curDirZ;
+    const rightZ = curDirX;
+    const inH = Math.atan2(dxIn, dzIn);
+
+    const cands = (cn.neighbors || []).filter(n => n.to !== prevId);
+    if (cands.length === 0) return null;
+
+    const scoreCandidate = (edge) => {
+        const nn = roadGraph.get(edge.to);
+        if (!nn) return { edge, angle: 0, fwdDot: 1, rightDot: 0 };
+        const dx = nn.x - cn.x, dz = nn.z - cn.z;
+        const l = Math.hypot(dx, dz) || 1;
+        const cx = dx / l, cz = dz / l;
+        const fwdDot = cx * curDirX + cz * curDirZ;
+        const rightDot = cx * rightX + cz * rightZ;
+        const angle = normalizeAngle(Math.atan2(dx, dz) - inH);
+        return { edge, angle, fwdDot, rightDot };
+    };
+
+    if (cands.length === 1) {
+        const single = scoreCandidate(cands[0]);
+        return single;
+    }
+
+    const scored = cands.map(scoreCandidate);
+
+    const logTurnChoice = (chosenItem) => {
+        if (!consumeIntent || (intent !== 'right' && intent !== 'left')) return;
+        const candList = scored.map(s => `${s.edge.highway}:r=${s.rightDot.toFixed(2)},f=${s.fwdDot.toFixed(2)}`).join(' | ');
+        const chosenStr = chosenItem ? `${chosenItem.edge.highway}:r=${chosenItem.rightDot.toFixed(2)}` : 'none';
+        console.log(`[TURN_DEBUG] intent=${intent}, candidates=[${candList}], chosen=${chosenStr}`);
+    };
+    const logIntentPick = (reason, chosenItem) => {
+        if (!consumeIntent) return;
+        console.warn(`[INTENT_PICK] reason=${reason} highway=${chosenItem.edge.highway ?? ''} name=${chosenItem.edge.name ?? ''} angleDeg=${chosenItem.angle * 57.3} rightDot=${chosenItem.rightDot}`);
+    };
+
+    if (intent === 'right') {
+        const rightLinks = scored
+            .filter(s => String(s.edge.highway || '').endsWith('_link') && s.rightDot > 0.15 && s.fwdDot > -0.5)
+            .sort((a, b) => b.rightDot - a.rightDot);
+        if (rightLinks.length) {
+            logTurnChoice(rightLinks[0]);
+            logIntentPick('pickNextEdge:rightLink', rightLinks[0]);
+            if (consumeIntent) setTurnIntent('straight', 'pickNextEdge:rightLink');
+            return rightLinks[0];
+        }
+    }
+
+    if (window.AutoAudit && window.AutoAudit.active && Array.isArray(autoRouteNodes) && autoRouteNodes.length >= 2) {
+        const rIdx = autoRouteNodes[autoRouteIndex] === currId ? autoRouteIndex : autoRouteNodes.indexOf(currId);
+        if (rIdx >= 0 && rIdx + 1 < autoRouteNodes.length) {
+            const targetNextId = autoRouteNodes[rIdx + 1];
+            const routeHit = scored.find(s => s.edge.to === targetNextId);
+            if (routeHit) {
+                logTurnChoice(routeHit);
+                logIntentPick('pickNextEdge:autoRoute', routeHit);
+                if (consumeIntent) setTurnIntent('straight', 'pickNextEdge:autoRoute');
+                return routeHit;
+            }
+        }
+    }
+
+    if (intent === 'right') {
+        const ro = scored
+            .filter(s => s.rightDot > 0.42 && s.fwdDot > -0.5)
+            .sort((a, b) => b.rightDot - a.rightDot);
+        if (ro.length) {
+            logTurnChoice(ro[0]);
+            logIntentPick('pickNextEdge:right', ro[0]);
+            if (consumeIntent) setTurnIntent('straight', 'pickNextEdge:right');
+            return ro[0];
+        }
+    }
+
+    if (intent === 'left') {
+        const lo = scored
+            .filter(s => s.rightDot < -0.42 && s.fwdDot > -0.5)
+            .sort((a, b) => a.rightDot - b.rightDot);
+        if (lo.length) {
+            logTurnChoice(lo[0]);
+            logIntentPick('pickNextEdge:left', lo[0]);
+            if (consumeIntent) setTurnIntent('straight', 'pickNextEdge:left');
+            return lo[0];
+        }
+    }
+
+    if (intent === 'right') {
+        const nonLeft = scored.filter(s => s.rightDot >= -0.15).sort((a, b) => b.fwdDot - a.fwdDot);
+        if (nonLeft.length) {
+            logTurnChoice(nonLeft[0]);
+            return nonLeft[0];
+        }
+    }
+    if (intent === 'left') {
+        const nonRight = scored.filter(s => s.rightDot <= 0.15).sort((a, b) => b.fwdDot - a.fwdDot);
+        if (nonRight.length) {
+            logTurnChoice(nonRight[0]);
+            return nonRight[0];
+        }
+    }
+
+    scored.sort((a, b) => b.fwdDot - a.fwdDot);
+    logTurnChoice(scored[0]);
+    return scored[0];
+}
+
+function checkMandatoryDirectionViolation(prevNode, currNode, approachEdge, maneuver, latOff) {
+    if (!prevNode || !currNode || !maneuver) return;
+    const outBranches = (currNode.neighbors || []).filter(n => n.to !== prevNode.id).length;
+    const totalBranches = (currNode.neighbors ? currNode.neighbors.length : 0) + (currNode.incoming ? currNode.incoming.length : 0);
+    if (outBranches < 2 && totalBranches < 3) return;
+
+    let violated = false;
+    const approachH = Math.atan2(currNode.x - prevNode.x, currNode.z - prevNode.z);
+    const sy = Math.sin(approachH), cy = Math.cos(approachH);
+
+    if (Array.isArray(window.mandatorySigns) && window.mandatorySigns.length > 0) {
+        const allowedMap = {
+            mandatory_straight: ['straight'],
+            mandatory_left: ['left'],
+            mandatory_right: ['right'],
+            mandatory_straight_left: ['straight', 'left'],
+            mandatory_straight_right: ['straight', 'right'],
+            mandatory_left_right: ['left', 'right']
+        };
+        let bestSign = null, bestD = 28;
+        for (let i = 0; i < window.mandatorySigns.length; i++) {
+            const ms = window.mandatorySigns[i];
+            if (!ms || !allowedMap[ms.type]) continue;
+            const d = Math.hypot(ms.x - currNode.x, ms.z - currNode.z);
+            if (d > bestD) continue;
+            if (ms.azimut !== null && ms.azimut !== undefined) {
+                const rad = ms.azimut * Math.PI / 180;
+                if (sy * Math.sin(rad) + cy * (-Math.cos(rad)) < 0.4) continue;
+            }
+            bestD = d;
+            bestSign = ms;
+        }
+        if (bestSign && !allowedMap[bestSign.type].includes(maneuver)) {
+            violated = true;
+        }
+    }
+
+    if (!violated && approachEdge && Array.isArray(approachEdge.resolvedTurnLanes) && approachEdge.resolvedTurnLanes.length > 0) {
+        const lanes = approachEdge.resolvedTurnLanes;
+        const band = typeof getApproachBand === 'function'
+            ? getApproachBand(approachEdge)
+            : (approachEdge.isOneway
+                ? { minR: -(approachEdge.width || 7) * 0.36, maxR: (approachEdge.width || 7) * 0.36 }
+                : { minR: (approachEdge.width || 7) * 0.06, maxR: (approachEdge.width || 7) * 0.44 });
+        const halfW = (approachEdge.width || 7.0) * 0.5;
+        const safeMinR = Math.max(-halfW + 0.35, band.minR);
+        const safeMaxR = Math.min(halfW - 0.35, band.maxR);
+        const laneSpan = Math.max(0.5, safeMaxR - safeMinR);
+        const rawLaneIdx = Math.floor(((latOff - safeMinR) / laneSpan) * lanes.length);
+        const laneIdx = Math.max(0, Math.min(lanes.length - 1, rawLaneIdx));
+        const tokens = String(lanes[laneIdx] || '').split(';').map(t => t.trim()).filter(Boolean);
+        const onlyThrough = tokens.length > 0 && tokens.every(t => t === 'through' || t === 'straight');
+        if (onlyThrough && (maneuver === 'left' || maneuver === 'right')) {
+            violated = true;
+        }
+    }
+
+    if (violated) {
+        reportExamViolation('critical', 'MANDATORY_DIRECTION_VIOLATION', 'Zorunlu yön levhası veya şerit oku ihlal edildi! (StVO § 41)');
+    }
+}
+
+function getOncomingThreatForLeftTurn(currNode, playerHeading) {
+    if (!currNode || typeof trafficCars === 'undefined' || !trafficCars.length) return null;
+    let closest = null;
+    for (let i = 0; i < trafficCars.length; i++) {
+        const npc = trafficCars[i];
+        if (!npc || !npc.group || !npc.group.visible || !npc.edge) continue;
+        const npcSpeed = npc.currentSpeed !== undefined ? npc.currentSpeed : (npc.speed || 0);
+        if (npcSpeed <= 1.2) continue;
+
+        const dx = currNode.x - npc.group.position.x;
+        const dz = currNode.z - npc.group.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 4 || dist > 32) continue;
+
+        let npcHeading = npc.group.rotation.y;
+        if (npc.fromId && npc.toId && roadGraph.has(npc.fromId) && roadGraph.has(npc.toId)) {
+            const fnN = roadGraph.get(npc.fromId);
+            const tnN = roadGraph.get(npc.toId);
+            npcHeading = Math.atan2(tnN.x - fnN.x, tnN.z - fnN.z);
+        }
+
+        if (Math.abs(normalizeAngle(npcHeading - (playerHeading + Math.PI))) >= 0.65) continue;
+
+        const dot = Math.sin(npcHeading) * (dx / dist) + Math.cos(npcHeading) * (dz / dist);
+        if (dot <= 0.5) continue;
+
+        if (!closest || dist < closest.dist) {
+            closest = { npc, dist };
+        }
+    }
+    return closest;
+}
+
+function startCornerTurn(prevNode, currNode, nextEdge, angleDiff) {
+    const isR = angleDiff < -0.42, isL = angleDiff > 0.42;
+    if (!isR && !isL) { activeTurnAnim = null; return; }
+    const nn = roadGraph.get(nextEdge.to);
+    if (!prevNode || !currNode || !nn) { activeTurnAnim = null; return; }
+
+    const sh = Math.atan2(currNode.x - prevNode.x, currNode.z - prevNode.z);
+    let hasProtectedGreenLeft = false;
+    let hasOncomingYieldThreat = false;
+    if (isR) {
+        if (window.AutoAudit && window.AutoAudit.active) window.AutoAudit.recordManeuver('rightTurns');
+        if (isFreeTrafficEnabled() && window.Cyclists && typeof window.Cyclists.getThreatForRightTurn === 'function') {
+            const cycThreat = window.Cyclists.getThreatForRightTurn(car.position, car.rotation.y);
+            if (cycThreat) {
+                reportExamViolation('critical', 'CYCLIST_YIELD_VIOLATION', 'Sağa dönerken düz giden bisikletliye yol vermediniz! (StVO § 9 Abs. 3)');
+            }
+        }
+    }
+    if (isL) {
+        if (window.AutoAudit && window.AutoAudit.active) window.AutoAudit.recordManeuver('leftTurns');
+        const threat = getOncomingThreatForLeftTurn(currNode, sh);
+        const tlLeft = typeof getNearestTrafficLight === 'function' ? getNearestTrafficLight(currNode, 25) : null;
+        hasProtectedGreenLeft = !!(tlLeft && tlLeft.state && tlLeft.state.arrowLeft === 'green');
+        if (threat && !hasProtectedGreenLeft) {
+            hasOncomingYieldThreat = true;
+            if (threat.dist < 22) {
+                reportExamViolation('critical', 'ONCOMING_YIELD_VIOLATION', 'Sola dönerken karşıdan gelen araca (Gegenverkehr) yol vermediniz! (StVO § 9(3))');
+            }
+        }
+    }
+
+    laneIndexFromRight = 0;
+    forceLeftPass = false;
+    const eh = Math.atan2(nn.x - currNode.x, nn.z - currNode.z);
+    const fromX = car.position.x;
+    const fromZ = car.position.z;
+    const exitDist = Math.min((nextEdge.len || 12) * 0.65, isR ? 6.0 : 9.5);
+    const endOff = onAuxAccelLane && nextEdge.highway === 'motorway'
+        ? ((nextEdge.width || 9.6) * 0.5) + 1.6
+        : getTargetLaneOffset(nextEdge, 'straight', 99);
+    const startY = currentEdge?.y2 ?? currentEdge?.yOffset ?? 0.12;
+    const endY = nextEdge.y1 ?? nextEdge.yOffset ?? startY;
+    const toX = currNode.x + Math.sin(eh) * exitDist - Math.cos(eh) * endOff;
+    const toZ = currNode.z + Math.cos(eh) * exitDist + Math.sin(eh) * endOff;
+
+    const d1x = Math.sin(sh), d1z = Math.cos(sh);
+    const d2x = Math.sin(eh), d2z = Math.cos(eh);
+    const dxFT = toX - fromX, dzFT = toZ - fromZ;
+    const det = d1x * d2z - d1z * d2x;
+
+    let ctrlX = (fromX + toX) * 0.5;
+    let ctrlZ = (fromZ + toZ) * 0.5;
+    if (Math.abs(det) > 1e-3) {
+        const t1 = (dxFT * d2z - dzFT * d2x) / det;
+        const t2 = (d1x * dzFT - d1z * dxFT) / det;
+        const ix = fromX + t1 * d1x;
+        const iz = fromZ + t1 * d1z;
+        if (
+            Number.isFinite(ix) && Number.isFinite(iz) &&
+            t1 > 0 && t2 > 0 &&
+            Math.hypot(ix - fromX, iz - fromZ) <= 25 &&
+            Math.hypot(ix - toX, iz - toZ) <= 25
+        ) {
+            ctrlX = ix;
+            ctrlZ = iz;
+        }
+    }
+
+    const refSpeed = isR ? 3.4 : 4.2;
+    const maxSpeed = isR ? 4.2 : 5.0;
+    if (hasOncomingYieldThreat) {
+        if (targetSpeed > 1.8) targetSpeed = 1.8;
+        if (speed > 2.2) speed = 2.2;
+    } else {
+        if (targetSpeed > refSpeed) targetSpeed = refSpeed;
+        if (speed > maxSpeed) speed = maxSpeed;
+    }
+
+    const arcLen = Math.hypot(ctrlX - fromX, ctrlZ - fromZ) + Math.hypot(toX - ctrlX, toZ - ctrlZ);
+    const duration = Math.max(0.75, arcLen / refSpeed);
+
+    activeTurnAnim = {
+        type: 'bezier',
+        turnDir: isR ? 'right' : 'left',
+        currNode,
+        hasProtectedGreenLeft,
+        fromX, fromZ,
+        ctrlX, ctrlZ,
+        toX, toZ,
+        startHeading: sh,
+        endHeading: eh,
+        exitDist,
+        endOff,
+        startY,
+        endY,
+        refSpeed,
+        t: 0,
+        duration
+    };
+    if (hasOncomingYieldThreat) {
+        showPriorityBanner('left_turn_yield');
+    }
+    logTurnEvent('TURN_START', {
+        type: activeTurnAnim.type || 'bezier',
+        isRight: isR,
+        angleDeg: +(angleDiff * 57.3).toFixed(1),
+        R: null,
+        dur: +activeTurnAnim.duration.toFixed(2),
+        spd: +speed.toFixed(1),
+        startJumpM: +Math.hypot(car.position.x - fromX, car.position.z - fromZ).toFixed(2)
+    });
+    if (typeof showWarning === 'function') {
+        showWarning(isR
+            ? '➡️ Sağa dönüş — max 12 km/h'
+            : '⬅️ Sola dönüş — karşı trafik kontrolü & max 15 km/h');
+    }
+}
+
+// 6. Başlatma & Animasyon Döngüsü
+initBirds();
+if (isFreeTrafficEnabled() && typeof initTrafficPool === 'function') initTrafficPool();
+try {
+    const savedScenario = sessionStorage.getItem('hamburg_sim_scenario');
+    if (savedScenario) {
+        const sEl = document.getElementById('scenario-select');
+        if (sEl && [...sEl.options].some(o => o.value === savedScenario)) sEl.value = savedScenario;
+        if (savedScenario === 'free_drive') setTrafficEnabled(false);
+    }
+} catch (e) {}
+initCarAndBusModels();
+fetchOSMData().then(() => fetchHamburgSigns()).finally(() => {
+    hideLoading();
+    try {
+        const persistedScenario = localStorage.getItem('hamburgSim_activeScenario') || sessionStorage.getItem('hamburg_sim_active_scenario');
+        if (persistedScenario === 'left_turn_oststeinbeker' && window.ExamArena) {
+            const sEl = document.getElementById('scenario-select');
+            if (sEl) sEl.value = 'left_turn_oststeinbeker';
+            window.loadSelectedScenario();
+        }
+    } catch (e) {}
+});
+
+const clock = new THREE.Clock();
+let totalTime = 0;
+let stopNodeCheckedId = null;
+let stoppedAtStopNode = false;
+let stoppedBeforeSignal = false;
+let examSpeedingTimer = 0;
+let lastSperrflaecheViolationTime = -999;
+let lastZebraYieldViolationTime = -999;
+let lastZebraOvertakeViolationTime = -999;
+
+function toggleLeftTurnScenario() {
+    if (window.PilotLeftTurnScenario && window.PilotLeftTurnScenario.active) {
+        window.PilotLeftTurnScenario.stop();
+        try { sessionStorage.removeItem('hamburg_sim_active_scenario'); } catch (e) {}
+        return;
+    }
+    const sel = document.getElementById('scenario-select');
+    if (sel) sel.value = 'left_turn_oststeinbeker';
+    if (typeof window.loadSelectedScenario === 'function') {
+        window.loadSelectedScenario();
+    }
+}
+
+window.PilotLeftTurnScenario = (function () {
+    const state = {
+        active: false,
+        cfg: null,
+        timer: 0,
+        phase: 'RED',
+        centerNode: null,
+        waitX: 0,
+        waitZ: 0,
+        enteredWaitPos: false,
+        leftSignalUsed: false,
+        redViolationReported: false,
+        yieldViolationReported: false,
+        missingSignalReported: false,
+        completed: false,
+        waitCrossGroup: null,
+        npcs: [],
+        overriddenLights: [],
+        guideText: ''
+    };
+
+    function setGuide(text, borderCol = '#7c3aed') {
+        if (state.guideText === text) return;
+        state.guideText = text;
+        const el = document.getElementById('scenario-guide-hud');
+        if (!el) return;
+        if (!text) {
+            el.style.display = 'none';
+            return;
+        }
+        el.innerText = text;
+        el.style.borderColor = borderCol;
+        el.style.display = 'block';
+    }
+
+    function setTrafficLightMain(tl, color) {
+        if (!tl || !tl.mats) return;
+        tl.manualOverride = true;
+        if (!tl.state) tl.state = {};
+        tl.state.main = color;
+        tl.state.arrowLeft = 'off';
+        tl.state.arrowRight = 'off';
+        const r = color === 'red', y = color === 'yellow', g = color === 'green';
+        if (tl.mats.red) tl.mats.red.color.setHex(r ? 0xff2222 : 0x330000);
+        if (tl.mats.yellow) tl.mats.yellow.color.setHex(y ? 0xffbb00 : 0x332200);
+        if (tl.mats.green) tl.mats.green.color.setHex(g ? 0x00ff55 : 0x003311);
+        ['arrowRed', 'arrowYellow', 'arrowGreen'].forEach(k => {
+            if (tl.mats[k]) tl.mats[k].color.setHex(0x111111);
+        });
+    }
+
+    function findArmChain(centerNode, dirTargetX, dirTargetZ, preferName, maxBack = 60) {
+        const incList = (centerNode.incoming || []).map(inc => {
+            const fn = roadGraph.get(inc.from);
+            const edge = fn ? (fn.neighbors || []).find(e => e.to === centerNode.id) : null;
+            if (!fn || !edge) return null;
+            const dx = centerNode.x - fn.x, dz = centerNode.z - fn.z;
+            const len = Math.hypot(dx, dz) || 1;
+            const dot = (dx / len) * dirTargetX + (dz / len) * dirTargetZ;
+            const nameMatch = preferName && edge.name && String(edge.name).toLowerCase().includes(preferName.toLowerCase()) ? 1 : 0;
+            return { fn, edge, dot, nameMatch };
+        }).filter(Boolean).sort((a, b) => (b.nameMatch - a.nameMatch) || (b.dot - a.dot));
+
+        if (!incList.length) return [];
+        const chain = [{ fromNode: incList[0].fn, toNode: centerNode, edge: incList[0].edge }];
+        let total = incList[0].edge.len || 10;
+        let cur = incList[0].fn;
+        const seen = new Set([centerNode.id, cur.id]);
+        while (total < maxBack) {
+            const curH = Math.atan2(chain[chain.length - 1].toNode.x - cur.x, chain[chain.length - 1].toNode.z - cur.z);
+            let best = null, bestDiff = 0.65;
+            for (const inc of (cur.incoming || [])) {
+                if (seen.has(inc.from)) continue;
+                const pfn = roadGraph.get(inc.from);
+                const pe = pfn ? (pfn.neighbors || []).find(e => e.to === cur.id) : null;
+                if (!pfn || !pe) continue;
+                const ph = Math.atan2(cur.x - pfn.x, cur.z - pfn.z);
+                const diff = Math.abs(normalizeAngle(ph - curH));
+                if (diff < bestDiff) { bestDiff = diff; best = { fromNode: pfn, toNode: cur, edge: pe }; }
+            }
+            if (!best) break;
+            chain.unshift(best);
+            seen.add(best.fromNode.id);
+            total += best.edge.len || 10;
+            cur = best.fromNode;
+        }
+        return chain;
+    }
+
+    function findOutArm(centerNode, dirTargetX, dirTargetZ, preferName) {
+        const outs = (centerNode.neighbors || []).map(edge => {
+            const tn = roadGraph.get(edge.to);
+            if (!tn) return null;
+            const dx = tn.x - centerNode.x, dz = tn.z - centerNode.z;
+            const len = Math.hypot(dx, dz) || 1;
+            const dot = (dx / len) * dirTargetX + (dz / len) * dirTargetZ;
+            const nameMatch = preferName && edge.name && String(edge.name).toLowerCase().includes(preferName.toLowerCase()) ? 1 : 0;
+            return { fromNode: centerNode, toNode: tn, edge, dot, nameMatch };
+        }).filter(Boolean).sort((a, b) => (b.nameMatch - a.nameMatch) || (b.dot - a.dot));
+        return outs.length ? outs[0] : null;
+    }
+
+    function samplePointsAlongChain(chain, distFromEnd) {
+        let rem = Math.max(0, distFromEnd);
+        for (let i = chain.length - 1; i >= 0; i--) {
+            const seg = chain[i];
+            const len = Math.max(0.1, seg.edge.len || 1);
+            if (rem <= len || i === 0) {
+                const edgeDistVal = Math.max(0, len - rem);
+                return { seg, edgeDist: edgeDistVal };
+            }
+            rem -= len;
+        }
+        return null;
+    }
+
+    function stop() {
+        state.active = false;
+        if (state.waitCrossGroup && typeof scene !== 'undefined') {
+            scene.remove(state.waitCrossGroup);
+            state.waitCrossGroup.traverse(o => {
+                if (o.geometry) o.geometry.dispose();
+                if (o.material) o.material.dispose();
+            });
+            state.waitCrossGroup = null;
+        }
+        state.npcs.forEach(n => {
+            if (n.group && typeof scene !== 'undefined') scene.remove(n.group);
+        });
+        state.npcs = [];
+        state.overriddenLights.forEach(tl => { tl.manualOverride = false; });
+        state.overriddenLights = [];
+        setGuide('');
+    }
+
+    function start(cfg) {
+        stop();
+        if (typeof roadGraph === 'undefined' || roadGraph.size === 0 || !car) return;
+        setTrafficEnabled(false);
+        state.cfg = cfg || SCENARIO_CONFIGS.left_turn_oststeinbeker;
+        const targetXZ = typeof latLonToXZ === 'function'
+            ? latLonToXZ(state.cfg.lat, state.cfg.lon)
+            : { x: 0, z: 0 };
+
+        let bestNode = null, bestScore = Infinity;
+        roadGraph.forEach(nd => {
+            const deg = (nd.neighbors ? nd.neighbors.length : 0);
+            if (deg < 2) return;
+            const d = Math.hypot(nd.x - targetXZ.x, nd.z - targetXZ.z);
+            const score = d - (deg >= 3 ? 12 : 0);
+            if (score < bestScore) { bestScore = score; bestNode = nd; }
+        });
+        if (!bestNode) return;
+        state.centerNode = bestNode;
+
+        const southApproachChain = findArmChain(bestNode, 0, -1, state.cfg.approachStreet, 30);
+        const northIncomingChain = findArmChain(bestNode, 0, 1, state.cfg.oncomingStreet, 65);
+        const southExit = findOutArm(bestNode, 0, 1, state.cfg.approachStreet);
+        const westExit = findOutArm(bestNode, -1, 0, state.cfg.targetLeftStreet);
+
+        if (!southApproachChain.length) return;
+        const playerSpawn = samplePointsAlongChain(southApproachChain, 13.5);
+        if (playerSpawn) {
+            const { seg, edgeDist: ed } = playerSpawn;
+            currentFromId = seg.fromNode.id;
+            currentToId = seg.toNode.id;
+            currentEdge = seg.edge;
+            edgeLength = Math.max(0.1, seg.edge.len || 1);
+            edgeDist = ed;
+            laneIndexFromRight = getMaxLaneIndex(seg.edge);
+            currentLatOffset = getTargetLaneOffset(seg.edge, 'left', edgeLength - edgeDist);
+            forceLeftPass = false;
+            inAccelLane = false;
+            onAuxAccelLane = false;
+            activeTurnAnim = null;
+            speed = 0;
+            targetSpeed = 0;
+            const h = Math.atan2(seg.toNode.x - seg.fromNode.x, seg.toNode.z - seg.fromNode.z);
+            const ratio = edgeDist / edgeLength;
+            const y1 = seg.edge.y1 ?? seg.edge.yOffset ?? 0.015;
+            const y2 = seg.edge.y2 ?? y1;
+            car.position.set(
+                seg.fromNode.x + (seg.toNode.x - seg.fromNode.x) * ratio - Math.cos(h) * currentLatOffset,
+                y1 + (y2 - y1) * ratio + 0.08,
+                seg.fromNode.z + (seg.toNode.z - seg.fromNode.z) * ratio + Math.sin(h) * currentLatOffset
+            );
+            car.rotation.set(0, h, 0);
+            camYaw = h;
+            prevCarX = car.position.x;
+            prevCarZ = car.position.z;
+            prevCarYaw = h;
+            if (followCamera) {
+                camera.position.set(car.position.x - Math.sin(h) * 10, car.position.y + 4.5, car.position.z - Math.cos(h) * 10);
+                camera.lookAt(car.position.x, car.position.y + 1.5, car.position.z);
+            }
+            setTurnIntent('straight');
+            updateRoadHUD(seg.edge);
+        }
+
+        state.waitX = bestNode.x - 2.0;
+        state.waitZ = bestNode.z + 2.0;
+        const crossGrp = new THREE.Group();
+        const crossMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, depthTest: true, depthWrite: false, transparent: true, opacity: 0.95 });
+        for (const rotY of [Math.PI / 4, -Math.PI / 4]) {
+            const bar = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.30), crossMat);
+            bar.rotation.x = -Math.PI / 2;
+            bar.rotation.z = rotY;
+            bar.position.set(state.waitX, 0.05, state.waitZ);
+            bar.renderOrder = 3;
+            crossGrp.add(bar);
+        }
+        scene.add(crossGrp);
+        state.waitCrossGroup = crossGrp;
+
+        state.overriddenLights = [];
+        if (typeof trafficLights !== 'undefined') {
+            trafficLights.forEach(tl => {
+                if (tl && tl.x !== undefined && Math.hypot(tl.x - bestNode.x, tl.z - bestNode.z) < 35) {
+                    setTrafficLightMain(tl, 'red');
+                    state.overriddenLights.push(tl);
+                }
+            });
+        }
+
+        state.npcs = [];
+        if (northIncomingChain.length && typeof window.createScenarioNpcMesh === 'function') {
+            const northDirX = bestNode.x - northIncomingChain[0].fromNode.x;
+            const northDirZ = bestNode.z - northIncomingChain[0].fromNode.z;
+            const nLen = Math.hypot(northDirX, northDirZ) || 1;
+            const nx = northDirX / nLen, nz = northDirZ / nLen;
+            const nRightX = -nz, nRightZ = nx;
+            const npcStartX = bestNode.x, npcStartZ = bestNode.z;
+            const laneRightOff = 1.65;
+
+            const specs = [
+                { distNorth: 16, action: 'straight', modelIdx: 0 },
+                { distNorth: 30, action: 'right', modelIdx: 1 },
+                { distNorth: 46, action: 'straight', modelIdx: 2 }
+            ];
+            specs.forEach((sp, i) => {
+                const grp = window.createScenarioNpcMesh(sp.modelIdx);
+                const sx = npcStartX - nx * sp.distNorth + nRightX * laneRightOff;
+                const sz = npcStartZ - nz * sp.distNorth + nRightZ * laneRightOff;
+                grp.position.set(sx, 0.02, sz);
+                const heading = Math.atan2(nx, nz);
+                grp.rotation.y = heading;
+                scene.add(grp);
+
+                let outX = nx, outZ = nz;
+                if (sp.action === 'right' && westExit) {
+                    const wx = westExit.toNode.x - bestNode.x, wz = westExit.toNode.z - bestNode.z;
+                    const wl = Math.hypot(wx, wz) || 1;
+                    outX = wx / wl; outZ = wz / wl;
+                } else if (southExit) {
+                    const ex = southExit.toNode.x - bestNode.x, ez = southExit.toNode.z - bestNode.z;
+                    const el = Math.hypot(ex, ez) || 1;
+                    outX = ex / el; outZ = ez / el;
+                }
+
+                state.npcs.push({
+                    id: i + 1,
+                    group: grp,
+                    action: sp.action,
+                    progress: -sp.distNorth,
+                    speed: 0,
+                    nx, nz,
+                    outX, outZ,
+                    laneRightOff,
+                    cleared: false
+                });
+            });
+        }
+
+        state.active = true;
+        state.timer = 0;
+        state.phase = 'RED';
+        state.enteredWaitPos = false;
+        state.leftSignalUsed = false;
+        state.redViolationReported = false;
+        state.yieldViolationReported = false;
+        state.missingSignalReported = false;
+        state.completed = false;
+        state.guideText = '';
+        setGuide('Sol şeritte sol sinyal ver (Q) ve kırmızı ışıkta dur çizgisinde bekle.', '#ef4444');
+        showWarning('🎯 Senaryo Hazır: Oststeinbeker Weg → Glinder Straße (StVO § 9 Abs. 3)');
+    }
+
+    function notifyLeftSignal() {
+        if (state.active) state.leftSignalUsed = true;
+    }
+
+    function update(dt) {
+        if (!state.active || !state.centerNode || !car) return;
+        state.timer += dt;
+        if (turnIntent === 'left') state.leftSignalUsed = true;
+
+        if (state.phase === 'RED' && state.timer >= 3.5) {
+            state.phase = 'GREEN';
+            state.overriddenLights.forEach(tl => setTrafficLightMain(tl, 'green'));
+        }
+
+        const cn = state.centerNode;
+        const blinkerOn = Math.floor(state.timer * 2.8) % 2 === 0;
+        let allCleared = true;
+        let oncomingThreat = false;
+
+        for (let i = 0; i < state.npcs.length; i++) {
+            const npc = state.npcs[i];
+            if (npc.group.userData?.rightBlinkers) {
+                const showBlink = npc.action === 'right' && !npc.cleared;
+                npc.group.userData.rightBlinkers.forEach(b => { b.visible = showBlink && blinkerOn; });
+            }
+
+            if (state.phase === 'RED') {
+                npc.speed = 0;
+            } else {
+                const targetNpcSpd = npc.action === 'right' ? 5.6 : 7.0;
+                npc.speed += (targetNpcSpd - npc.speed) * Math.min(1, 3.0 * dt);
+                npc.progress += npc.speed * dt;
+            }
+
+            if (npc.progress < 0) {
+                const rX = -npc.nz, rZ = npc.nx;
+                npc.group.position.set(
+                    cn.x + npc.nx * npc.progress + rX * npc.laneRightOff,
+                    0.02,
+                    cn.z + npc.nz * npc.progress + rZ * npc.laneRightOff
+                );
+                npc.group.rotation.y = Math.atan2(npc.nx, npc.nz);
+            } else if (npc.action === 'right') {
+                const rX = -npc.nz, rZ = npc.nx;
+                const p0x = cn.x + rX * npc.laneRightOff, p0z = cn.z + rZ * npc.laneRightOff;
+                const outRX = -npc.outZ, outRZ = npc.outX;
+                const p2x = cn.x + npc.outX * 14 + outRX * npc.laneRightOff;
+                const p2z = cn.z + npc.outZ * 14 + outRZ * npc.laneRightOff;
+                const u = Math.min(1, npc.progress / 16);
+                if (u < 1) {
+                    const iu = 1 - u;
+                    const cx = cn.x + rX * npc.laneRightOff + npc.nx * 5;
+                    const cz = cn.z + rZ * npc.laneRightOff + npc.nz * 5;
+                    const x = iu * iu * p0x + 2 * iu * u * cx + u * u * p2x;
+                    const z = iu * iu * p0z + 2 * iu * u * cz + u * u * p2z;
+                    const tx = 2 * iu * (cx - p0x) + 2 * u * (p2x - cx);
+                    const tz = 2 * iu * (cz - p0z) + 2 * u * (p2z - cz);
+                    npc.group.position.set(x, 0.02, z);
+                    npc.group.rotation.y = Math.atan2(tx, tz);
+                } else {
+                    const extra = npc.progress - 16;
+                    npc.group.position.set(p2x + npc.outX * extra, 0.02, p2z + npc.outZ * extra);
+                    npc.group.rotation.y = Math.atan2(npc.outX, npc.outZ);
+                }
+            } else {
+                const outRX = -npc.outZ, outRZ = npc.outX;
+                npc.group.position.set(
+                    cn.x + npc.outX * npc.progress + outRX * npc.laneRightOff,
+                    0.02,
+                    cn.z + npc.outZ * npc.progress + outRZ * npc.laneRightOff
+                );
+                npc.group.rotation.y = Math.atan2(npc.outX, npc.outZ);
+            }
+
+            if (npc.progress > 18) npc.cleared = true;
+            if (npc.progress > 40) npc.group.visible = false;
+            if (!npc.cleared) {
+                allCleared = false;
+                if (npc.progress > -28 && npc.progress < 12) oncomingThreat = true;
+            }
+        }
+
+        if (state.completed) return;
+
+        if (state.phase === 'RED' && !state.redViolationReported && car.position.z < cn.z + 5.2 && Math.abs(car.position.x - cn.x) < 12) {
+            state.redViolationReported = true;
+            setGuide('❌ Kırmızı ışık ihlali (Rotlichtverstoß)!', '#ef4444');
+            showWarning('❌ Kırmızı ışık ihlali (Rotlichtverstoß)!');
+            if (typeof reportExamViolation === 'function') {
+                reportExamViolation('critical', 'RED_LIGHT', 'Kırmızı ışık ihlali (Rotlichtverstoß)!');
+            }
+            return;
+        }
+
+        const distToWait = Math.hypot(car.position.x - state.waitX, car.position.z - state.waitZ);
+        if (state.phase === 'GREEN' && distToWait < 4.2) {
+            state.enteredWaitPos = true;
+        }
+
+        if (!allCleared && oncomingThreat && !state.yieldViolationReported &&
+            car.position.z < cn.z + 1.5 && car.position.x < cn.x + 2.5 && car.position.x > cn.x - 8.5) {
+            state.yieldViolationReported = true;
+            setGuide('❌ Vorfahrt missachtet (StVO § 9 Abs. 3) — Karşıdan gelen araca yol vermediniz!', '#ef4444');
+            showWarning('❌ Vorfahrt missachtet (StVO § 9 Abs. 3) — Karşıdan gelen araca yol vermediniz!');
+            if (typeof reportExamViolation === 'function') {
+                reportExamViolation('critical', 'LEFT_TURN_NO_YIELD', 'StVO § 9 Abs. 3: Karşıdan gelen araca yol verilmedi!');
+            }
+            return;
+        }
+
+        if (car.position.x < cn.x - 7.5 && Math.abs(car.position.z - cn.z) < 14) {
+            if (!state.leftSignalUsed && !state.missingSignalReported) {
+                state.missingSignalReported = true;
+                showWarning('⚠️ Sola dönüş sinyali verilmedi!');
+            }
+            if (!state.redViolationReported && !state.yieldViolationReported && allCleared) {
+                state.completed = true;
+                setGuide('✅ Başarılı! StVO § 9 Abs. 3 sola dönüş manevrası hatasız tamamlandı.', '#22c55e');
+                showWarning('✅ Başarılı! StVO § 9 Abs. 3 sola dönüş manevrası hatasız tamamlandı.');
+                return;
+            }
+        }
+
+        if (!state.redViolationReported && !state.yieldViolationReported) {
+            if (state.phase === 'RED') {
+                setGuide('Sol şeritte sol sinyal ver (Q) ve kırmızı ışıkta dur çizgisinde bekle.', '#ef4444');
+            } else if (!state.enteredWaitPos && !allCleared) {
+                setGuide('Yeşil yandı (oksuz)! Kavşak ortasındaki çarpıya (Warteposition) ilerle ve dur.', '#eab308');
+            } else if (!allCleared) {
+                setGuide('StVO § 9 Abs. 3: Karşıdan gelen düz ve sağa dönen araçlara yol ver!', '#f97316');
+            } else {
+                setGuide("Karşı yol boşaldı — Glinder Straße'ye sola dönüşü tamamla.", '#22c55e');
+            }
+        }
+    }
+
+    return {
+        get active() { return state.active; },
+        start,
+        stop,
+        update,
+        notifyLeftSignal
+    };
+})();
+
+window.stopAutoAuditVehicle = function stopAutoAuditVehicle() {
+    isReverseKeyHeld = false;
+    targetSpeed = 0;
+    speed = 0;
+    if (typeof setTurnIntent === 'function') setTurnIntent('straight');
+};
+
+let autoAuditPlannedEdge = null;
+let autoAuditPlannedIntent = 'straight';
+let autoAuditStopHoldTimer = 0;
+let autoAuditLastStopNodeId = null;
+let autoAuditRedStopNodeId = null;
+let autoTargetNode = null;
+let autoRouteNodes = [];
+let autoRouteEdges = [];
+let autoRouteIndex = 0;
+let autoStuckTimer = 0;
+const autoAuditRecentEdges = [];
+
+function pushAutoRouteHeap(heap, item) {
+    heap.push(item);
+    let i = heap.length - 1;
+    while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heap[p].d <= heap[i].d) break;
+        [heap[p], heap[i]] = [heap[i], heap[p]];
+        i = p;
+    }
+}
+
+function popAutoRouteHeap(heap) {
+    const top = heap[0];
+    const last = heap.pop();
+    if (heap.length > 0) {
+        heap[0] = last;
+        let i = 0;
+        const n = heap.length;
+        while (true) {
+            let s = i;
+            const l = 2 * i + 1, r = 2 * i + 2;
+            if (l < n && heap[l].d < heap[s].d) s = l;
+            if (r < n && heap[r].d < heap[s].d) s = r;
+            if (s === i) break;
+            [heap[i], heap[s]] = [heap[s], heap[i]];
+            i = s;
+        }
+    }
+    return top;
+}
+
+function planAutoAuditRoute(startNodeId, avoidPrevId = null) {
+    autoTargetNode = null;
+    autoRouteNodes = [];
+    autoRouteEdges = [];
+    autoRouteIndex = 0;
+
+    if (!startNodeId || typeof roadGraph === 'undefined' || !roadGraph.has(startNodeId)) return false;
+    const startNode = roadGraph.get(startNodeId);
+
+    const dist = new Map([[startNodeId, 0]]);
+    const prev = new Map();
+    const prevEdge = new Map();
+    const visited = new Set();
+    const pq = [{ id: startNodeId, d: 0 }];
+    const candidates = [];
+
+    while (pq.length > 0) {
+        const cur = popAutoRouteHeap(pq);
+        if (visited.has(cur.id)) continue;
+        visited.add(cur.id);
+
+        const nd = roadGraph.get(cur.id);
+        if (!nd) continue;
+
+        if (cur.id !== startNodeId && (nd.neighbors || []).length > 0) {
+            const bird = Math.hypot(nd.x - startNode.x, nd.z - startNode.z);
+            const hasMajor = (nd.neighbors || []).some(e => ['primary', 'secondary', 'tertiary'].includes(e.highway));
+            candidates.push({ node: nd, bird, cost: cur.d, hasMajor });
+        }
+
+        const nbs = nd.neighbors || [];
+        for (let i = 0; i < nbs.length; i++) {
+            const e = nbs[i];
+            if (!e || !roadGraph.has(e.to)) continue;
+            if (cur.id === startNodeId && avoidPrevId && e.to === avoidPrevId) continue;
+
+            let w = Math.max(1, e.len || 10);
+            if (['primary', 'secondary', 'tertiary'].includes(e.highway)) w *= 0.85;
+            else if (e.highway === 'service' || e.highway === 'living_street') w *= 1.85;
+
+            const ndCost = cur.d + w;
+            if (ndCost < (dist.get(e.to) ?? Infinity)) {
+                dist.set(e.to, ndCost);
+                prev.set(e.to, cur.id);
+                prevEdge.set(e.to, e);
+                pushAutoRouteHeap(pq, { id: e.to, d: ndCost });
+            }
+        }
+    }
+
+    if (candidates.length === 0) return false;
+
+    let pool = candidates.filter(c => c.bird >= 1000 && c.bird <= 1800);
+    if (!pool.length) pool = candidates.filter(c => c.bird >= 1000);
+    if (!pool.length) {
+        candidates.sort((a, b) => b.bird - a.bird);
+        pool = candidates.slice(0, 8);
+    } else {
+        const majorPool = pool.filter(c => c.hasMajor);
+        if (majorPool.length >= 3) pool = majorPool;
+        pool.sort((a, b) => Math.abs(a.bird - 1350) - Math.abs(b.bird - 1350));
+        pool = pool.slice(0, 20);
+    }
+
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    autoTargetNode = chosen.node;
+
+    const nodesRev = [];
+    const edgesRev = [];
+    let step = autoTargetNode.id;
+    while (step !== undefined) {
+        nodesRev.push(step);
+        const pe = prevEdge.get(step);
+        if (pe) edgesRev.push(pe);
+        step = prev.get(step);
+    }
+    autoRouteNodes = nodesRev.reverse();
+    autoRouteEdges = edgesRev.reverse();
+    autoRouteIndex = 0;
+
+    const distM = Math.round(chosen.bird);
+    if (window.AutoAudit && !window.AutoAudit.plannedRouteDistM) {
+        window.AutoAudit.plannedRouteDistM = distM;
+    }
+    if (typeof showWarning === 'function') {
+        showWarning(`🤖 Otonom Rota: ${(distM / 1000).toFixed(1)} km hedefe gidiliyor...`);
+    }
+    return autoRouteNodes.length >= 2;
+}
+
+window.initAutoAuditRoute = function initAutoAuditRoute() {
+    autoAuditPlannedEdge = null;
+    autoAuditRecentEdges.length = 0;
+    autoAuditRedStopNodeId = null;
+    autoStuckTimer = 0;
+    const startId = (typeof currentToId !== 'undefined' && currentToId)
+        ? currentToId
+        : (typeof currentEdge !== 'undefined' && currentEdge ? currentEdge.to : null);
+    const prevId = typeof currentFromId !== 'undefined' ? currentFromId : null;
+    if (!planAutoAuditRoute(startId, prevId) && typeof showWarning === 'function') {
+        showWarning('🤖 Otonom Denetim başladı (60s) — Durdurmak için Shift+A');
+    }
+};
+
+function updateAutoAuditDriver(dt) {
+    if (!window.AutoAudit || !window.AutoAudit.active) {
+        autoAuditPlannedEdge = null;
+        autoAuditRecentEdges.length = 0;
+        autoAuditRedStopNodeId = null;
+        autoTargetNode = null;
+        autoRouteNodes = [];
+        autoRouteEdges = [];
+        autoRouteIndex = 0;
+        autoStuckTimer = 0;
+        return;
+    }
+    if (!car || !currentFromId || !currentToId || !roadGraph.has(currentFromId) || !roadGraph.has(currentToId)) return;
+
+    const pn = roadGraph.get(currentFromId);
+    const cn = roadGraph.get(currentToId);
+    const inH = Math.atan2(cn.x - pn.x, cn.z - pn.z);
+    const sy = Math.sin(inH), cy = Math.cos(inH);
+    const distToNode = Math.max(0, edgeLength - edgeDist);
+    const inRoundabout = Boolean(currentEdge && currentEdge.isRoundabout);
+
+    // Rota takibi: Hedefe ulaşıldıysa veya rotadan sapıldıysa >= 1000 m yeni hedef hesapla
+    if (!autoTargetNode || autoRouteNodes.length < 2 || currentToId === autoTargetNode.id) {
+        planAutoAuditRoute(currentToId, currentFromId);
+    }
+    let routeIdx = autoRouteNodes.indexOf(currentToId, Math.max(0, autoRouteIndex));
+    if (routeIdx < 0) routeIdx = autoRouteNodes.indexOf(currentToId);
+    if (routeIdx < 0 || routeIdx >= autoRouteNodes.length - 1) {
+        planAutoAuditRoute(currentToId, currentFromId);
+        routeIdx = autoRouteNodes.indexOf(currentToId);
+    }
+    if (routeIdx >= 0) autoRouteIndex = routeIdx;
+
+    // 1. Yeni kenara geçildiyse hesaplanan rotadaki bir sonraki kenara göre turnIntent belirle
+    if (autoAuditPlannedEdge !== currentEdge) {
+        autoAuditPlannedEdge = currentEdge;
+        autoAuditRecentEdges.push(`${currentFromId}->${currentToId}`);
+        if (autoAuditRecentEdges.length > 4) autoAuditRecentEdges.shift();
+
+        const nextRouteEdge = (routeIdx >= 0 && routeIdx < autoRouteEdges.length) ? autoRouteEdges[routeIdx] : null;
+        const nextRouteNodeId = (routeIdx >= 0 && routeIdx + 1 < autoRouteNodes.length) ? autoRouteNodes[routeIdx + 1] : null;
+
+        let allowed = ['straight', 'left', 'right'];
+        if (Array.isArray(window.mandatorySigns) && window.mandatorySigns.length > 0) {
+            const allowedMap = {
+                mandatory_straight: ['straight'],
+                mandatory_left: ['left'],
+                mandatory_right: ['right'],
+                mandatory_straight_left: ['straight', 'left'],
+                mandatory_straight_right: ['straight', 'right'],
+                mandatory_left_right: ['left', 'right']
+            };
+            let bestSign = null, bestD = 28;
+            for (let i = 0; i < window.mandatorySigns.length; i++) {
+                const ms = window.mandatorySigns[i];
+                if (!ms || !allowedMap[ms.type]) continue;
+                const d = Math.hypot(ms.x - cn.x, ms.z - cn.z);
+                if (d > bestD) continue;
+                if (ms.azimut !== null && ms.azimut !== undefined) {
+                    const rad = ms.azimut * Math.PI / 180;
+                    if (sy * Math.sin(rad) + cy * (-Math.cos(rad)) < 0.4) continue;
+                }
+                bestD = d;
+                bestSign = ms;
+            }
+            if (bestSign) allowed = [...allowedMap[bestSign.type]];
+        }
+
+        if (cn.isRoundabout && !inRoundabout) {
+            // Dönel kavşağa girerken sinyal verme
+            autoAuditPlannedIntent = 'straight';
+        } else if (inRoundabout && nextRouteEdge) {
+            // Dönel kavşakta bir sonraki kenar çıkışsa sağ sinyal, devam ediyorsa düz
+            autoAuditPlannedIntent = nextRouteEdge.isRoundabout ? 'straight' : 'right';
+        } else if (nextRouteNodeId && roadGraph.has(nextRouteNodeId)) {
+            const nnRoute = roadGraph.get(nextRouteNodeId);
+            const routeAng = normalizeAngle(Math.atan2(nnRoute.x - cn.x, nnRoute.z - cn.z) - inH);
+            const routeMv = routeAng > 0.30 ? 'left' : (routeAng < -0.30 ? 'right' : 'straight');
+            if (allowed.includes(routeMv)) {
+                autoAuditPlannedIntent = routeMv;
+            } else {
+                autoAuditPlannedIntent = allowed[0] || 'straight';
+            }
+        } else {
+            // Rota yoksa zorluk puanlı yedek seçim
+            const cands = (cn.neighbors || []).filter(e => e.to !== currentFromId && roadGraph.has(e.to));
+            const scoredChoices = [];
+            for (let i = 0; i < cands.length; i++) {
+                const cand = cands[i];
+                const nn = roadGraph.get(cand.to);
+                if (!nn) continue;
+                const ang = normalizeAngle(Math.atan2(nn.x - cn.x, nn.z - cn.z) - inH);
+                const mv = ang > 0.30 ? 'left' : (ang < -0.30 ? 'right' : 'straight');
+                if (!allowed.includes(mv)) continue;
+                let score = 0;
+                if (getNearestTrafficLight(nn, 25) || (typeof nodeSigns !== 'undefined' && nodeSigns.get(nn.id) === 'signal')) score += 4;
+                if (cand.isRoundabout || nn.isRoundabout) score += 5;
+                if (mv === 'left') score += 3;
+                if (mv === 'right' && ['primary', 'secondary', 'tertiary'].includes(cand.highway)) score += 3;
+                if (Array.isArray(window.sperrflaechen) && window.sperrflaechen.some(sf => Math.hypot(sf.x - cn.x, sf.z - cn.z) < 42)) score += 2;
+                if (autoAuditRecentEdges.includes(`${cn.id}->${cand.to}`) || autoAuditRecentEdges.includes(`${cand.to}->${cn.id}`)) score -= 5;
+                if (!(nn.neighbors || []).some(ne => ne.to !== cn.id)) score -= 12;
+                scoredChoices.push({ mv, score: score + Math.random() * 0.2 });
+            }
+            scoredChoices.sort((a, b) => b.score - a.score);
+            autoAuditPlannedIntent = scoredChoices.length ? scoredChoices[0].mv : (allowed[0] || 'straight');
+        }
+
+        // Şerit oku uyumu varsa doğru şeride geç
+        if (currentEdge && Array.isArray(currentEdge.resolvedTurnLanes) && currentEdge.resolvedTurnLanes.length > 0 && !cn.isRoundabout) {
+            const lanes = currentEdge.resolvedTurnLanes;
+            const osmidx = Math.max(0, Math.min(lanes.length - 1, lanes.length - 1 - laneIndexFromRight));
+            const tokens = String(lanes[osmidx] || '').split(';').map(t => t.trim()).filter(Boolean);
+            const laneAllowed = tokens.includes(autoAuditPlannedIntent) || (autoAuditPlannedIntent === 'straight' && tokens.includes('through'));
+            if (!laneAllowed) {
+                const want = autoAuditPlannedIntent;
+                const matchOsmIdx = lanes.findIndex(s => String(s || '').split(';').map(t => t.trim()).some(t => t === want || (want === 'straight' && t === 'through')));
+                if (matchOsmIdx >= 0) {
+                    const maxLi = typeof getMaxLaneIndex === 'function' ? getMaxLaneIndex(currentEdge) : (lanes.length - 1);
+                    laneIndexFromRight = Math.max(0, Math.min(maxLi, lanes.length - 1 - matchOsmIdx));
+                }
+            }
+        }
+        if (turnIntent !== autoAuditPlannedIntent) setTurnIntent(autoAuditPlannedIntent);
+    } else if (cn.isRoundabout && !inRoundabout) {
+        if (turnIntent !== 'straight') setTurnIntent('straight');
+    } else if (turnIntent !== autoAuditPlannedIntent && !activeTurnAnim && distToNode < 26) {
+        setTurnIntent(autoAuditPlannedIntent);
+    }
+
+    // 2. Temel güvenli hız sınırı (%90 limit)
+    const activeLim = typeof getActiveSpeedLimitKmh === 'function' ? getActiveSpeedLimitKmh(currentEdge) : (currentLimitKmh || 50);
+    let desiredSpeed = Math.min((activeLim / 3.6) * 0.88, 12.5);
+    if (inRoundabout) desiredSpeed = Math.min(desiredSpeed, 5.8);
+    if (turnIntent !== 'straight' && distToNode < 22) desiredSpeed = Math.min(desiredSpeed, 4.4);
+    if (activeTurnAnim) desiredSpeed = Math.min(desiredSpeed, activeTurnAnim.turnDir === 'right' ? 3.2 : 4.0);
+
+    // 3. Öndeki NPC araç için güvenli takip mesafesi
+    if (trafficEnabled && typeof trafficCars !== 'undefined') {
+        const pFwdX = Math.sin(car.rotation.y), pFwdZ = Math.cos(car.rotation.y);
+        for (let i = 0; i < trafficCars.length; i++) {
+            const tc = trafficCars[i];
+            if (!tc || !tc.group || !tc.group.visible || !tc.edge) continue;
+            const dx = tc.group.position.x - car.position.x;
+            const dz = tc.group.position.z - car.position.z;
+            const fwd = dx * pFwdX + dz * pFwdZ;
+            const lat = Math.abs(dx * (-pFwdZ) + dz * pFwdX);
+            if (fwd > 0.2 && fwd < 16.0 && lat < 2.2) {
+                if (fwd < 8.0) {
+                    desiredSpeed = 0;
+                } else {
+                    desiredSpeed = Math.min(desiredSpeed, Math.max(0, (tc.currentSpeed || 0) * 0.9));
+                }
+                break;
+            }
+        }
+    }
+
+    // 4. Kırmızı ışık ve Grünpfeil duruşu
+    const nodeSignHere = typeof nodeSigns !== 'undefined' ? nodeSigns.get(currentToId) : null;
+    if (nodeSignHere === 'signal' && distToNode < 24) {
+        const tl = getNearestTrafficLight(cn, 25);
+        if (isSignalRedNearNode(cn)) {
+            const canRightArrow = turnIntent === 'right' && tl && tl.state && tl.state.arrowRight === 'green';
+            const canLeftArrow = turnIntent === 'left' && tl && tl.state && tl.state.arrowLeft === 'green';
+            const canGrunpfeil = turnIntent === 'right' && tl && tl.config && tl.config.grunpfeil === true && stoppedBeforeSignal;
+            if (!canRightArrow && !canLeftArrow && !canGrunpfeil) {
+                if (distToNode < 14) {
+                    desiredSpeed = 0;
+                    if (speed < 0.25 && autoAuditRedStopNodeId !== currentToId) {
+                        autoAuditRedStopNodeId = currentToId;
+                        window.AutoAudit.recordManeuver('redLightStops');
+                    }
+                } else {
+                    desiredSpeed = Math.min(desiredSpeed, 3.0);
+                }
+            }
+        } else if ((turnIntent === 'left' || turnIntent === 'right') && tl && tl.state && tl.state.ped === 'green' && distToNode < 14) {
+            const pedNow = typeof pedestrians !== 'undefined' && pedestrians.some(p => p.activeOnRoad && Math.hypot(p.zx - cn.x, p.zz - cn.z) < 28);
+            if (pedNow) desiredSpeed = 0;
+        }
+    }
+
+    // 5. STOP tabelası (Zeichen 206) tam duruşu
+    const nearStop = nodeSignHere === 'stop' || (typeof hamburgPrioritySigns !== 'undefined' && hamburgPrioritySigns.some(s =>
+        s.type === 'stop' && Math.hypot(s.x - car.position.x, s.z - car.position.z) < 20
+    ));
+    if (nearStop && distToNode < 16 && !stoppedAtStopNode) {
+        if (autoAuditLastStopNodeId !== currentToId) {
+            autoAuditLastStopNodeId = currentToId;
+            autoAuditStopHoldTimer = 0.7;
+        }
+        desiredSpeed = 0;
+    } else if (autoAuditStopHoldTimer > 0) {
+        autoAuditStopHoldTimer = Math.max(0, autoAuditStopHoldTimer - dt);
+        desiredSpeed = 0;
+    }
+
+    // 6. Sağa dönüşte bisikletli beklemesi
+    if (turnIntent === 'right' && !inRoundabout && distToNode < 22 && distToNode > 0.3) {
+        if (isFreeTrafficEnabled() && window.Cyclists && typeof window.Cyclists.getThreatForRightTurn === 'function') {
+            const cycThreat = window.Cyclists.getThreatForRightTurn(car.position, car.rotation.y);
+            if (cycThreat && distToNode < 18) {
+                desiredSpeed = 0;
+            }
+        }
+    }
+
+    // 7. Sola dönüşte karşıdan gelen trafik (Gegenverkehr) beklemesi
+    if ((turnIntent === 'left' && !inRoundabout && distToNode < 16) || (activeTurnAnim && activeTurnAnim.turnDir === 'left' && !activeTurnAnim.hasProtectedGreenLeft)) {
+        const checkNode = activeTurnAnim ? activeTurnAnim.currNode : cn;
+        const checkH = activeTurnAnim ? activeTurnAnim.startHeading : inH;
+        const tlLeft = checkNode ? getNearestTrafficLight(checkNode, 25) : null;
+        const protectedLeft = !!(tlLeft && tlLeft.state && tlLeft.state.arrowLeft === 'green');
+        if (!protectedLeft && checkNode && getOncomingThreatForLeftTurn(checkNode, checkH)) {
+            desiredSpeed = 0;
+        }
+    }
+
+    // 8. Dönel kavşağa (Kreisverkehr) girişte içerideki araca yol ver
+    if (!inRoundabout && cn.isRoundabout && distToNode < 22 && typeof trafficCars !== 'undefined') {
+        const rbThreat = trafficCars.some(tc => {
+            if (!tc || !tc.group || !tc.group.visible || !tc.edge || !tc.edge.isRoundabout) return false;
+            if ((tc.currentSpeed || 0) <= 0.6) return false;
+            const dx = cn.x - tc.group.position.x;
+            const dz = cn.z - tc.group.position.z;
+            const d = Math.hypot(dx, dz);
+            if (d >= 22.0 || d < 0.5) return false;
+            const dot = Math.sin(tc.group.rotation.y) * (dx / d) + Math.cos(tc.group.rotation.y) * (dz / d);
+            return dot > 0.1;
+        });
+        if (rbThreat && distToNode < 16) desiredSpeed = 0;
+    }
+
+    // 9. Rechts vor Links / Yol Ver (Zeichen 205) kontrolü
+    if (!inRoundabout && distToNode < 16 && (
+        nodeSignHere === 'give_way' ||
+        (hasIncomingTrafficFromRight(currentFromId, cn) && !mainRoadTypes.includes(currentEdge.highway) && nodeSignHere !== 'signal' && nodeSignHere !== 'priority')
+    )) {
+        const rvlNpc = typeof trafficCars !== 'undefined' && trafficCars.some(tc => {
+            if (!tc || !tc.group || !tc.group.visible || !tc.edge) return false;
+            const d = Math.hypot(tc.group.position.x - cn.x, tc.group.position.z - cn.z);
+            if (d > 26) return false;
+            const rel = normalizeAngle(Math.atan2(tc.group.position.x - cn.x, tc.group.position.z - cn.z) - inH);
+            return rel < -0.25 && rel > -2.5;
+        });
+        if (rvlNpc) desiredSpeed = 0;
+    }
+
+    // Çıkmaz sokak sonunda takılırsa sıfırla ki denetim devam etsin
+    if (distToNode < 1.0 && speed < 0.1 && !(cn.neighbors || []).some(n => n.to !== currentFromId)) {
+        resetCar();
+        planAutoAuditRoute(currentToId, currentFromId);
+        return;
+    }
+
+    // Bekleme kilidi çözümü: Kırmızı ışıkta değilken > 5.0s hareketsiz kalırsa önündeki 14m içindeki tıkayan NPC'yi > 80m uzağa taşı
+    const waitingAtRedSignal = !!(nodeSignHere === 'signal' && distToNode < 22 && isSignalRedNearNode(cn));
+    if (!waitingAtRedSignal && Math.abs(speed) < 0.3) {
+        autoStuckTimer += dt;
+        if (autoStuckTimer > 5.0) {
+            if (typeof trafficCars !== 'undefined' && typeof respawnTrafficNearCar === 'function') {
+                const pFwdX = Math.sin(car.rotation.y), pFwdZ = Math.cos(car.rotation.y);
+                let clearedAny = false;
+                for (let i = 0; i < trafficCars.length; i++) {
+                    const tc = trafficCars[i];
+                    if (!tc || !tc.group || !tc.group.visible) continue;
+                    const dx = tc.group.position.x - car.position.x;
+                    const dz = tc.group.position.z - car.position.z;
+                    const fwd = dx * pFwdX + dz * pFwdZ;
+                    const lat = Math.abs(dx * (-pFwdZ) + dz * pFwdX);
+                    if (fwd > -0.5 && fwd < 14.0 && lat < 4.5) {
+                        tc.stuckTimer = 0;
+                        tc.centerStuckTimer = 0;
+                        respawnTrafficNearCar(tc, 82 + (i % 3) * 12, 130);
+                        clearedAny = true;
+                    }
+                }
+                if (clearedAny && window.AutoAudit && window.AutoAudit.active) {
+                    window.AutoAudit.recordDeadlock();
+                }
+            }
+            autoStuckTimer = 0;
+            autoAuditStopHoldTimer = 0;
+        }
+    } else {
+        autoStuckTimer = 0;
+    }
+
+    isReverseKeyHeld = false;
+    targetSpeed = desiredSpeed;
+}
+
+function reportExamViolation(severity, code, message) {
+    if (window.AutoAudit && window.AutoAudit.active) {
+        window.AutoAudit.recordViolation(code);
+    }
+    if (window.examSession && window.examSession.active && typeof window.recordExamError === 'function') {
+        window.recordExamError(severity, code, message);
+    }
+}
+
+function getNearestTrafficLight(tn, maxDist = 25) {
+    if (!tn || typeof trafficLights === 'undefined' || !trafficLights.length) return null;
+    let best = null, bestD = maxDist;
+    for (let i = 0; i < trafficLights.length; i++) {
+        const tl = trafficLights[i];
+        if (tl.x === undefined || tl.z === undefined) continue;
+        const d = Math.hypot(tl.x - tn.x, tl.z - tn.z);
+        if (d < bestD) { bestD = d; best = tl; }
+    }
+    return best;
+}
+
+function isSignalRedNearNode(tn) {
+    const tl = getNearestTrafficLight(tn, 25);
+    if (!tl || !tl.state) return false;
+    if (tl.state.main === 'blink_yellow') return false;
+    return tl.state.main === 'red' || tl.state.main === 'red_yellow' || tl.state.main === 'blink_red';
+}
+
+function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.1);
+    if (window.isSimulationPaused && window.isSimulationPaused()) {
+        renderer.render(scene, camera);
+        return;
+    }
+    totalTime += dt;
+
+    clouds.forEach(c => { c.group.position.x += c.speed * dt; if (c.group.position.x > 580) c.group.position.x = -580; });
+    roadsideCats.forEach(cat => {
+        cat.tailPivot.rotation.z = Math.sin(totalTime * 3.2 + cat.phase) * 0.35;
+        if (Math.hypot(car.position.x - cat.x, car.position.z - cat.z) < 32) {
+            const ly = Math.atan2(car.position.x - cat.x, car.position.z - cat.z);
+            cat.group.rotation.y += normalizeAngle(ly - cat.group.rotation.y) * Math.min(1, 5 * dt);
+        }
+    });
+    crossingCats.forEach(c => {
+        c.tailPivot.rotation.z = Math.sin(totalTime * 5 + c.phase) * 0.4;
+        if (c.waitTimer > 0) { c.waitTimer -= dt; c.activeOnRoad = false; return; }
+        const catFactor = window.NpcAI ? window.NpcAI.getCatFactor(c, car.position, speed) : 1;
+        c.t += c.dir * c.speed * catFactor * dt;
+        if (c.t >= 1) { c.t = 1; c.dir = -1; c.waitTimer = 2.5; }
+        else if (c.t <= 0) { c.t = 0; c.dir = 1; c.waitTimer = 2.5; }
+        c.group.position.set(c.startX + (c.endX - c.startX) * c.t, 0.08, c.startZ + (c.endZ - c.startZ) * c.t);
+        c.group.rotation.y = Math.atan2((c.endX - c.startX) * c.dir, (c.endZ - c.startZ) * c.dir);
+        const sw = Math.sin(totalTime * 11 + c.phase) * 0.45;
+        if (c.leftLeg) c.leftLeg.rotation.x = sw;
+        if (c.rightLeg) c.rightLeg.rotation.x = -sw;
+        c.activeOnRoad = c.t > 0.14 && c.t < 0.86;
+    });
+
+    const blinkPhaseOn = Math.floor(totalTime * 2) % 2 === 0;
+    trafficLights.forEach(tl => {
+        if (tl._scenarioLocked) return;
+        const cfg = tl.config || {};
+        const mats = tl.mats || { red: tl.redMat, yellow: tl.yellowMat, green: tl.greenMat };
+        const state = tl.state || (tl.state = { main: 'red', arrowRight: 'off', arrowLeft: 'off', ped: 'off', blinking: 'off' });
+
+        if (cfg.blinking === 'yellow') {
+            state.main = 'blink_yellow';
+            state.blinking = 'yellow';
+            state.ped = 'off';
+            state.arrowRight = 'off';
+            state.arrowLeft = 'off';
+            if (mats.red) mats.red.color.setHex(0x330000);
+            if (mats.yellow) mats.yellow.color.setHex(blinkPhaseOn ? 0xffcc00 : 0x332200);
+            if (mats.green) mats.green.color.setHex(0x003300);
+        } else if (cfg.blinking === 'red') {
+            state.main = 'blink_red';
+            state.blinking = 'red';
+            state.ped = 'off';
+            state.arrowRight = 'off';
+            state.arrowLeft = 'off';
+            if (mats.red) mats.red.color.setHex(blinkPhaseOn ? 0xff1111 : 0x330000);
+            if (mats.yellow) mats.yellow.color.setHex(0x332200);
+            if (mats.green) mats.green.color.setHex(0x003300);
+        } else {
+            state.blinking = 'off';
+            const t = (totalTime + (cfg.phaseOffset !== undefined ? cfg.phaseOffset : (tl.offset || 0))) % 16;
+            if (t < 7.0) {
+                state.main = 'red';
+                if (mats.red) mats.red.color.setHex(0xff1111);
+                if (mats.yellow) mats.yellow.color.setHex(0x332200);
+                if (mats.green) mats.green.color.setHex(0x003300);
+            } else if (t < 8.5) {
+                state.main = 'red_yellow';
+                if (mats.red) mats.red.color.setHex(0xff1111);
+                if (mats.yellow) mats.yellow.color.setHex(0xffcc00);
+                if (mats.green) mats.green.color.setHex(0x003300);
+            } else if (t < 14.0) {
+                state.main = 'green';
+                if (mats.red) mats.red.color.setHex(0x330000);
+                if (mats.yellow) mats.yellow.color.setHex(0x332200);
+                if (mats.green) mats.green.color.setHex(0x00ff44);
+            } else {
+                state.main = 'yellow';
+                if (mats.red) mats.red.color.setHex(0x330000);
+                if (mats.yellow) mats.yellow.color.setHex(0xffcc00);
+                if (mats.green) mats.green.color.setHex(0x003300);
+            }
+
+            if (cfg.pedestrian) {
+                const pedGreen = t >= 0.5 && t < 5.5;
+                state.ped = pedGreen ? 'green' : 'red';
+                if (mats.pedRed) mats.pedRed.color.setHex(pedGreen ? 0x330000 : 0xff1111);
+                if (mats.pedGreen) mats.pedGreen.color.setHex(pedGreen ? 0x00ff44 : 0x003300);
+            } else {
+                state.ped = 'off';
+            }
+
+            if (cfg.bike) {
+                const bikeGreen = state.main === 'green';
+                if (mats.bikeRed) mats.bikeRed.color.setHex(bikeGreen ? 0x330000 : 0xff1111);
+                if (mats.bikeGreen) mats.bikeGreen.color.setHex(bikeGreen ? 0x00ff44 : 0x003300);
+            }
+
+            const arrows = cfg.arrows || [];
+            if (arrows.includes('right')) {
+                const rState = (t >= 4.0 && t < 14.0) ? 'green' : (t >= 14.0 ? 'yellow' : 'red');
+                state.arrowRight = rState;
+                if (mats.arrowRed) mats.arrowRed.color.setHex(rState === 'red' ? 0xff1111 : 0x330000);
+                if (mats.arrowYellow) mats.arrowYellow.color.setHex(rState === 'yellow' ? 0xffcc00 : 0x332200);
+                if (mats.arrowGreen) mats.arrowGreen.color.setHex(rState === 'green' ? 0x00ff44 : 0x003300);
+            } else {
+                state.arrowRight = 'off';
+            }
+            if (arrows.includes('left')) {
+                const lState = (t >= 10.5 && t < 14.5) ? 'green' : (t >= 14.5 ? 'yellow' : 'red');
+                state.arrowLeft = lState;
+                if (mats.arrowRed) mats.arrowRed.color.setHex(lState === 'red' ? 0xff1111 : 0x330000);
+                if (mats.arrowYellow) mats.arrowYellow.color.setHex(lState === 'yellow' ? 0xffcc00 : 0x332200);
+                if (mats.arrowGreen) mats.arrowGreen.color.setHex(lState === 'green' ? 0x00ff44 : 0x003300);
+            } else {
+                state.arrowLeft = 'off';
+            }
+        }
+    });
+
+    const blinkOn = Math.floor(totalTime * 2.4) % 2 === 0;
+    busStops.forEach(st => {
+        if (!st.hasBus || st.departState === 'gone') return;
+        if (st.busGroup && st.departState !== 'pulling_out') {
+            const dx = car.position.x - st.busX;
+            const dz = car.position.z - st.busZ;
+            const busFwd = dx * Math.sin(st.heading) + dz * Math.cos(st.heading);
+            const busLat = Math.abs(dx * (-Math.cos(st.heading)) + dz * Math.sin(st.heading));
+            if (busFwd < 0 && busFwd > -22 && busLat < 5.0 && speed < 1.5) {
+                st.playerWaitTimer = (st.playerWaitTimer || 0) + dt;
+                if (st.playerWaitTimer >= 4.0) {
+                    st.busMode = 'departing';
+                    st.departState = 'pulling_out';
+                    st.autoDepartSpeed = 6.5;
+                    st.autoDepartMax = 45;
+                }
+            }
+        }
+        const onHex = blinkOn ? 0xff9800 : 0x331800;
+        if (st.busMode === 'hazard') {
+            st.leftBlinkers.forEach(m => m.color.setHex(onHex));
+            st.rightBlinkers.forEach(m => m.color.setHex(onHex));
+        } else if (st.busMode === 'departing') {
+            st.leftBlinkers.forEach(m => m.color.setHex(onHex));
+            st.rightBlinkers.forEach(m => m.color.setHex(0x331800));
+            if (st.departState === 'pulling_out' && st.busGroup) {
+                st.departProgress += dt * (st.autoDepartSpeed || 4.8);
+                const mr = Math.min(1, st.departProgress / 10);
+                st.busX = st.baseBusX + Math.sin(st.heading) * st.departProgress + Math.cos(st.heading) * mr * 1.65;
+                st.busZ = st.baseBusZ + Math.cos(st.heading) * st.departProgress - Math.sin(st.heading) * mr * 1.65;
+                const roadNow = findNearestRoadInfo(st.busX, st.busZ);
+                const busY = roadNow ? roadNow.y : (st.y || 0);
+                st.busGroup.position.set(st.busX, busY + 0.08, st.busZ);
+                st.busGroup.rotation.y = st.heading + Math.sin(mr * Math.PI) * 0.16;
+                if (st.departProgress >= (st.autoDepartMax || 36)) { scene.remove(st.busGroup); st.busGroup = null; st.hasBus = false; st.departState = 'gone'; }
+            }
+        }
+    });
+
+    birds.forEach((b, idx) => {
+        if (Math.hypot(b.centerX - car.position.x, b.centerZ - car.position.z) > 175) {
+            const spreadAng = car.rotation.y + ((idx % 9) - 4) * 0.45;
+            const distAhead = 55 + (idx * 17) % 85;
+            b.centerX = car.position.x + Math.sin(spreadAng) * distAhead;
+            b.centerZ = car.position.z + Math.cos(spreadAng) * distAhead;
+        }
+        const a = totalTime * b.speed + b.phase;
+        b.group.position.set(b.centerX + Math.cos(a) * b.radius, b.height + Math.sin(totalTime * 1.3 + b.phase) * 1.4, b.centerZ + Math.sin(a) * b.radius);
+        b.group.rotation.y = -a;
+        const fl = Math.sin(totalTime * 7.5 + b.phase) * 0.55;
+        b.leftWing.rotation.z = fl; b.rightWing.rotation.z = -fl;
+    });
+
+    syncTrafficVisibility();
+    if (isFreeTrafficEnabled() && trafficEnabled && typeof trafficCars !== 'undefined' && typeof roadGraph !== 'undefined') {
+        const playerHasPriorityAtJunction =
+            (typeof currentPriorityState !== 'undefined' && currentPriorityState === 'priority') ||
+            (typeof upcomingPriorityState !== 'undefined' && upcomingPriorityState === 'priority');
+
+        const playerMustYieldAtJunction =
+            (typeof currentPriorityState !== 'undefined' && (currentPriorityState === 'stop' || currentPriorityState === 'give_way')) ||
+            (typeof upcomingPriorityState !== 'undefined' && (upcomingPriorityState === 'stop' || upcomingPriorityState === 'give_way'));
+
+        function npcHasStopOrGiveWay(fn, tn, npcPos, fwdX, fwdZ) {
+            if (!tn) return false;
+            const isYieldType = (t) => t === 'stop' || t === 'give_way' || t === 'yield' || t === '205' || t === '206';
+            if (typeof nodeSigns !== 'undefined') {
+                if (isYieldType(nodeSigns.get(tn.id)) || (fn && isYieldType(nodeSigns.get(fn.id)))) return true;
+            }
+            if (typeof hamburgPrioritySigns !== 'undefined') {
+                for (let i = 0; i < hamburgPrioritySigns.length; i++) {
+                    const s = hamburgPrioritySigns[i];
+                    if (!isYieldType(s.type)) continue;
+                    if (Math.hypot(s.x - tn.x, s.z - tn.z) > 28) continue;
+                    const sdx = s.x - npcPos.x;
+                    const sdz = s.z - npcPos.z;
+                    const sFwd = sdx * fwdX + sdz * fwdZ;
+                    const sLat = Math.abs(sdx * (-fwdZ) + sdz * fwdX);
+                    if (sFwd > -6 && sFwd < 28 && sLat < 12) return true;
+                }
+            }
+            return false;
+        }
+
+        function npcHasPrioritySign(tn, npcHeading) {
+            if (!tn) return false;
+            if (typeof nodeSigns !== 'undefined' && nodeSigns.get(tn.id) === 'priority') return true;
+            if (typeof hamburgPrioritySigns !== 'undefined') {
+                for (let i = 0; i < hamburgPrioritySigns.length; i++) {
+                    const s = hamburgPrioritySigns[i];
+                    if (s.type !== 'priority') continue;
+                    if (Math.hypot(s.x - tn.x, s.z - tn.z) > 22) continue;
+                    if (s.azimut !== null && s.azimut !== undefined) {
+                        const signFaceH = normalizeAngle(((180 - s.azimut) * Math.PI) / 180);
+                        if (Math.abs(normalizeAngle(signFaceH - npcHeading)) > 1.1) continue;
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        trafficCars.forEach((tc, idx) => {
+            if (tc._scenarioFrozen) return;
+            if (!tc.edge || !tc.fromId || !tc.toId || !roadGraph.has(tc.fromId) || !roadGraph.has(tc.toId)) {
+                if (tc.group) tc.group.visible = false;
+                tc.centerStuckTimer = 0;
+                respawnTrafficNearCar(tc);
+                return;
+            }
+            const overlapOther = trafficCars.some((other, j) => {
+                if (j === idx || !other || !other.group || !other.group.visible) return false;
+                if (!other.edge || !other.fromId || !other.toId) return false;
+                return Math.hypot(other.group.position.x - tc.group.position.x, other.group.position.z - tc.group.position.z) < 3.5;
+            });
+            if (overlapOther) {
+                tc.stuckTimer = 0;
+                tc.centerStuckTimer = 0;
+                respawnTrafficNearCar(tc);
+                return;
+            }
+            if (Math.hypot(tc.group.position.x, tc.group.position.z) < 5.0 && (tc.currentSpeed || 0) < 0.1) {
+                tc.centerStuckTimer = (tc.centerStuckTimer || 0) + dt;
+                if (tc.centerStuckTimer > 4.0) {
+                    tc.stuckTimer = 0;
+                    tc.centerStuckTimer = 0;
+                    respawnTrafficNearCar(tc);
+                    return;
+                }
+            } else {
+                tc.centerStuckTimer = 0;
+            }
+
+            const dxP = car.position.x - tc.group.position.x;
+            const dzP = car.position.z - tc.group.position.z;
+            const distToPlayer = Math.hypot(dxP, dzP);
+
+            const carFwdX = Math.sin(car.rotation.y), carFwdZ = Math.cos(car.rotation.y);
+            const npcAlongCarFwd = (tc.group.position.x - car.position.x) * carFwdX + (tc.group.position.z - car.position.z) * carFwdZ;
+            if (distToPlayer > 130 || npcAlongCarFwd < -45) {
+                tc.stuckTimer = 0;
+                respawnTrafficNearCar(tc, 40 + (idx % 4) * 14, 105);
+                return;
+            }
+
+            const fn = roadGraph.get(tc.fromId), tn = roadGraph.get(tc.toId);
+            if (!fn || !tn) return;
+            const h = Math.atan2(tn.x - fn.x, tn.z - fn.z);
+            const fwdNpcX = Math.sin(h), fwdNpcZ = Math.cos(h);
+
+            const distNpcToNode = Math.max(0, tc.edgeLen - tc.edgeDist);
+            const distPlayerToNode = Math.hypot(car.position.x - tn.x, car.position.z - tn.z);
+            const headingDiffToPlayer = Math.abs(normalizeAngle(h - car.rotation.y));
+
+            // --- KURAL 1: VARSAYILAN DURUM (DRIVE) ---
+            tc.state = 'DRIVE';
+            let targetSpeed = tc.baseSpeed;
+
+            // --- KURAL 2: ŞERİT TAKİBİ (FOLLOW) ---
+            // A) Oyuncu tam kendi şeridinin önünde mi?
+            const fwdP = dxP * fwdNpcX + dzP * fwdNpcZ;
+            const latP = Math.abs(dxP * (-fwdNpcZ) + dzP * fwdNpcX);
+            const playerDirectlyAhead = fwdP > 0.5 && fwdP < 14.0 && latP < 1.85;
+            if (playerDirectlyAhead) {
+                tc.state = 'FOLLOW';
+                targetSpeed = fwdP < 6.5 ? 0 : Math.min(targetSpeed, Math.max(0, speed));
+            }
+
+            // B) Başka bir NPC tam kendi şeridinin önünde mi? (Karşı şerit hariç)
+            for (let j = 0; j < trafficCars.length; j++) {
+                if (j === idx) continue;
+                const other = trafficCars[j];
+                if (!other || !other.group || !other.group.visible || !other.edge || !other.fromId || !other.toId) continue;
+                const odx = other.group.position.x - tc.group.position.x;
+                const odz = other.group.position.z - tc.group.position.z;
+                const oDist = Math.hypot(odx, odz);
+                if (oDist < 4.2 && idx > j) {
+                    tc.stuckTimer = 0;
+                    respawnTrafficNearCar(tc, 45 + (idx % 4) * 14, 110);
+                    return;
+                }
+                const oHeadingDiff = Math.abs(normalizeAngle(other.group.rotation.y - h));
+                if (oHeadingDiff > 2.2) continue; // Karşı şeridi yoksay
+                const oFwd = odx * fwdNpcX + odz * fwdNpcZ;
+                const oLat = Math.abs(odx * (-fwdNpcZ) + odz * fwdNpcX);
+                if (oFwd > 0.5 && oFwd < 11.5 && oLat < 1.85) {
+                    tc.state = 'FOLLOW';
+                    targetSpeed = oFwd < 6.0 ? 0 : Math.min(targetSpeed, other.currentSpeed);
+                    break;
+                }
+            }
+
+            // --- KURAL 3 & 4: KAVŞAK ÇİZGİSİNDE BEKLE (YIELD_AT_LINE) vs KAVŞAĞI BOŞALT (COMMIT_CROSSING) ---
+            const isCrossingPath = headingDiffToPlayer > 0.55 && headingDiffToPlayer < 2.55;
+            const relPlayerFromNpc = normalizeAngle(Math.atan2(dxP, dzP) - h);
+            const playerIsOnNpcRight = relPlayerFromNpc < -0.25 && relPlayerFromNpc > -2.35;
+            const npcHasYieldSign = npcHasStopOrGiveWay(fn, tn, tc.group.position, fwdNpcX, fwdNpcZ);
+            const npcOnMinorRoad = tc.edge && (tc.edge.highway === 'residential' || tc.edge.highway === 'living_street' || tc.edge.highway === 'unclassified');
+            const playerOnMajorRoad = typeof currentEdge !== 'undefined' && currentEdge && (currentEdge.highway === 'primary' || currentEdge.highway === 'secondary' || currentEdge.highway === 'tertiary');
+            const minorToMajorYield = npcOnMinorRoad && playerOnMajorRoad;
+            const npcHasPriority = !npcHasYieldSign && !minorToMajorYield && !playerHasPriorityAtJunction && npcHasPrioritySign(tn, h);
+            const rvlAppliesToNpc = playerIsOnNpcRight && !npcHasPriority && !playerMustYieldAtJunction;
+
+            if (distNpcToNode <= 4.0) {
+                // Kavşağa girdiyse asla ortada durma (sadece tam önüne araç çıkarsa dur)
+                if (!playerDirectlyAhead) {
+                    tc.state = 'COMMIT_CROSSING';
+                    targetSpeed = tc.baseSpeed;
+                }
+            } else if (
+                !npcHasPriority &&
+                isCrossingPath &&
+                distNpcToNode > 4.0 &&
+                distNpcToNode < 16.0 &&
+                distPlayerToNode < 32.0 &&
+                (npcHasYieldSign || minorToMajorYield || playerHasPriorityAtJunction || rvlAppliesToNpc)
+            ) {
+                tc.state = 'YIELD_AT_LINE';
+                targetSpeed = 0;
+            }
+
+            if ((!tc.edge || !tc.edge.isRoundabout) && tn && tn.isRoundabout === true && distNpcToNode > 2.5 && distNpcToNode < 16.0) {
+                const playerInsideRb = Boolean(currentEdge && currentEdge.isRoundabout) && distPlayerToNode < 16.0;
+                const otherInsideRb = trafficCars.some((other, j) => {
+                    if (j === idx || !other || !other.group || !other.group.visible || !other.edge || !other.edge.isRoundabout) return false;
+                    return Math.hypot(other.group.position.x - tn.x, other.group.position.z - tn.z) < 16.0;
+                });
+                if (playerInsideRb || otherInsideRb) {
+                    tc.state = 'YIELD_AT_LINE';
+                    targetSpeed = 0;
+                }
+            }
+
+            // --- KURAL 5: KİLİTLENME KURTARICI (DEADLOCK_ESCAPE) ---
+            const waitingForRedLight = !!(tn && distNpcToNode > 3.0 && distNpcToNode < 16.0 && tc.state !== 'COMMIT_CROSSING' && isSignalRedNearNode(tn));
+            tc.stuckTimer = tc.stuckTimer || 0;
+            if (tc.stuckTimer > 4.5 && !waitingForRedLight && targetSpeed < 0.2 && !playerDirectlyAhead && distToPlayer >= 10.0) {
+                tc.state = 'DEADLOCK_ESCAPE';
+                targetSpeed = tc.baseSpeed * 0.85;
+            }
+
+            // Otobüs durağında bekleyen otobüs kontrolü (NPC içinden geçmesin, karşıdan araç yoksa sola açılıp yavaşça geçsin)
+            let targetBusPassOff = 0;
+            if (typeof busStops !== 'undefined') {
+                for (let b = 0; b < busStops.length; b++) {
+                    const st = busStops[b];
+                    if (!st.hasBus || !st.busGroup || !st.busGroup.visible) continue;
+                    const bdx = st.busX - tc.group.position.x;
+                    const bdz = st.busZ - tc.group.position.z;
+                    const bFwd = bdx * fwdNpcX + bdz * fwdNpcZ;
+                    const bLat = Math.abs(bdx * (-fwdNpcZ) + bdz * fwdNpcX);
+                    // bLat sınırını 5.5 m tutarak sola kayınca kontrolün iptal olup titremesini engelle
+                    if (bFwd > -7.0 && bFwd < 20.0 && bLat < 5.5) {
+                        const oncomingPlayerNear = headingDiffToPlayer > 1.8 && distToPlayer < 35 && fwdP > -6.0;
+                        if (oncomingPlayerNear) {
+                            targetBusPassOff = 0;
+                            tc.busPassOff = 0;
+                            targetSpeed = 0;
+                        } else {
+                            targetBusPassOff = -2.4;
+                            targetSpeed = Math.min(targetSpeed, 5.0);
+                        }
+                        break;
+                    }
+                }
+            }
+            tc.busPassOff = (tc.busPassOff || 0) + (targetBusPassOff - (tc.busPassOff || 0)) * Math.min(1, 6 * dt);
+            const targetNpcPassOff = window.NpcAI ? window.NpcAI.computeNpcPassOffset(tc, trafficCars) : 0;
+            tc.npcPassOff = (tc.npcPassOff || 0) + (targetNpcPassOff - (tc.npcPassOff || 0)) * Math.min(1, 5 * dt);
+
+            // Acil yandan çarpma (T-bone) önleyici: Oyuncu tam NPC'nin burnunun önündeyse kavşakta olsa bile dur
+            if (fwdP > 0.2 && fwdP < 7.5 && latP < 3.1) {
+                tc.state = 'FOLLOW';
+                targetSpeed = 0;
+            }
+
+            if (window.NpcAI && typeof pedestrians !== 'undefined' && window.NpcAI.shouldNpcStopForPedestrian(tc, pedestrians)) {
+                tc.state = 'YIELD_PED';
+                targetSpeed = 0;
+                tc.currentSpeed = Math.max(0, (tc.currentSpeed || 0) - 12 * dt);
+            }
+
+            let emergencyYieldBrake = false;
+            if (activeTurnAnim && activeTurnAnim.turnDir === 'left' && headingDiffToPlayer > 1.3 && fwdP > 0.5 && fwdP < 22.0 && latP < 4.5) {
+                tc.state = 'FOLLOW';
+                targetSpeed = 0;
+                tc.currentSpeed = Math.max(0, (tc.currentSpeed || 0) - 16 * dt);
+                emergencyYieldBrake = true;
+            }
+
+            const lateralCollisionLimit = isCrossingPath ? 2.2 : 1.75;
+            if (isFreeTrafficEnabled() && Math.abs(fwdP) < 3.8 && Math.abs(latP) < lateralCollisionLimit && (tc.currentSpeed || 0) > 0.5 && (!tc._lastForensicTime || totalTime - tc._lastForensicTime > 2.0)) {
+                tc._lastForensicTime = totalTime;
+                if (typeof window.logCollisionForensics === 'function') {
+                    window.logCollisionForensics(tc, {
+                        distNpcToNode, npcHasYieldSign, npcHasPriority,
+                        playerHasPriority: playerHasPriorityAtJunction,
+                        playerIsOnNpcRight, isCrossingPath, fwdP, latP
+                    });
+                }
+            }
+
+            // FOLLOW modu arka tampon freni (DRIVE / FOLLOW / DEADLOCK_ESCAPE sonrası ezilemez koruma)
+            if (fwdP > 0 && fwdP < 16.0 && Math.abs(latP) < 2.2 && !isCrossingPath) {
+                tc.state = 'FOLLOW';
+                if (fwdP < 7.0) {
+                    targetSpeed = 0;
+                    tc.currentSpeed = Math.max(0, (tc.currentSpeed || 0) - 20 * dt);
+                    emergencyYieldBrake = true;
+                } else {
+                    targetSpeed = Math.min(targetSpeed, Math.max(0, speed - 0.5));
+                    if ((tc.currentSpeed || 0) > targetSpeed) {
+                        tc.currentSpeed = Math.max(targetSpeed, (tc.currentSpeed || 0) - 12 * dt);
+                        emergencyYieldBrake = true;
+                    }
+                }
+            }
+
+            // Son güvenlik freni: DEADLOCK_ESCAPE ve COMMIT_CROSSING dahil oyuncuya çarpma koruması
+            if ((fwdP > -0.5 && fwdP < 8.0 && Math.abs(latP) < 2.6) || (isCrossingPath && distToPlayer < 6.5 && fwdP > -1.5)) {
+                targetSpeed = 0;
+                tc.currentSpeed = Math.max(0, (tc.currentSpeed || 0) - 18 * dt);
+                emergencyYieldBrake = true;
+            }
+
+            // Hızlanma / Frenleme
+            if (!emergencyYieldBrake) {
+                const accelRate = targetSpeed < tc.currentSpeed ? 20 : 8;
+                tc.currentSpeed += (targetSpeed - tc.currentSpeed) * Math.min(1, accelRate * dt);
+                if (tc.currentSpeed < 0.05 && targetSpeed === 0) tc.currentSpeed = 0;
+            }
+
+            // Kavşak kilitlenmesi takibi: < 14 m kavşak yaklaşımı veya kavşak çıkışı/dönüşünde hareket edemeyen NPC kurtarma
+            const nearJunction = distNpcToNode < 14.0 || tc.edgeDist < 8.0;
+            if (nearJunction && (tc.currentSpeed || 0) < 0.25 && !waitingForRedLight && !playerDirectlyAhead) {
+                tc.stuckTimer = (tc.stuckTimer || 0) + dt;
+                if (tc.stuckTimer > 6.5) {
+                    tc.stuckTimer = 0;
+                    tc.centerStuckTimer = 0;
+                    if (window.AutoAudit && window.AutoAudit.active) {
+                        window.AutoAudit.recordDeadlock();
+                    }
+                    respawnTrafficNearCar(tc, 72 + (idx % 3) * 14, 125);
+                    return;
+                }
+            } else if ((tc.currentSpeed || 0) >= 0.25) {
+                tc.stuckTimer = 0;
+            }
+
+            // İlerleme ve sonraki yol seçimi
+            tc.edgeDist += tc.currentSpeed * dt;
+            while (tc.edgeDist >= tc.edgeLen && tc.fromId && tc.toId) {
+                const ov = tc.edgeDist - tc.edgeLen;
+                let nextE = pickTrafficEdgeFrom(tc.toId, tc.fromId);
+                if (!nextE || !roadGraph.has(nextE.to)) {
+                    respawnTrafficNearCar(tc, 40 + (idx % 4) * 14, 105);
+                    return;
+                }
+                // Karşıdan gelen oyuncunun önüne sola kırmayı engelle
+                if (distPlayerToNode < 34 && headingDiffToPlayer > 2.2) {
+                    const nTnCand = roadGraph.get(nextE.to);
+                    const nextH = Math.atan2(nTnCand.x - tn.x, nTnCand.z - tn.z);
+                    if (normalizeAngle(nextH - h) > 0.45) {
+                        const straightOpt = (tn.neighbors || []).find(e => {
+                            if (e.to === tc.fromId || !roadGraph.has(e.to)) return false;
+                            const candNode = roadGraph.get(e.to);
+                            const ch = Math.atan2(candNode.x - tn.x, candNode.z - tn.z);
+                            return Math.abs(normalizeAngle(ch - h)) <= 0.45;
+                        });
+                        if (straightOpt) nextE = straightOpt;
+                    }
+                }
+                tc.fromId = tc.toId;
+                tc.toId = nextE.to;
+                tc.edge = nextE;
+                tc.edgeLen = Math.max(1, nextE.len);
+                tc.edgeDist = Math.min(nextE.len * 0.9, ov);
+                tc.baseSpeed = Math.min((nextE.maxspeed || 50) / 3.6, nextE.highway === 'motorway' ? 26 : 13.8);
+            }
+
+            const nFn = roadGraph.get(tc.fromId), nTn = roadGraph.get(tc.toId);
+            if (!nFn || !nTn) return;
+            const r = tc.edgeLen > 0 ? Math.max(0, Math.min(1, tc.edgeDist / tc.edgeLen)) : 0;
+            const nh = Math.atan2(nTn.x - nFn.x, nTn.z - nFn.z);
+            const edgeHalfW = ((tc.edge && tc.edge.width) ? tc.edge.width : 7.0) / 2;
+            const maxAllowedOff = Math.max(1.2, edgeHalfW - 1.15);
+            const rawOff = Math.max(1.35, tc.laneOff || 1.45) + (tc.busPassOff || 0) + (tc.npcPassOff || 0);
+            const safeLaneOff = Math.max(-maxAllowedOff, Math.min(maxAllowedOff, rawOff));
+            const tx = nFn.x + (nTn.x - nFn.x) * r - Math.cos(nh) * safeLaneOff;
+            const tz = nFn.z + (nTn.z - nFn.z) * r + Math.sin(nh) * safeLaneOff;
+
+            const ty = (tc.edge && tc.edge.y1 !== undefined && tc.edge.y2 !== undefined)
+                ? (tc.edge.y1 + (tc.edge.y2 - tc.edge.y1) * r)
+                : ((tc.edge && tc.edge.yOffset) ? tc.edge.yOffset : 0.12);
+
+            tc.group.position.x += (tx - tc.group.position.x) * Math.min(1, 16 * dt);
+            tc.group.position.z += (tz - tc.group.position.z) * Math.min(1, 16 * dt);
+            tc.group.position.y += (ty - tc.group.position.y) * Math.min(1, 14 * dt);
+            tc.group.rotation.y += normalizeAngle(nh - tc.group.rotation.y) * Math.min(1, 12 * dt);
+        });
+    }
+
+    if (isFreeTrafficEnabled()) {
+        pedestrians.forEach(p => {
+            const pedFactor = window.NpcAI ? window.NpcAI.getPedestrianFactor(p, car.position, speed) : 1;
+            p.t += p.dir * p.speed * pedFactor * dt;
+            if (pedFactor >= 0) {
+                if (p.t >= 1) { p.t = 1; p.dir = -1; } else if (p.t <= 0) { p.t = 0; p.dir = 1; }
+            } else {
+                p.t = Math.max(0, Math.min(1, p.t));
+            }
+            p.group.position.set(p.startX + (p.endX - p.startX) * p.t, 0.08, p.startZ + (p.endZ - p.startZ) * p.t);
+            p.group.rotation.y = Math.atan2((p.endX - p.startX) * p.dir, (p.endZ - p.startZ) * p.dir);
+            const sw = Math.sin(totalTime * (p.kind === 'elderly' ? 4.5 : 7.5)) * 0.35;
+            p.leftLeg.rotation.x = sw; p.rightLeg.rotation.x = -sw;
+            p.activeOnRoad = p.t > 0.16 && p.t < 0.84;
+        });
+    }
+
+    const mustStopForPed = isFreeTrafficEnabled() ? checkZebraAndPedestrians() : false;
+    const mustStopForCat = checkCrossingCats();
+    const busState = checkNearbyBuses();
+
+    if (window.AutoAudit && window.AutoAudit.active) {
+        updateAutoAuditDriver(dt);
+    }
+
+    let effSpeed = targetSpeed;
+    if (effSpeed > 0 && turnIntent !== 'straight' && currentEdge && currentEdge.highway !== 'motorway' && (edgeLength - edgeDist) < 22) effSpeed = Math.min(effSpeed, 6.7);
+    if (activeTurnAnim && activeTurnAnim.turnDir === 'left' && !activeTurnAnim.hasProtectedGreenLeft && activeTurnAnim.currNode && getOncomingThreatForLeftTurn(activeTurnAnim.currNode, activeTurnAnim.startHeading)) {
+        if (effSpeed > 1.6) effSpeed = 1.6;
+    }
+    if (effSpeed > 0 && busState.speedCap < effSpeed) effSpeed = busState.speedCap;
+    if (mustStopForPed || mustStopForCat || busState.mustStop) effSpeed = 0;
+
+    let activeAutoZone = null;
+    if (currentEdge && currentEdge.highway === 'motorway') {
+        activeAutoZone = getActiveAutobahnZone(car.position.x, car.position.z, car.rotation.y);
+        if (activeAutoZone && activeAutoZone.type === 'decel' && turnIntent === 'right' && activeAutoZone.exactDistToExit <= activeAutoZone.decelLen && effSpeed > 0) {
+            effSpeed = Math.min(effSpeed, 75 / 3.6);
+        }
+    }
+
+    if (isReverseKeyHeld) {
+        if (speed > 0.2) {
+            speed += (0 - speed) * Math.min(1, 14 * dt);
+        } else if (mustStopForPed || mustStopForCat || busState.mustStop) {
+            speed = Math.min(0, speed + 14.0 * dt);
+        } else {
+            targetSpeed = 0;
+            speed = Math.max(-3.2, speed - 5.5 * dt);
+        }
+    } else if (speed < 0 && effSpeed <= 0) {
+        speed = Math.min(0, speed + 8.0 * dt);
+    } else {
+        const brakeRate = mustStopForCat ? 28 : ((speed < 0 && effSpeed > 0) ? 20 : (effSpeed === 0 ? 14 : 6));
+        speed += (effSpeed - speed) * Math.min(1, brakeRate * dt);
+        if (speed >= 0 && speed < 0.05 && effSpeed === 0) speed = 0;
+    }
+
+    if (window.examSession && window.examSession.active) {
+        window.examSession.distanceM += Math.abs(speed) * dt;
+        const kmhNow = Math.abs(speed * 3.6);
+        const activeCapKmh = (busState && busState.speedCap < Infinity)
+            ? Math.min(currentLimitKmh, busState.speedCap * 3.6)
+            : currentLimitKmh;
+        if (kmhNow > activeCapKmh + 5) {
+            examSpeedingTimer += dt;
+            if (examSpeedingTimer > 1.5) {
+                const over = Math.round(kmhNow - activeCapKmh);
+                reportExamViolation(over > 15 ? 'critical' : 'minor', 'SPEED_LIMIT', `Hız sınırı aşıldı (${Math.round(kmhNow)} / ${Math.round(activeCapKmh)} km/h)`);
+            }
+        } else {
+            examSpeedingTimer = 0;
+        }
+        if (typeof window.updateExamHUD === 'function') window.updateExamHUD();
+    } else {
+        examSpeedingTimer = 0;
+    }
+
+    if (isFreeTrafficEnabled() && trafficEnabled && typeof trafficCars !== 'undefined' && speed > 0.1) {
+        const pFwdX = Math.sin(car.rotation.y);
+        const pFwdZ = Math.cos(car.rotation.y);
+        for (let i = 0; i < trafficCars.length; i++) {
+            const tc = trafficCars[i];
+            if (!tc.group || !tc.group.visible || !tc.edge) continue;
+            const dx = tc.group.position.x - car.position.x;
+            const dz = tc.group.position.z - car.position.z;
+            const fwd = dx * pFwdX + dz * pFwdZ;
+            const lat = Math.abs(dx * (-pFwdZ) + dz * pFwdX);
+            const tcHeadingDiff = tc.group ? Math.abs(normalizeAngle(tc.group.rotation.y - car.rotation.y)) : 0;
+            const tcCrossing = tcHeadingDiff > 0.55 && tcHeadingDiff < 2.55;
+            const pLatLimit = tcCrossing ? 2.05 : 1.75;
+            if (fwd > 0.2 && fwd < 8.5 && lat < pLatLimit) {
+                if (fwd < 5.0) {
+                    speed = 0;
+                    if (totalTime - lastCollisionWarnTime > 2.5) {
+                        lastCollisionWarnTime = totalTime;
+                        showWarning('💥 Dikkat! Öndeki araca çok yaklaştın!');
+                        reportExamViolation('critical', 'NPC_COLLISION', 'Öndeki araca çok yaklaşıldı / çarpışma tehlikesi');
+                    }
+                } else {
+                    // Öndeki araç hareket halindeyse onun hızına yumuşakça düş (tampona vurma yapma)
+                    speed = Math.min(speed, Math.max(0, tc.currentSpeed - 0.3));
+                }
+                break;
+            }
+        }
+    }
+
+    if (typeof busStops !== 'undefined' && speed > 0.1) {
+        const pFwdX = Math.sin(car.rotation.y);
+        const pFwdZ = Math.cos(car.rotation.y);
+        for (let i = 0; i < busStops.length; i++) {
+            const st = busStops[i];
+            if (!st.hasBus || !st.busGroup || !st.busGroup.visible) continue;
+            const dx = st.busX - car.position.x;
+            const dz = st.busZ - car.position.z;
+            const fwd = dx * pFwdX + dz * pFwdZ;
+            const lat = Math.abs(dx * (-pFwdZ) + dz * pFwdX);
+            // Otobüs uzun (~10m) ve geniş (~2.6m) olduğu için arkasından çarpışmayı engelle
+            if (fwd > 0.5 && fwd < 7.8 && lat < 2.25) {
+                speed = 0;
+                if (totalTime - lastCollisionWarnTime > 2.5) {
+                    lastCollisionWarnTime = totalTime;
+                    showWarning('🚌 Otobüsün arkasındasın! Geçmek için Q ile sola çık veya bekle.');
+                }
+                break;
+            }
+        }
+    }
+
+    if (window.ExamArena && window.ExamArena.active) {
+        if (window.ExamArena.examFailed) {
+            speed = 0;
+            targetSpeed = 0;
+        } else {
+            const maxArenaMs = (window.ExamArena.isExitedWest ? 20 : 12) / 3.6;
+            if (targetSpeed > maxArenaMs) targetSpeed = maxArenaMs;
+            if (speed > maxArenaMs) speed = Math.max(maxArenaMs, speed - 8.0 * dt);
+        }
+        const steerL = (heldDriveKeys.has('a') || heldDriveKeys.has('arrowleft')) ? 1 : 0;
+        const steerR = (heldDriveKeys.has('d') || heldDriveKeys.has('arrowright')) ? 1 : 0;
+        window.ExamArena.update(dt, {
+            speed,
+            turnSignal,
+            leftSignal: turnSignal === 'left' || turnIntent === 'left',
+            turnIntent,
+            steerInput: steerL - steerR,
+            rightLaneChoice: heldDriveKeys.has('d') || heldDriveKeys.has('arrowright'),
+            leftLaneChoice: heldDriveKeys.has('a') || heldDriveKeys.has('arrowleft'),
+            onCancelTurnSignal: () => { turnSignal = null; },
+            onStopImmediate: () => { speed = 0; targetSpeed = 0; },
+            reportViolation: typeof reportExamViolation === 'function' ? reportExamViolation : null,
+            showWarning: typeof showWarning === 'function' ? showWarning : null
+        });
+    }
+
+    if (!(window.ExamArena && window.ExamArena.active) && currentFromId && currentToId) {
+        if (!activeTurnAnim) {
+            edgeDist = Math.max(0, edgeDist + speed * dt);
+        }
+        const distToNode = edgeLength - edgeDist;
+
+        if (currentToId !== stopNodeCheckedId) {
+            stopNodeCheckedId = currentToId;
+            stoppedAtStopNode = false;
+            stoppedBeforeSignal = false;
+        }
+        const nodeSignHere = typeof nodeSigns !== 'undefined' ? nodeSigns.get(currentToId) : null;
+        const nearStopSign = nodeSignHere === 'stop' || (typeof hamburgPrioritySigns !== 'undefined' && hamburgPrioritySigns.some(s =>
+            s.type === 'stop' && Math.hypot(s.x - car.position.x, s.z - car.position.z) < 22
+        ));
+        if (nearStopSign && distToNode < 20 && speed < 0.25) {
+            stoppedAtStopNode = true;
+        }
+        if (nearStopSign && distToNode < 3.5 && speed > 1.2 && !stoppedAtStopNode) {
+            reportExamViolation('critical', 'STOP_VIOLATION', 'STOP tabelasında (Zeichen 206) tam durulmadı');
+        }
+        const tnNode = roadGraph.get(currentToId);
+        const signalTl = nodeSignHere === 'signal' ? getNearestTrafficLight(tnNode, 25) : null;
+        const isBlinkYellowSignal = !!(signalTl && signalTl.state && signalTl.state.main === 'blink_yellow');
+        if (nodeSignHere === 'signal' && distToNode < 20 && Math.abs(speed) < 0.5) {
+            stoppedBeforeSignal = true;
+        }
+        if (nodeSignHere === 'signal' && distToNode < 4.5 && speed > 1.5 && signalTl && signalTl.state) {
+            if ((turnIntent === 'right' || turnIntent === 'left') && signalTl.state.ped === 'green') {
+                const pedCrossingNow = typeof pedestrians !== 'undefined' && pedestrians.some(p =>
+                    p.activeOnRoad && tnNode && Math.hypot(p.zx - tnNode.x, p.zz - tnNode.z) < 28
+                );
+                if (pedCrossingNow) {
+                    reportExamViolation('critical', 'PEDESTRIAN_VIOLATION', 'Yeşil yaya ışığında dönen araç yayaya yol vermelidir!');
+                }
+            }
+            if (isSignalRedNearNode(tnNode)) {
+                if (turnIntent === 'right' && signalTl.state.arrowRight === 'green') {
+                    // Yeşil sağ ok aktif — ceza yok
+                } else if (turnIntent === 'left' && signalTl.state.arrowLeft === 'green') {
+                    // Yeşil sol ok aktif — ceza yok
+                } else if (turnIntent === 'right' && signalTl.config && signalTl.config.grunpfeil === true) {
+                    if (!stoppedBeforeSignal) {
+                        reportExamViolation('critical', 'GREEN_ARROW_NO_STOP', 'Grünpfeil (Zeichen 720): Sağa dönmeden önce tam durmalısınız!');
+                    }
+                } else {
+                    reportExamViolation('critical', 'RED_LIGHT', 'Kırmızı ışıkta geçildi (StVO § 37)');
+                }
+            }
+        }
+        const rvlCheckActive = isBlinkYellowSignal || (currentEdge && !mainRoadTypes.includes(currentEdge.highway) && nodeSignHere !== 'signal' && nodeSignHere !== 'priority');
+        if (window.examSession && window.examSession.active && distToNode < 7.0 && speed > 2.0 && rvlCheckActive) {
+            const pnNode = roadGraph.get(currentFromId);
+            if (tnNode && pnNode && hasIncomingTrafficFromRight(currentFromId, tnNode)) {
+                const mainH = Math.atan2(tnNode.x - pnNode.x, tnNode.z - pnNode.z);
+                const npcOnRight = typeof trafficCars !== 'undefined' && trafficCars.some(tc => {
+                    if (!tc.group || !tc.group.visible || !tc.edge) return false;
+                    const dToJunc = Math.hypot(tc.group.position.x - tnNode.x, tc.group.position.z - tnNode.z);
+                    if (dToJunc > 26) return false;
+                    const rel = normalizeAngle(Math.atan2(tc.group.position.x - tnNode.x, tc.group.position.z - tnNode.z) - mainH);
+                    return rel < -0.35 && rel > -2.4;
+                });
+                if (npcOnRight) {
+                    reportExamViolation('critical', 'RVL_VIOLATION', 'Rechts vor Links ihlali — Sağdan gelen araca yol verilmedi (StVO § 8)');
+                }
+            }
+        }
+        const turnLanes = currentEdge && currentEdge.resolvedTurnLanes && currentEdge.resolvedTurnLanes.length > 0
+            ? currentEdge.resolvedTurnLanes
+            : null;
+        if (turnLanes && distToNode < 35) {
+            const band = typeof getApproachBand === 'function'
+                ? getApproachBand(currentEdge)
+                : (currentEdge.isOneway
+                    ? { minR: -(currentEdge.width || 7) * 0.36, maxR: (currentEdge.width || 7) * 0.36 }
+                    : { minR: (currentEdge.width || 7) * 0.06, maxR: (currentEdge.width || 7) * 0.44 });
+            const halfW = (currentEdge.width || 7.0) * 0.5;
+            const safeMinR = Math.max(-halfW + 0.35, band.minR);
+            const safeMaxR = Math.min(halfW - 0.35, band.maxR);
+            const laneSpan = Math.max(0.5, safeMaxR - safeMinR);
+            const rawLaneIdx = Math.floor(((currentLatOffset - safeMinR) / laneSpan) * turnLanes.length);
+            const currentLaneIndex = Math.max(0, Math.min(turnLanes.length - 1, rawLaneIdx));
+            const laneArrow = turnLanes[currentLaneIndex] || '';
+            const arrowTokens = laneArrow.split(';').map(t => t.trim()).filter(Boolean);
+            const hasLeft = arrowTokens.includes('left');
+            const hasRight = arrowTokens.includes('right');
+            const hasThrough = arrowTokens.includes('through');
+            const plannedTurn = turnIntent;
+
+            if (distToNode < 4 && speed > 0.4 && plannedTurn === 'straight' && !hasThrough && arrowTokens.length === 1 && (hasLeft || hasRight)) {
+                if (lastMandatoryViolationEdge !== currentEdge) {
+                    lastMandatoryViolationEdge = currentEdge;
+                    lastLaneArrowWarnTime = totalTime;
+                    lastLaneArrowWarnMsg = '❌ Zorunlu dönüş şeridinden düz geçtin! (StVO § 41)';
+                    showWarning(lastLaneArrowWarnMsg);
+                    reportExamViolation('minor', 'MANDATORY_LANE', 'Zorunlu dönüş şeridinden düz geçildi (StVO § 41)');
+                }
+            } else if (speed > 0.2 && arrowTokens.length > 0 && (lastMandatoryViolationEdge !== currentEdge || totalTime - lastLaneArrowWarnTime > 3.0)) {
+                let laneWarnMsg = '';
+                if (plannedTurn === 'straight' && !hasThrough) {
+                    if (hasLeft && !hasRight) {
+                        laneWarnMsg = '⚠️ Yanlış şerit! Bu şerit sadece Sola Dönüş içindir — Düz için E ile sağa geç!';
+                    } else if (hasRight && !hasLeft) {
+                        laneWarnMsg = '⚠️ Yanlış şerit! Bu şerit sadece Sağa Dönüş içindir — Düz için Q ile sola geç!';
+                    }
+                } else if (plannedTurn === 'left' && !hasLeft && turnLanes.some(t => t.includes('left'))) {
+                    laneWarnMsg = '⚠️ Sola dönmek için Q ile sol dönüş şeridine geç!';
+                } else if (plannedTurn === 'right' && !hasRight && turnLanes.some(t => t.includes('right'))) {
+                    laneWarnMsg = '⚠️ Sağa dönmek için E ile sağ dönüş şeridine geç!';
+                }
+                if (laneWarnMsg && (laneWarnMsg !== lastLaneArrowWarnMsg || totalTime - lastLaneArrowWarnTime > 2.4)) {
+                    lastLaneArrowWarnMsg = laneWarnMsg;
+                    lastLaneArrowWarnTime = totalTime;
+                    showWarning(laneWarnMsg);
+                }
+            }
+        }
+        while (!activeTurnAnim && speed > 0.1 && edgeDist >= edgeLength) {
+            const overflow = edgeDist - edgeLength;
+            const pn = roadGraph.get(currentFromId), cn = roadGraph.get(currentToId);
+            const intentBeforePick = turnIntent;
+            const prevEdgeWasRb = Boolean(currentEdge && currentEdge.isRoundabout);
+            const picked = pickNextEdge(currentFromId, currentToId, turnIntent, true);
+            if (!picked || !picked.edge) {
+                edgeDist = edgeLength; speed = 0; targetSpeed = 0;
+                turnHudEl.innerText = currentIsOneway ? "🛑 Harita Sınırı / Yol Sonu (R)" : "🛑 Çıkmaz Sokak (U Dönüşü: U | Sıfırla: R)";
+                turnHudEl.style.color = "#ff5555";
+                break;
+            }
+            if (!prevEdgeWasRb && picked.edge.isRoundabout) {
+                lastRoundaboutEntryHadSignal = (intentBeforePick === 'right' || intentBeforePick === 'left');
+            }
+            if (prevEdgeWasRb && !picked.edge.isRoundabout) {
+                lastRoundaboutExitHadRightSignal = (intentBeforePick === 'right');
+            }
+            const prevHighway = currentEdge ? currentEdge.highway : null;
+            const maneuver = picked.angle > 0.15 ? 'left' : (picked.angle < -0.15 ? 'right' : 'straight');
+            checkMandatoryDirectionViolation(pn, cn, currentEdge, maneuver, currentLatOffset);
+            const nextEdge = picked.edge;
+            if (prevHighway === 'motorway_link' && nextEdge.highway === 'motorway') {
+                onAuxAccelLane = !!(nextEdge.hasAuxRightLane || nextEdge.hasAccelLane);
+                inAccelLane = (laneIndexFromRight === 0);
+                if (onAuxAccelLane) {
+                    currentLatOffset = Math.max(currentLatOffset, ((nextEdge.width || 9.6) * 0.5) + 1.1);
+                }
+            } else if (onAuxAccelLane && !nextEdge.hasAuxRightLane && !nextEdge.hasAccelLane) {
+                onAuxAccelLane = false;
+                inAccelLane = false;
+                laneIndexFromRight = 0;
+            }
+            if (nextEdge.highway !== 'motorway') {
+                inAccelLane = false;
+                onAuxAccelLane = false;
+            }
+            startCornerTurn(pn, cn, nextEdge, picked.angle);
+            laneIndexFromRight = Math.min(laneIndexFromRight, getMaxLaneIndex(nextEdge));
+            currentFromId = currentToId; currentToId = picked.edge.to;
+            edgeLength = picked.edge.len; edgeDist = overflow;
+            updateRoadHUD(picked.edge);
+        }
+
+        if (isFreeTrafficEnabled() && window.Cyclists) window.Cyclists.update(dt, typeof trafficLights !== 'undefined' ? trafficLights : []);
+        updateUpcomingPriority();
+
+        const inRoundabout = Boolean(currentEdge && currentEdge.isRoundabout);
+        if (!inRoundabout && currentToId && roadGraph.has(currentToId)) {
+            const rbNextNode = roadGraph.get(currentToId);
+            if (rbNextNode && rbNextNode.isRoundabout && (edgeLength - edgeDist) < 28.0) {
+                showPriorityBanner('roundabout');
+            }
+        }
+        if (!wasInRoundabout && inRoundabout) {
+            roundaboutEnteredTime = totalTime;
+            if (window.AutoAudit && window.AutoAudit.active) window.AutoAudit.recordManeuver('roundabouts');
+            const entryNode = currentFromId ? roadGraph.get(currentFromId) : null;
+            if (entryNode && typeof trafficCars !== 'undefined') {
+                const conflictRbNpc = trafficCars.some(tc => {
+                    if (!tc || !tc.group || !tc.group.visible || !tc.edge || !tc.edge.isRoundabout) return false;
+                    const npcSpd = tc.currentSpeed !== undefined ? tc.currentSpeed : (tc.speed || 0);
+                    if (npcSpd <= 1.0) return false;
+                    const dx = entryNode.x - tc.group.position.x;
+                    const dz = entryNode.z - tc.group.position.z;
+                    const d = Math.hypot(dx, dz);
+                    if (d >= 18.0 || d < 0.5) return false;
+                    const dot = Math.sin(tc.group.rotation.y) * (dx / d) + Math.cos(tc.group.rotation.y) * (dz / d);
+                    return dot > 0.15;
+                });
+                if (conflictRbNpc) {
+                    reportExamViolation('critical', 'ROUNDABOUT_YIELD_VIOLATION', 'Dönel kavşağa (Kreisverkehr) girerken içerideki araca yol vermediniz! (StVO § 8 Abs. 1a)');
+                }
+            }
+            if (lastRoundaboutEntryHadSignal || turnIntent === 'right' || turnIntent === 'left' || hazardLights) {
+                reportExamViolation('warning', 'ROUNDABOUT_ENTRY_SIGNAL_VIOLATION', 'Dönel kavşağa girerken sinyal verilmez! (StVO § 8 Abs. 1a)');
+            }
+            lastRoundaboutEntryHadSignal = false;
+        } else if (wasInRoundabout && !inRoundabout) {
+            if (totalTime - roundaboutEnteredTime > 1.2 && !lastRoundaboutExitHadRightSignal && turnIntent !== 'right') {
+                reportExamViolation('warning', 'ROUNDABOUT_EXIT_SIGNAL_VIOLATION', 'Dönel kavşaktan çıkarken sağ sinyal (Blinken) vermediniz! (StVO § 9 Abs. 1)');
+            }
+            lastRoundaboutExitHadRightSignal = false;
+        }
+        wasInRoundabout = inRoundabout;
+        if (isFreeTrafficEnabled() && turnIntent === 'right' && (edgeLength - edgeDist) < 26.0 && typeof car !== 'undefined' && car) {
+            const cycThreat = (window.Cyclists && typeof window.Cyclists.getThreatForRightTurn === 'function')
+                ? window.Cyclists.getThreatForRightTurn(car.position, car.rotation.y)
+                : null;
+            if (cycThreat) {
+                showPriorityBanner('cyclist_right');
+            }
+        }
+        if (Array.isArray(window.sperrflaechen) && window.sperrflaechen.length > 0 && typeof car !== 'undefined' && car) {
+            const pFwdX = Math.sin(car.rotation.y);
+            const pFwdZ = Math.cos(car.rotation.y);
+            const atRedSignal = currentToId && nodeSigns.get(currentToId) === 'signal' && isSignalRedNearNode(roadGraph.get(currentToId));
+            let nearWaitSf = false;
+
+            for (let i = 0; i < window.sperrflaechen.length; i++) {
+                const sf = window.sperrflaechen[i];
+                const dx = car.position.x - sf.x;
+                const dz = car.position.z - sf.z;
+                const dCenter = Math.hypot(dx, dz);
+                if (dCenter > 22) continue;
+
+                const sfFwdX = Math.sin(sf.heading);
+                const sfFwdZ = Math.cos(sf.heading);
+                const localFwd = dx * sfFwdX + dz * sfFwdZ;
+                const localLat = dx * (-sfFwdZ) + dz * sfFwdX;
+
+                if (Math.abs(localFwd) <= sf.halfL && Math.abs(localLat) <= sf.halfW) {
+                    if (totalTime - lastSperrflaecheViolationTime >= 6.0) {
+                        lastSperrflaecheViolationTime = totalTime;
+                        reportExamViolation('critical', 'SPERRFLAECHE_VIOLATION', 'Sperrfläche (Zeichen 298) üzerinden geçmek veya üzerinde durmak yasaktır!');
+                    }
+                }
+
+                if (dCenter <= 15) {
+                    const fwdFromCar = (sf.x - car.position.x) * pFwdX + (sf.z - car.position.z) * pFwdZ;
+                    if (fwdFromCar > -3 && fwdFromCar < 15 && (atRedSignal || turnIntent === 'left' || Math.abs(speed) < 2.0)) {
+                        nearWaitSf = true;
+                    }
+                }
+            }
+            if (nearWaitSf) {
+                showPriorityBanner('sperrflaeche_wait');
+            }
+        }
+        if (activeTurnAnim && activeTurnAnim.turnDir === 'left' && !activeTurnAnim.hasProtectedGreenLeft && activeTurnAnim.currNode && getOncomingThreatForLeftTurn(activeTurnAnim.currNode, activeTurnAnim.startHeading)) {
+            showPriorityBanner('left_turn_yield');
+        } else if (turnIntent === 'left' && (edgeLength - edgeDist) < 28 && currentFromId && currentToId) {
+            const uPn = roadGraph.get(currentFromId), uTn = roadGraph.get(currentToId);
+            if (uPn && uTn && !getForbiddenOnewayMatch(uTn)) {
+                const uH = Math.atan2(uTn.x - uPn.x, uTn.z - uPn.z);
+                if (getOncomingThreatForLeftTurn(uTn, uH)) {
+                    showPriorityBanner('oncoming_left');
+                }
+            }
+        }
+        if (Array.isArray(window.zebraCrossings) && window.zebraCrossings.length > 0 && typeof car !== 'undefined' && car) {
+            const pFwdX = Math.sin(car.rotation.y);
+            const pFwdZ = Math.cos(car.rotation.y);
+            for (let i = 0; i < window.zebraCrossings.length; i++) {
+                const zc = window.zebraCrossings[i];
+                const dx = zc.x - car.position.x;
+                const dz = zc.z - car.position.z;
+                const dist = Math.hypot(dx, dz);
+                const fwd = dx * pFwdX + dz * pFwdZ;
+                const lat = dx * (-pFwdZ) + dz * pFwdX;
+                if (fwd <= 0 || fwd >= 26.0 || Math.abs(lat) >= 3.5) continue;
+
+                const pedAtZebra = typeof pedestrians !== 'undefined' && pedestrians.some(p => {
+                    if (!p || p.t <= 0.05 || p.t >= 0.95) return false;
+                    const px = p.group ? p.group.position.x : p.zx;
+                    const pz = p.group ? p.group.position.z : p.zz;
+                    return Math.hypot(px - zc.x, pz - zc.z) <= 10.0;
+                });
+
+                if (pedAtZebra) {
+                    showPriorityBanner('zebra_yield');
+                    if (dist < 4.5 && Math.abs(speed) > 1.8 && totalTime - lastZebraYieldViolationTime >= 5.0) {
+                        lastZebraYieldViolationTime = totalTime;
+                        reportExamViolation('critical', 'ZEBRA_YIELD_VIOLATION', 'Yaya geçidinde (Zebrastreifen) yayaya yol vermediniz! (StVO § 26 Abs. 1)');
+                    }
+                }
+
+                if (dist < 10.0 && Math.abs(speed) > 4.5 && totalTime - lastZebraOvertakeViolationTime >= 5.0 && typeof trafficCars !== 'undefined') {
+                    const overtakingStoppedNpc = trafficCars.some(tc => {
+                        if (!tc || !tc.group || !tc.group.visible) return false;
+                        const npcSpd = tc.currentSpeed !== undefined ? tc.currentSpeed : (tc.speed || 0);
+                        if (npcSpd >= 1.5) return false;
+                        if (Math.hypot(tc.group.position.x - zc.x, tc.group.position.z - zc.z) > 14.0) return false;
+                        if (Math.abs(normalizeAngle(tc.group.rotation.y - car.rotation.y)) >= 0.85) return false;
+                        const ndx = car.position.x - tc.group.position.x;
+                        const ndz = car.position.z - tc.group.position.z;
+                        const nDist = Math.hypot(ndx, ndz);
+                        const nFwd = ndx * pFwdX + ndz * pFwdZ;
+                        const nLat = Math.abs(ndx * (-pFwdZ) + ndz * pFwdX);
+                        return nDist < 12.0 && (nLat >= 1.2 || nFwd >= -1.0);
+                    });
+                    if (overtakingStoppedNpc) {
+                        lastZebraOvertakeViolationTime = totalTime;
+                        reportExamViolation('critical', 'ZEBRA_OVERTAKE_VIOLATION', 'Yaya geçidinde (Zebrastreifen) sollama yapmak yasaktır! (StVO § 26 Abs. 3)');
+                    }
+                }
+            }
+        }
+        if (window.PilotLeftTurnScenario && window.PilotLeftTurnScenario.active) {
+            window.PilotLeftTurnScenario.update(dt);
+        }
+        if (window.LeftTurnScenario && window.LeftTurnScenario.active) {
+            window.LeftTurnScenario.update(dt, {
+                car,
+                speed,
+                targetSpeed,
+                turnIntent,
+                activeTurnAnim,
+                trafficLights,
+                trafficCars,
+                scene,
+                roadGraph,
+                reportViolation: reportExamViolation
+            });
+            const btnLts = document.getElementById('btn-left-turn-scenario');
+            if (btnLts && !window.LeftTurnScenario.active) {
+                btnLts.innerText = '🎯 Sola Dönüş Senaryosu (Shift+L)';
+            }
+        }
+        if (inAccelLane && (!activeAutoZone || activeAutoZone.type !== 'accel' || activeAutoZone.exactDistFromMerge >= activeAutoZone.accelLen - 45)) {
+            inAccelLane = false;
+        }
+        if (
+            onAuxAccelLane && currentEdge && !currentEdge.hasAuxRightLane &&
+            activeAutoZone && activeAutoZone.type === 'accel' &&
+            activeAutoZone.exactDistFromMerge >= activeAutoZone.accelLen - 45
+        ) {
+            onAuxAccelLane = false;
+            laneIndexFromRight = 0;
+        }
+        if (activeAutoZone) {
+            if (activeAutoZone.type === 'decel' && turnIntent === 'right' && activeAutoZone.exactDistToExit <= activeAutoZone.decelLen) showPriorityBanner('decel_lane');
+            else if (inAccelLane && activeAutoZone.type === 'accel' && activeAutoZone.exactDistFromMerge < activeAutoZone.accelLen - 45) showPriorityBanner('accel_lane');
+        }
+
+        const fn = roadGraph.get(currentFromId), tn = roadGraph.get(currentToId);
+        const ratio = edgeLength > 0 ? Math.max(0, Math.min(1, edgeDist / edgeLength)) : 0;
+        const sh = Math.atan2(tn.x - fn.x, tn.z - fn.z);
+
+        const mergeTargetNode = currentEdge && currentEdge.highway === 'motorway_link' && currentToId
+            ? roadGraph.get(currentToId)
+            : null;
+        const isRampMergeApproach = Boolean(
+            mergeTargetNode &&
+            edgeLength - edgeDist < 40 &&
+            mergeTargetNode.neighbors.some(next => next.highway === 'motorway')
+        );
+        let targetYaw = sh;
+        if (isRampMergeApproach && mergeTargetNode && !onAuxAccelLane) {
+            const remaining = Math.max(0, edgeLength - edgeDist);
+            const t = Math.max(0, Math.min(1, 1 - remaining / 40));
+            const nextMotorway = mergeTargetNode.neighbors.reduce((best, next) => {
+                if (next.highway !== 'motorway') return best;
+                const nextNode = roadGraph.get(next.to);
+                if (!nextNode) return best;
+                const heading = Math.atan2(nextNode.x - mergeTargetNode.x, nextNode.z - mergeTargetNode.z);
+                const diff = Math.abs(normalizeAngle(heading - sh));
+                return !best || diff < best.diff ? { heading, diff } : best;
+            }, null);
+            if (nextMotorway) {
+                targetYaw += normalizeAngle(nextMotorway.heading - sh) * t;
+            }
+        } else if (!activeTurnAnim && !onAuxAccelLane && turnIntent === 'straight' && tn && (edgeLength - edgeDist) < 8.0) {
+            const cont = (tn.neighbors || []).reduce((best, ne) => {
+                if (!ne || ne.to === fn.id) return best;
+                const nn = roadGraph.get(ne.to);
+                if (!nn) return best;
+                const nh = Math.atan2(nn.x - tn.x, nn.z - tn.z);
+                const diff = Math.abs(normalizeAngle(nh - sh));
+                return (!best || diff < best.diff) ? { heading: nh, diff } : best;
+            }, null);
+            if (cont && cont.diff < 0.45) {
+                const u = Math.max(0, Math.min(1, 1 - (edgeLength - edgeDist) / 8.0));
+                const s = u * u * (3 - 2 * u);
+                targetYaw += normalizeAngle(cont.heading - sh) * (s * 0.5);
+            }
+        }
+
+        if (activeTurnAnim) {
+            if (speed > 0.1) {
+                activeTurnAnim.t += dt * (Math.abs(speed) / (activeTurnAnim.refSpeed || 3.8));
+            }
+            const u = Math.min(1, activeTurnAnim.t / activeTurnAnim.duration);
+            const iu = 1 - u;
+            car.position.x = iu * iu * activeTurnAnim.fromX + 2 * iu * u * activeTurnAnim.ctrlX + u * u * activeTurnAnim.toX;
+            car.position.z = iu * iu * activeTurnAnim.fromZ + 2 * iu * u * activeTurnAnim.ctrlZ + u * u * activeTurnAnim.toZ;
+
+            const dxT = 2 * iu * (activeTurnAnim.ctrlX - activeTurnAnim.fromX) + 2 * u * (activeTurnAnim.toX - activeTurnAnim.ctrlX);
+            const dzT = 2 * iu * (activeTurnAnim.ctrlZ - activeTurnAnim.fromZ) + 2 * u * (activeTurnAnim.toZ - activeTurnAnim.ctrlZ);
+            const tangent = Math.hypot(dxT, dzT) > 1e-4
+                ? Math.atan2(dxT, dzT)
+                : (activeTurnAnim.startHeading + normalizeAngle(activeTurnAnim.endHeading - activeTurnAnim.startHeading) * u);
+            const desiredYaw = onAuxAccelLane ? sh : (isRampMergeApproach ? targetYaw : tangent);
+            car.rotation.y += normalizeAngle(desiredYaw - car.rotation.y) * Math.min(1, 14 * dt);
+
+            if (u >= 1) {
+                logTurnEvent('TURN_END', {
+                    type: activeTurnAnim.type || 'bezier',
+                    spd: +speed.toFixed(1),
+                    yawDeg: +(car.rotation.y * 57.3).toFixed(1)
+                });
+                edgeDist = activeTurnAnim.exitDist;
+                currentLatOffset = activeTurnAnim.endOff;
+                car.position.x = activeTurnAnim.toX;
+                car.position.z = activeTurnAnim.toZ;
+                activeTurnAnim = null;
+            }
+        } else {
+            if (speed > 0.1) {
+                let targetLat = onAuxAccelLane && currentEdge
+                    ? ((currentEdge.width || 9.6) * 0.5) + 1.6
+                    : getTargetLaneOffset(currentEdge, turnIntent, edgeLength - edgeDist);
+                if (!onAuxAccelLane && currentEdge && !isRampMergeApproach) {
+                    const maxSafeLat = Math.max(0.5, ((currentEdge.width || 7.0) * 0.5) - 1.0);
+                    targetLat = Math.max(-maxSafeLat, Math.min(maxSafeLat, targetLat));
+                }
+                const latDiff = targetLat - currentLatOffset;
+                const easeRate = isRampMergeApproach
+                    ? 5.0
+                    : (currentEdge && !onAuxAccelLane && (currentEdge.hasAuxRightLane || currentEdge.hasAccelLane)
+                        ? Math.max(3.5, Math.abs(speed) * 0.25)
+                        : 3.2);
+                currentLatOffset += latDiff * (1 - Math.exp(-easeRate * dt));
+            }
+
+            const targetX = fn.x + (tn.x - fn.x) * ratio - Math.cos(sh) * currentLatOffset;
+            const targetZ = fn.z + (tn.z - fn.z) * ratio + Math.sin(sh) * currentLatOffset;
+            car.position.x += (targetX - car.position.x) * Math.min(1, 8 * dt);
+            car.position.z += (targetZ - car.position.z) * Math.min(1, 8 * dt);
+            const desiredYaw = onAuxAccelLane ? sh : targetYaw;
+            car.rotation.y += normalizeAngle(desiredYaw - car.rotation.y) * Math.min(1, 6 * dt);
+        }
+
+        const startY = currentEdge?.y1 ?? currentEdge?.yOffset ?? 0.12;
+        const endY = currentEdge?.y2 ?? currentEdge?.yOffset ?? startY;
+        const surfaceRatio = edgeLength > 0 ? Math.max(0, Math.min(1, edgeDist / edgeLength)) : 0;
+        const targetY = activeTurnAnim
+            ? (activeTurnAnim.startY + (activeTurnAnim.endY - activeTurnAnim.startY) *
+                Math.min(1, activeTurnAnim.t / activeTurnAnim.duration))
+            : (startY + (endY - startY) * surfaceRatio);
+        const targetPitch = (edgeLength > 0.5 && !activeTurnAnim) ? -Math.atan2(endY - startY, edgeLength) : 0;
+        car.position.y = targetY + 0.08;
+        car.rotation.x += (targetPitch - car.rotation.x) * Math.min(1, 10 * dt);
+        let activeSignal = null;
+        if (hazardLights) {
+            activeSignal = 'hazard';
+        } else if (turnIntent === 'right' || turnIntent === 'left') {
+            activeSignal = turnIntent;
+        } else if (activeTurnAnim && activeTurnAnim.turnDir) {
+            activeSignal = activeTurnAnim.turnDir;
+        } else if (!activeTurnAnim) {
+            const targetLatNow = onAuxAccelLane && currentEdge
+                ? ((currentEdge.width || 9.6) * 0.5) + 1.6
+                : getTargetLaneOffset(currentEdge, turnIntent, edgeLength - edgeDist);
+            const latChange = targetLatNow - currentLatOffset;
+            if (latChange > 0.55) activeSignal = 'right';
+            else if (latChange < -0.55) activeSignal = 'left';
+        }
+        const blinkerOn = Math.floor(performance.now() / 320) % 2 === 0;
+        const effSignal = hazardLights ? 'hazard' : (turnSignal || activeSignal);
+        const leftBlink = effSignal === 'hazard' || effSignal === 'left';
+        const rightBlink = effSignal === 'hazard' || effSignal === 'right';
+        if (typeof carLeftBlinkers !== 'undefined') {
+            carLeftBlinkers.forEach(m => { m.visible = leftBlink && blinkerOn; });
+            carRightBlinkers.forEach(m => { m.visible = rightBlink && blinkerOn; });
+        }
+
+        if (prevCarX !== null && prevCarZ !== null && prevCarYaw !== null) {
+            const stepM = Math.hypot(car.position.x - prevCarX, car.position.z - prevCarZ);
+            const stepYawDeg = Math.abs(normalizeAngle(car.rotation.y - prevCarYaw)) * 57.3;
+            if ((stepM > Math.max(1.2, Math.abs(speed) * dt * 2.5) || stepYawDeg > 18 || dt > 0.07) && (totalTime - lastJumpLogTime >= 0.15)) {
+                lastJumpLogTime = totalTime;
+                logTurnEvent('JUMP', {
+                    dtMs: Math.round(dt * 1000),
+                    stepM: +stepM.toFixed(2),
+                    stepYawDeg: +stepYawDeg.toFixed(1),
+                    spd: +speed.toFixed(1),
+                    inTurn: !!activeTurnAnim,
+                    turnType: activeTurnAnim ? (activeTurnAnim.type || 'bezier') : null
+                });
+            }
+        }
+        prevCarX = car.position.x;
+        prevCarZ = car.position.z;
+        prevCarYaw = car.rotation.y;
+    }
+
+    if (window.ExamArena && window.ExamArena.active) {
+        const blinkerOn = Math.floor(performance.now() / 320) % 2 === 0;
+        const effSig = hazardLights ? 'hazard' : turnSignal;
+        const leftBlink = effSig === 'hazard' || effSig === 'left';
+        const rightBlink = effSig === 'hazard' || effSig === 'right';
+        if (typeof carLeftBlinkers !== 'undefined') {
+            carLeftBlinkers.forEach(m => { m.visible = leftBlink && blinkerOn; });
+            carRightBlinkers.forEach(m => { m.visible = rightBlink && blinkerOn; });
+        }
+    }
+
+    let sigHud = document.getElementById('signal-hud');
+    if (!sigHud) {
+        const topHud = document.getElementById('top-hud');
+        if (topHud) {
+            sigHud = document.createElement('div');
+            sigHud.id = 'signal-hud';
+            sigHud.style.cssText = 'display:none; padding:4px 12px; border-radius:6px; font-weight:800; font-size:13px; background:rgba(15,23,42,0.9); color:#ffa500; border:1px solid #ffa500;';
+            topHud.appendChild(sigHud);
+        }
+    }
+    if (sigHud) {
+        const blinkerOn = Math.floor(performance.now() / 320) % 2 === 0;
+        if (turnSignal === 'left') {
+            sigHud.style.display = 'inline-block';
+            sigHud.style.opacity = blinkerOn ? '1' : '0.3';
+            sigHud.innerText = '◀ SOL SİNYAL';
+        } else if (turnSignal === 'right') {
+            sigHud.style.display = 'inline-block';
+            sigHud.style.opacity = blinkerOn ? '1' : '0.3';
+            sigHud.innerText = 'SAĞ SİNYAL ▶';
+        } else {
+            sigHud.style.display = 'none';
+        }
+    }
+
+    const kmhDisp = Math.abs(Math.round(speed * 3.6));
+    hudEl.innerHTML = speed < -0.1
+        ? `R ${kmhDisp}<span>km/h</span>`
+        : `${kmhDisp}<span>km/h</span>`;
+
+    const hudAmpelEl = document.getElementById('hud-ampel');
+    if (hudAmpelEl && typeof trafficLights !== 'undefined' && car) {
+        const pFwdX = Math.sin(car.rotation.y);
+        const pFwdZ = Math.cos(car.rotation.y);
+        let aheadTl = null, bestFwd = 45;
+        for (let i = 0; i < trafficLights.length; i++) {
+            const tl = trafficLights[i];
+            if (tl.x === undefined || tl.z === undefined || !tl.state) continue;
+            const dx = tl.x - car.position.x;
+            const dz = tl.z - car.position.z;
+            const fwd = dx * pFwdX + dz * pFwdZ;
+            const lat = Math.abs(dx * (-pFwdZ) + dz * pFwdX);
+            if (fwd > 0 && fwd < bestFwd && lat < 14) {
+                bestFwd = fwd;
+                aheadTl = tl;
+            }
+        }
+        if (!aheadTl) {
+            hudAmpelEl.style.display = 'none';
+        } else {
+            hudAmpelEl.style.display = 'flex';
+            const st = aheadTl.state.main;
+            const isR = st === 'red' || st === 'red_yellow' || (st === 'blink_red' && blinkPhaseOn);
+            const isY = st === 'yellow' || st === 'red_yellow' || (st === 'blink_yellow' && blinkPhaseOn);
+            const isG = st === 'green';
+            const rEl = document.getElementById('ampel-r');
+            const yEl = document.getElementById('ampel-y');
+            const gEl = document.getElementById('ampel-g');
+            const lblEl = document.getElementById('ampel-label');
+            if (rEl) rEl.className = 'ampel-dot' + (isR ? ' on-r' : '');
+            if (yEl) yEl.className = 'ampel-dot' + (isY ? ' on-y' : '');
+            if (gEl) gEl.className = 'ampel-dot' + (isG ? ' on-g' : '');
+            let txt = st === 'blink_yellow' ? '⚠️ Gelbblinker' :
+                (st === 'blink_red' ? '🔴 Yanıp Sönen Kırmızı' :
+                    (st === 'red' ? 'Kırmızı' :
+                        (st === 'red_yellow' ? 'Kırmızı + Sarı' :
+                            (st === 'green' ? 'Yeşil' : 'Sarı'))));
+            if (aheadTl.config && aheadTl.config.grunpfeil) txt += ' • ➡️ Grünpfeil';
+            else if (aheadTl.state.arrowRight === 'green') txt += ' • 🟢 Sağ Ok';
+            if (lblEl) lblEl.innerText = txt;
+        }
+    }
+    if (followCamera) {
+        if (camYaw === null) camYaw = car.rotation.y;
+        camYaw += normalizeAngle(car.rotation.y - camYaw) * (1 - Math.exp(-7 * dt));
+        if (shoulderLookMinTimer > 0) shoulderLookMinTimer = Math.max(0, shoulderLookMinTimer - dt);
+        const activeLookDir = shoulderLookHold !== 0 ? shoulderLookHold : (shoulderLookMinTimer > 0 ? (shoulderLookAngle >= 0 ? -1 : 1) : 0);
+        const targetShoulderAngle = activeLookDir === -1 ? (80 * Math.PI / 180) : (activeLookDir === 1 ? -(80 * Math.PI / 180) : 0);
+        shoulderLookAngle += (targetShoulderAngle - shoulderLookAngle) * (1 - Math.exp(-10 * dt));
+
+        const viewYaw = camYaw;
+        const sx = (window.ExamArena && window.ExamArena.active) ? (window.ExamArena.shakeX || 0) : 0;
+        const sy = (window.ExamArena && window.ExamArena.active) ? (window.ExamArena.shakeY || 0) : 0;
+        camera.position.set(
+            car.position.x - Math.sin(viewYaw) * 10 + sx,
+            car.position.y + 4.5 + sy,
+            car.position.z - Math.cos(viewYaw) * 10
+        );
+        if (Math.abs(shoulderLookAngle) > 0.02) {
+            const lookYaw = car.rotation.y + shoulderLookAngle;
+            camera.lookAt(
+                car.position.x + Math.sin(lookYaw) * 12,
+                car.position.y + 1.5,
+                car.position.z + Math.cos(lookYaw) * 12
+            );
+        } else {
+            camera.lookAt(car.position.x, car.position.y + 1.5, car.position.z);
+        }
+    } else {
+        const forward = new THREE.Vector3();
+        camera.getWorldDirection(forward);
+        forward.y = 0;
+        if (forward.lengthSq() > 0) forward.normalize();
+        const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+        const movement = new THREE.Vector3();
+        if (freeCamKeys.has('w') || freeCamKeys.has('arrowup')) movement.add(forward);
+        if (freeCamKeys.has('s') || freeCamKeys.has('arrowdown')) movement.sub(forward);
+        if (freeCamKeys.has('a') || freeCamKeys.has('arrowleft')) movement.sub(right);
+        if (freeCamKeys.has('d') || freeCamKeys.has('arrowright')) movement.add(right);
+        if (freeCamKeys.has('e')) movement.y += 1;
+        if (freeCamKeys.has('q')) movement.y -= 1;
+        if (movement.lengthSq() > 0) {
+            movement.normalize().multiplyScalar((freeCamKeys.has('shift') ? 120 : 45) * dt);
+            movement.y = Math.max(2, camera.position.y + movement.y) - camera.position.y;
+            camera.position.add(movement);
+            controls.target.add(movement);
+        }
+        controls.update();
+    }
+
+    const targetFov = Math.abs(speed) > 8.3
+        ? 60 + Math.min(8, Math.max(0, Math.abs(speed) - 8.3) * 0.35)
+        : 60;
+    if (Math.abs(camera.fov - targetFov) > 0.05) {
+        camera.fov += (targetFov - camera.fov) * Math.min(1, 3 * dt);
+        camera.updateProjectionMatrix();
+    }
+
+    if (typeof updateExamDestinationHUD === 'function' && car) updateExamDestinationHUD();
+    if (typeof window.updateNavigationHUD === 'function' && car) window.updateNavigationHUD(car);
+    if (typeof window.updateHamburgPoiVisibility === 'function' && car) window.updateHamburgPoiVisibility(car.position.x, car.position.z);
+    if (window.HumanNPCs && car) window.HumanNPCs.update(dt, car);
+    if (minimapVisible) renderMinimap();
+
+    if (window.AutoAudit && window.AutoAudit.active) {
+        window.AutoAudit.tick(dt, speed);
+    }
+
+    if (window.AstraAudit && window.AstraAudit.active) {
+        const streetNameNow = (typeof currentEdge !== 'undefined' && currentEdge && currentEdge.name)
+            ? currentEdge.name
+            : (streetHudEl ? streetHudEl.innerText : '');
+        const cmd = window.AstraAudit.tick(dt, {
+            car,
+            speed,
+            targetSpeed,
+            turnIntent,
+            laneIndexFromRight,
+            limitKmh: typeof getActiveSpeedLimitKmh === 'function' ? getActiveSpeedLimitKmh(currentEdge) : (currentLimitKmh || 50),
+            street: streetNameNow,
+            trafficCars: typeof trafficCars !== 'undefined' ? trafficCars : []
+        });
+        if (cmd) {
+            if (cmd.targetSpeed !== undefined) targetSpeed = cmd.targetSpeed;
+            if (cmd.turnIntent && cmd.turnIntent !== turnIntent) setTurnIntent(cmd.turnIntent);
+        }
+    }
+
+    renderer.render(scene, camera);
+}
+
+// --- SAĞ ÜST KÖŞE 2D MİNİ HARİTA ([N] Tuşu) ---
+let minimapVisible = false;
+const MINIMAP_SIZE = 260;
+const MINIMAP_SCALE = 0.5; // ~260 m yarıçap (ön görüş ~338 m)
+
+const minimapCanvas = (() => {
+    const c = document.createElement('canvas');
+    c.id = 'minimap-canvas';
+    c.width = MINIMAP_SIZE;
+    c.height = MINIMAP_SIZE;
+    c.style.cssText = [
+        'position:fixed',
+        'top:16px',
+        'right:16px',
+        'z-index:1200',
+        'width:260px',
+        'height:260px',
+        'border-radius:12px',
+        'background:rgba(15,23,42,0.85)',
+        'border:2px solid rgba(255,255,255,0.25)',
+        'box-shadow:0 10px 28px rgba(0,0,0,0.45)',
+        'display:none',
+        'pointer-events:none'
+    ].join(';');
+    if (document.body) document.body.appendChild(c);
+    return c;
+})();
+
+const minimapHintEl = (() => {
+    const el = document.createElement('div');
+    el.id = 'minimap-hint';
+    el.innerText = '[N] Harita';
+    el.style.cssText = [
+        'position:fixed',
+        'top:16px',
+        'right:16px',
+        'z-index:1201',
+        'padding:4px 9px',
+        'border-radius:8px',
+        'background:rgba(15,23,42,0.82)',
+        'color:#cbd5e1',
+        'border:1px solid rgba(255,255,255,0.2)',
+        'font:600 11px/1.2 system-ui,-apple-system,sans-serif',
+        'cursor:pointer',
+        'user-select:none'
+    ].join(';');
+    el.addEventListener('click', () => toggleMinimap());
+    if (document.body) document.body.appendChild(el);
+    return el;
+})();
+
+function syncMinimapUI() {
+    minimapCanvas.style.display = minimapVisible ? 'block' : 'none';
+    if (minimapHintEl) {
+        minimapHintEl.style.top = minimapVisible ? '280px' : '16px';
+        minimapHintEl.style.opacity = minimapVisible ? '0.85' : '0.95';
+    }
+}
+
+function toggleMinimap() {
+    minimapVisible = !minimapVisible;
+    syncMinimapUI();
+    if (minimapVisible) renderMinimap();
+}
+
+function renderMinimap() {
+    if (!minimapVisible || !minimapCanvas || !car || typeof roadGraph === 'undefined') return;
+    const ctx = minimapCanvas.getContext('2d');
+    if (!ctx) return;
+
+    const cx = MINIMAP_SIZE * 0.5;
+    const cy = MINIMAP_SIZE * 0.65;
+    const px = car.position.x;
+    const pz = car.position.z;
+    const arrowHeading = Math.atan2(Math.sin(car.rotation.y), -Math.cos(car.rotation.y));
+    const mapRot = -arrowHeading;
+    const roadRange = 360;
+
+    ctx.clearRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
+
+    ctx.save();
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') ctx.roundRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE, 10);
+    else ctx.rect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
+    ctx.clip();
+
+    // Heading-Up dönüşümü: araç önü daima yukarı (12 yönü) bakar
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(mapRot);
+
+    // 1. Yollar (alt katman ara/servis, üst katman ana caddeler)
+    const majorSegs = [];
+    const minorSegs = [];
+    const drawnPairs = new Set();
+    const majorSet = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link', 'tertiary', 'tertiary_link']);
+
+    roadGraph.forEach((node) => {
+        if (Math.abs(node.x - px) > roadRange || Math.abs(node.z - pz) > roadRange) return;
+        const nbs = node.neighbors || [];
+        for (let i = 0; i < nbs.length; i++) {
+            const e = nbs[i];
+            const toNode = roadGraph.get(e.to);
+            if (!toNode) continue;
+            if (Math.hypot(node.x - px, node.z - pz) > roadRange && Math.hypot(toNode.x - px, toNode.z - pz) > roadRange) continue;
+            const pairKey = node.id < e.to ? `${node.id}|${e.to}` : `${e.to}|${node.id}`;
+            if (drawnPairs.has(pairKey)) continue;
+            drawnPairs.add(pairKey);
+
+            const seg = [
+                (node.x - px) * MINIMAP_SCALE,
+                (node.z - pz) * MINIMAP_SCALE,
+                (toNode.x - px) * MINIMAP_SCALE,
+                (toNode.z - pz) * MINIMAP_SCALE
+            ];
+            if (majorSet.has(e.highway)) majorSegs.push(seg);
+            else minorSegs.push(seg);
+        }
+    });
+
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (minorSegs.length > 0) {
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let i = 0; i < minorSegs.length; i++) {
+            const s = minorSegs[i];
+            ctx.moveTo(s[0], s[1]);
+            ctx.lineTo(s[2], s[3]);
+        }
+        ctx.stroke();
+    }
+
+    if (majorSegs.length > 0) {
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        for (let i = 0; i < majorSegs.length; i++) {
+            const s = majorSegs[i];
+            ctx.moveTo(s[0], s[1]);
+            ctx.lineTo(s[2], s[3]);
+        }
+        ctx.stroke();
+    }
+
+    // 2. Aktif rota çizgisi
+    const activeRoute = (Array.isArray(window.activeRouteNodes) && window.activeRouteNodes.length >= 2)
+        ? window.activeRouteNodes
+        : ((Array.isArray(window.activeNavPath) && window.activeNavPath.length >= 2)
+            ? window.activeNavPath
+            : ((window.AutoAudit && window.AutoAudit.active && Array.isArray(autoRouteNodes) && autoRouteNodes.length >= 2) ? autoRouteNodes : null));
+
+    let routeLastNode = null;
+    if (activeRoute) {
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < activeRoute.length; i++) {
+            const nd = roadGraph.get(activeRoute[i]);
+            if (!nd) continue;
+            const lx = (nd.x - px) * MINIMAP_SCALE;
+            const ly = (nd.z - pz) * MINIMAP_SCALE;
+            if (!started) { ctx.moveTo(lx, ly); started = true; }
+            else ctx.lineTo(lx, ly);
+            routeLastNode = nd;
+        }
+        if (started) ctx.stroke();
+    }
+
+    ctx.restore();
+
+    // Hedef pini (dönüşmüş ekran uzayında kenara güvenli kelepçelenmiş)
+    if (routeLastNode) {
+        const lx = (routeLastNode.x - px) * MINIMAP_SCALE;
+        const ly = (routeLastNode.z - pz) * MINIMAP_SCALE;
+        const cosR = Math.cos(mapRot), sinR = Math.sin(mapRot);
+        const gx = Math.max(12, Math.min(MINIMAP_SIZE - 12, cx + lx * cosR - ly * sinR));
+        const gy = Math.max(12, Math.min(MINIMAP_SIZE - 12, cy + lx * sinR + ly * cosR));
+        ctx.fillStyle = '#ef4444';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(gx, gy, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+    }
+
+    // 3. Oyuncu aracı ikonu (cx, cy noktasında sabit tam yukarı bakar)
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = '#facc15';
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(7.5, 7.5);
+    ctx.lineTo(0, 3.8);
+    ctx.lineTo(-7.5, 7.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // 4. Sağ üst köşede araç açısına göre dönen Kuzey (N) pusula göstergesi
+    const compassX = MINIMAP_SIZE - 22;
+    const compassY = 22;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(compassX, compassY, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const nx = compassX + Math.sin(mapRot) * 10;
+    const ny = compassY - Math.cos(mapRot) * 10;
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(nx, ny, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#f87171';
+    ctx.font = '800 10px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', compassX, compassY + 0.5);
+
+    ctx.restore();
+}
+
+// --- SELGROS ÖJENDORF SINAV VARIŞ NOKTALARI & ROTA PLANLAYICI ---
+const EXAM_DESTINATIONS = [
+    {
+        id: 'oststeinbeker_glinder',
+        start: 'SELGROS Öjendorf',
+        title: 'Oststeinbeker Weg → Glinder Straße (Sol Dönüş)',
+        desc: 'Çift şeritten sola dönüş, kavşak içi şerit takibi',
+        matchStreets: ['Oststeinbeker Weg', 'Glinder Straße'],
+        isIntersection: true
+    },
+    {
+        id: 'billstedter_haupt',
+        start: 'SELGROS Öjendorf',
+        title: 'Billstedter Hauptstraße',
+        desc: 'Ana arter, yoğun trafik, çoklu kavşak',
+        matchStreets: ['Billstedter Hauptstraße']
+    },
+    {
+        id: 'schiffbeker_weg',
+        start: 'SELGROS Öjendorf',
+        title: 'Schiffbeker Weg',
+        desc: 'Paralel alternatif güzergah',
+        matchStreets: ['Schiffbeker Weg']
+    },
+    {
+        id: 'ojendorfer_weg',
+        start: 'SELGROS Öjendorf',
+        title: 'Öjendorfer Weg',
+        desc: "Billstedt'i Öjendorf'a bağlayan ara yol",
+        matchStreets: ['Öjendorfer Weg']
+    },
+    {
+        id: 'mollner_land',
+        start: 'SELGROS Öjendorf',
+        title: 'Möllner Landstraße',
+        desc: 'Güneydoğu istikameti, çoklu kavşak',
+        matchStreets: ['Möllner Landstraße']
+    },
+    {
+        id: 'steinbeker_haupt',
+        start: 'SELGROS Öjendorf',
+        title: 'Steinbeker Hauptstraße',
+        desc: 'Güney istikameti, kentsel trafik',
+        matchStreets: ['Steinbeker Hauptstraße']
+    }
+];
+window.EXAM_DESTINATIONS = EXAM_DESTINATIONS;
+window.activeRouteNodes = [];
+
+let activeExamDest = null;
+
+window.dynamicNavDestinations = [];
+let selectedDestCoords = null;
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+    const R = 6371;
+    const toRad = d => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function getStartLatLon() {
+    if (typeof centerLat === 'number' && typeof centerLon === 'number' && typeof car !== 'undefined' && car) {
+        return {
+            lat: centerLat - car.position.z / 111320,
+            lon: centerLon + car.position.x / 66140
+        };
+    }
+    const latVal = Number(document.getElementById('coord-lat')?.value);
+    const lonVal = Number(document.getElementById('coord-lon')?.value);
+    return {
+        lat: Number.isFinite(latVal) ? latVal : 53.589691,
+        lon: Number.isFinite(lonVal) ? lonVal : 10.103539
+    };
+}
+
+function hideDestAddressSuggestions() {
+    const box = document.getElementById('destAddressSuggestions');
+    if (box) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+    }
+}
+
+window.populateNavStreets = function populateNavStreets() {
+    const sel = document.getElementById('nav-dest-select');
+    if (!sel) return;
+    const prevVal = sel.value;
+    sel.innerHTML = '';
+
+    const firstOpt = document.createElement('option');
+    firstOpt.value = '';
+    firstOpt.textContent = '🏁 Varış Noktası Seç (≤ 2 km)...';
+    sel.appendChild(firstOpt);
+
+    const customOpt = document.createElement('option');
+    customOpt.value = 'custom_dest';
+    customOpt.textContent = '🔍 Özel Varış Adresi Gir...';
+    sel.appendChild(customOpt);
+
+    const originX = (typeof car !== 'undefined' && car) ? car.position.x : 0;
+    const originZ = (typeof car !== 'undefined' && car) ? car.position.z : 0;
+    const hasGraph = typeof roadGraph !== 'undefined' && roadGraph.size > 0;
+    const dynamicList = [];
+
+    if (hasGraph) {
+        const streetBest = new Map();
+        roadGraph.forEach(fromNode => {
+            (fromNode.neighbors || []).forEach(edge => {
+                if (!edge || !edge.name) return;
+                if (!['primary', 'secondary', 'tertiary', 'unclassified', 'residential'].includes(edge.highway)) return;
+                const toNode = roadGraph.get(edge.to);
+                if (!toNode) return;
+                const mx = (fromNode.x + toNode.x) * 0.5;
+                const mz = (fromNode.z + toNode.z) * 0.5;
+                const dM = Math.hypot(mx - originX, mz - originZ);
+                if (dM < 250 || dM > 2000) return;
+                const key = String(edge.name ?? '').trim().toLowerCase();
+                if (!key) return;
+                const isMajor = ['primary', 'secondary', 'tertiary'].includes(edge.highway);
+                const prev = streetBest.get(key);
+                if (!prev || (isMajor && !prev.isMajor) || (isMajor === prev.isMajor && dM < prev.distM)) {
+                    streetBest.set(key, {
+                        name: edge.name.trim(),
+                        highway: edge.highway,
+                        isMajor,
+                        distM: dM,
+                        x: mx,
+                        z: mz
+                    });
+                }
+            });
+        });
+
+        // Sabit sınav hedeflerinden yalnızca <= 2.0 km içindekileri ekle
+        EXAM_DESTINATIONS.forEach(dest => {
+            let minD = Infinity;
+            const sLow = String(dest.matchStreets && dest.matchStreets[0] ? dest.matchStreets[0] : '').toLowerCase();
+            if (sLow) {
+                roadGraph.forEach(nd => {
+                    (nd.neighbors || []).forEach(e => {
+                        if (e && e.name && String(e.name ?? '').toLowerCase().includes(sLow)) {
+                            const d = Math.hypot(nd.x - originX, nd.z - originZ);
+                            if (d < minD) minD = d;
+                        }
+                    });
+                });
+            }
+            if (minD <= 2000) {
+                dynamicList.push({
+                    id: dest.id,
+                    title: `${dest.title} (~${Math.round(minD)} m)`,
+                    desc: dest.desc,
+                    matchStreets: dest.matchStreets,
+                    isIntersection: dest.isIntersection,
+                    distM: minD,
+                    isPreset: true
+                });
+            }
+        });
+
+        if (Array.isArray(window.navLandmarks)) {
+            const seenLm = new Set();
+            window.navLandmarks
+                .map(lm => ({ lm, dM: Math.hypot(lm.x - originX, lm.z - originZ) }))
+                .filter(x => x.dM >= 250 && x.dM <= 2000 && x.lm && x.lm.name)
+                .sort((a, b) => a.dM - b.dM)
+                .forEach((x, idx) => {
+                    const k = String(x.lm.name ?? '').trim().toLowerCase();
+                    if (seenLm.has(k) || dynamicList.length >= 25) return;
+                    seenLm.add(k);
+                    dynamicList.push({
+                        id: `dyn_poi_${idx}`,
+                        title: `${x.lm.icon || '📍'} ${x.lm.name} (~${Math.round(x.dM)} m)`,
+                        desc: 'Yakın Önemli Nokta (≤ 2 km)',
+                        targetX: x.lm.x,
+                        targetZ: x.lm.z,
+                        distM: x.dM
+                    });
+                });
+        }
+
+        [...streetBest.values()]
+            .sort((a, b) => (a.isMajor === b.isMajor ? a.distM - b.distM : (a.isMajor ? -1 : 1)))
+            .slice(0, 18)
+            .forEach((st, idx) => {
+                dynamicList.push({
+                    id: `dyn_st_${idx}`,
+                    title: `🛣️ ${st.name} (~${Math.round(st.distM)} m)`,
+                    desc: `Yakın Cadde (${st.highway})`,
+                    matchStreets: [st.name],
+                    targetX: st.x,
+                    targetZ: st.z,
+                    distM: st.distM
+                });
+            });
+    }
+
+    window.dynamicNavDestinations = dynamicList.filter(d => !d.isPreset);
+
+    if (dynamicList.length > 0) {
+        const grp = document.createElement('optgroup');
+        grp.label = '⭐ Önerilen Yakın Varış Noktaları (≤ 2 km)';
+        dynamicList.sort((a, b) => a.distM - b.distM).forEach(dest => {
+            const opt = document.createElement('option');
+            opt.value = dest.id;
+            opt.textContent = dest.title;
+            grp.appendChild(opt);
+        });
+        sel.appendChild(grp);
+    }
+
+    if (prevVal && (prevVal === 'custom_dest' || dynamicList.some(d => d.id === prevVal))) {
+        sel.value = prevVal;
+    }
+};
+window.populateNavStreets();
+
+function clearExamDestination(keepSelect = false) {
+    activeExamDest = null;
+    window.activeRouteNodes = [];
+    window.activeNavPath = [];
+    window.activeNavDestName = '';
+    if (typeof navLineMesh !== 'undefined' && navLineMesh && typeof scene !== 'undefined') {
+        scene.remove(navLineMesh);
+        if (navLineMesh.geometry) navLineMesh.geometry.dispose();
+        navLineMesh = null;
+    }
+    const navHud = document.getElementById('nav-hud');
+    if (navHud) navHud.style.display = 'none';
+    const destHud = document.getElementById('exam-dest-hud');
+    if (destHud) destHud.style.display = 'none';
+    if (!keepSelect) {
+        const sel = document.getElementById('nav-dest-select');
+        if (sel) sel.value = '';
+    }
+    if (minimapVisible) renderMinimap();
+}
+
+window.clearNavigation = function clearNavigation() {
+    clearExamDestination(false);
+};
+
+function renderExamDestinationCard(remDistM) {
+    const box = document.getElementById('exam-dest-hud');
+    if (!box) return;
+    if (!activeExamDest || !activeExamDest.dest) {
+        box.style.display = 'none';
+        return;
+    }
+    const titleEl = document.getElementById('exam-dest-title');
+    const descEl = document.getElementById('exam-dest-desc');
+    const distEl = document.getElementById('exam-dest-dist');
+    if (titleEl) titleEl.innerText = `🏁 ${activeExamDest.dest.title}`;
+    if (descEl) descEl.innerText = activeExamDest.dest.desc || '';
+    if (distEl) distEl.innerText = `📍 Kalan Mesafe (Kuş Uçuşu): ~${Math.max(0, Math.round(remDistM))} m`;
+    box.style.display = 'block';
+}
+
+function updateExamDestinationHUD() {
+    if (!activeExamDest || !activeExamDest.targetNode || !car) return;
+    const remM = Math.hypot(activeExamDest.targetNode.x - car.position.x, activeExamDest.targetNode.z - car.position.z);
+    if (remM < 22.0) {
+        const doneTitle = activeExamDest.dest ? activeExamDest.dest.title : '';
+        clearExamDestination(false);
+        if (typeof showWarning === 'function') {
+            showWarning(`🏁 Hedefe Ulaşıldı! (${doneTitle})`);
+        }
+        return;
+    }
+    renderExamDestinationCard(remM);
+}
+
+window.selectExamDestination = function selectExamDestination(destId, customDest = null) {
+    if (!destId) {
+        clearExamDestination(false);
+        return false;
+    }
+    const dest = customDest ||
+        EXAM_DESTINATIONS.find(d => d.id === destId) ||
+        window.dynamicNavDestinations.find(d => d.id === destId);
+    if (!dest) return false;
+    if (typeof roadGraph === 'undefined' || roadGraph.size === 0) {
+        if (typeof showWarning === 'function') showWarning('⏳ Harita yükleniyor, lütfen bekleyin...');
+        return false;
+    }
+
+    const startNodeId = (typeof currentToId !== 'undefined' && currentToId && roadGraph.has(currentToId))
+        ? currentToId
+        : (typeof currentEdge !== 'undefined' && currentEdge && roadGraph.has(currentEdge.to) ? currentEdge.to : null);
+    if (!startNodeId) {
+        if (typeof showWarning === 'function') showWarning('🧭 Başlangıç yol düğümü bulunamadı.');
+        return false;
+    }
+    const startNode = roadGraph.get(startNodeId);
+
+    // Düğüm -> sokak adları haritası
+    const nodeStreetNames = new Map();
+    const recordStreet = (nid, nm) => {
+        if (!nid || !nm) return;
+        const low = String(nm).trim().toLowerCase();
+        if (!low) return;
+        let set = nodeStreetNames.get(nid);
+        if (!set) { set = new Set(); nodeStreetNames.set(nid, set); }
+        set.add(low);
+    };
+    roadGraph.forEach(nd => {
+        (nd.neighbors || []).forEach(e => {
+            recordStreet(nd.id, e.name);
+            recordStreet(e.to, e.name);
+        });
+    });
+
+    // İleri yönlü (tek yön uyumlu) Dijkstra
+    const dist = new Map([[startNodeId, 0]]);
+    const prev = new Map();
+    const visited = new Set();
+    const pq = [{ id: startNodeId, d: 0 }];
+
+    while (pq.length > 0) {
+        const cur = popAutoRouteHeap(pq);
+        if (visited.has(cur.id)) continue;
+        visited.add(cur.id);
+        const nd = roadGraph.get(cur.id);
+        if (!nd) continue;
+        const nbs = nd.neighbors || [];
+        for (let i = 0; i < nbs.length; i++) {
+            const e = nbs[i];
+            if (!e || !roadGraph.has(e.to)) continue;
+            let w = Math.max(1, e.len || 10);
+            if (['primary', 'secondary', 'tertiary'].includes(e.highway)) w *= 0.88;
+            else if (e.highway === 'service' || e.highway === 'living_street') w *= 1.6;
+            const ndCost = cur.d + w;
+            if (ndCost < (dist.get(e.to) ?? Infinity)) {
+                dist.set(e.to, ndCost);
+                prev.set(e.to, cur.id);
+                pushAutoRouteHeap(pq, { id: e.to, d: ndCost });
+            }
+        }
+    }
+
+    const nodeHasStreet = (nid, targetLow) => {
+        const s = nodeStreetNames.get(nid);
+        if (!s) return false;
+        for (const nm of s) {
+            if (nm.includes(targetLow)) return true;
+        }
+        return false;
+    };
+
+    let targetNode = null;
+    if (dest.isIntersection && dest.matchStreets.length >= 2) {
+        const s1 = String(dest.matchStreets[0] ?? '').toLowerCase();
+        const s2 = String(dest.matchStreets[1] ?? '').toLowerCase();
+        const bothReachable = [];
+        const s1Nodes = [];
+        const s2Nodes = [];
+
+        roadGraph.forEach(nd => {
+            if (!dist.has(nd.id)) return;
+            const h1 = nodeHasStreet(nd.id, s1);
+            const h2 = nodeHasStreet(nd.id, s2);
+            if (h1 && h2) bothReachable.push(nd);
+            if (h1) s1Nodes.push(nd);
+            if (h2) s2Nodes.push(nd);
+        });
+
+        if (bothReachable.length > 0) {
+            bothReachable.sort((a, b) => (dist.get(a.id) || 0) - (dist.get(b.id) || 0));
+            targetNode = bothReachable[0];
+        } else if (s1Nodes.length > 0 && s2Nodes.length > 0) {
+            let bestPairDist = Infinity;
+            for (let i = 0; i < s1Nodes.length; i++) {
+                for (let j = 0; j < s2Nodes.length; j++) {
+                    const gd = Math.hypot(s1Nodes[i].x - s2Nodes[j].x, s1Nodes[i].z - s2Nodes[j].z);
+                    if (gd < bestPairDist) {
+                        bestPairDist = gd;
+                        targetNode = s1Nodes[i];
+                    }
+                }
+            }
+        }
+    } else if (Number.isFinite(dest.targetX) && Number.isFinite(dest.targetZ)) {
+        let bestDist = Infinity;
+        roadGraph.forEach(nd => {
+            if (!dist.has(nd.id) || nd.id === startNodeId) return;
+            const gd = Math.hypot(nd.x - dest.targetX, nd.z - dest.targetZ);
+            if (gd < bestDist) {
+                bestDist = gd;
+                targetNode = nd;
+            }
+        });
+    } else if (dest.matchStreets && dest.matchStreets.length >= 1) {
+        const s = String(dest.matchStreets[0] ?? '').toLowerCase();
+        const matches = [];
+        roadGraph.forEach(nd => {
+            if (!dist.has(nd.id) || nd.id === startNodeId) return;
+            if (!nodeHasStreet(nd.id, s)) return;
+            const bird = Math.hypot(nd.x - startNode.x, nd.z - startNode.z);
+            matches.push({ node: nd, bird, cost: dist.get(nd.id) || 0 });
+        });
+        if (matches.length > 0) {
+            const inRange = matches.filter(m => m.bird >= 400 && m.bird <= 1200).sort((a, b) => a.bird - b.bird);
+            if (inRange.length > 0) {
+                targetNode = inRange[Math.floor(inRange.length / 2)].node;
+            } else {
+                matches.sort((a, b) => a.bird - b.bird);
+                const over = matches.filter(m => m.bird > 1200);
+                targetNode = over.length > 0 ? over[0].node : matches[matches.length - 1].node;
+            }
+        }
+    }
+
+    if (!targetNode || !prev.has(targetNode.id)) {
+        clearExamDestination(true);
+        if (typeof showWarning === 'function') {
+            showWarning(`⚠️ "${dest.title}" mevcut harita yarıçapında bulunamadı (Yarıçapı büyütüp haritayı yükleyebilirsiniz).`);
+        }
+        return false;
+    }
+
+    const path = [];
+    let step = targetNode.id;
+    while (step !== undefined) {
+        path.unshift(step);
+        step = prev.get(step);
+    }
+
+    if (path.length < 2) {
+        clearExamDestination(true);
+        return false;
+    }
+
+    activeExamDest = { dest, targetNode };
+    window.activeRouteNodes = path;
+    window.activeNavPath = path;
+    window.activeNavDestName = dest.title;
+
+    if (typeof drawNavLine3D === 'function') {
+        drawNavLine3D(path);
+    }
+
+    const remM = car ? Math.hypot(targetNode.x - car.position.x, targetNode.z - car.position.z) : Math.hypot(targetNode.x - startNode.x, targetNode.z - startNode.z);
+    renderExamDestinationCard(remM);
+
+    if (!minimapVisible) {
+        toggleMinimap();
+    } else {
+        renderMinimap();
+    }
+
+    if (typeof showWarning === 'function') {
+        showWarning(`🧭 Rota hazır: ${dest.title} (~${Math.round(remM)} m)`);
+    }
+    return true;
+};
+
+window.onNavDestSelectChange = function onNavDestSelectChange(val) {
+    const rowEl = document.getElementById('destAddressRow');
+    const inpEl = document.getElementById('destAddressInput');
+    if (val === 'custom_dest') {
+        if (rowEl) rowEl.style.display = 'block';
+        if (inpEl) setTimeout(() => inpEl.focus(), 0);
+        return;
+    }
+    selectedDestCoords = null;
+    if (rowEl) rowEl.style.display = 'none';
+    if (inpEl) inpEl.value = '';
+    hideDestAddressSuggestions();
+    if (!val) {
+        clearExamDestination(false);
+        return;
+    }
+    window.selectExamDestination(val);
+};
+
+async function resolveAndStartCustomDest(queryText, chosenItem = null) {
+    const infoEl = document.getElementById('info-text');
+    let item = chosenItem;
+    if (!item) {
+        if (!queryText) {
+            showWarning('🏁 Lütfen bir varış adresi girin.');
+            return false;
+        }
+        if (infoEl) infoEl.innerText = `🔍 Varış adresi aranıyor: ${queryText}...`;
+        try {
+            const results = await geocodeAddressNominatim(queryText);
+            if (!results.length) {
+                hideDestAddressSuggestions();
+                showWarning(`❌ Varış adresi Hamburg içinde bulunamadı: "${queryText}"`);
+                if (infoEl) infoEl.innerText = 'Varış adresi bulunamadı';
+                return false;
+            }
+            if (results.length > 1) {
+                const box = document.getElementById('destAddressSuggestions');
+                if (box) {
+                    box.innerHTML = '';
+                    results.forEach(r => {
+                        const b = document.createElement('button');
+                        b.type = 'button';
+                        b.style.cssText = 'text-align:left; background:transparent; color:#e2e8f0; border:none; border-radius:4px; padding:4px 6px; font-size:11px; cursor:pointer;';
+                        b.innerText = formatNominatimShortLabel(r) || r.display_name;
+                        b.onmouseenter = () => { b.style.background = 'rgba(56,189,248,0.22)'; };
+                        b.onmouseleave = () => { b.style.background = 'transparent'; };
+                        b.onclick = () => {
+                            hideDestAddressSuggestions();
+                            resolveAndStartCustomDest(queryText, r);
+                        };
+                        box.appendChild(b);
+                    });
+                    box.style.display = 'flex';
+                }
+            } else {
+                hideDestAddressSuggestions();
+            }
+            item = results[0];
+        } catch (err) {
+            showWarning('❌ Varış adresi servisine (Nominatim) bağlanılamadı.');
+            if (infoEl) infoEl.innerText = 'Varış adresi araması başarısız';
+            return false;
+        }
+    }
+
+    const destLat = Number(item.lat);
+    const destLon = Number(item.lon);
+    const label = formatNominatimShortLabel(item) || queryText;
+    const inpEl = document.getElementById('destAddressInput');
+    if (inpEl) inpEl.value = label;
+    selectedDestCoords = { lat: destLat, lon: destLon, label, query: label };
+
+    const startLL = getStartLatLon();
+    const distKm = haversineKm(startLL.lat, startLL.lon, destLat, destLon);
+    if (distKm > 2.0) {
+        const msg = `⚠️ Seçilen yer başlangıç noktasına ${distKm.toFixed(1)} km uzakta. Lütfen en fazla 2 km çapında daha yakın bir yer seçin.`;
+        if (infoEl) infoEl.innerText = msg;
+        showWarning(msg);
+        return false;
+    }
+
+    const xz = typeof latLonToXZ === 'function'
+        ? latLonToXZ(destLat, destLon)
+        : { x: (destLon - centerLon) * 66140, z: -(destLat - centerLat) * 111320 };
+    return window.selectExamDestination('custom_dest', {
+        id: 'custom_dest',
+        title: `📍 ${label}`,
+        desc: `Özel Varış (~${(distKm * 1000).toFixed(0)} m)`,
+        targetX: xz.x,
+        targetZ: xz.z
+    });
+}
+
+(function bindDestAddressInput() {
+    const inpEl = document.getElementById('destAddressInput');
+    if (!inpEl) return;
+    inpEl.addEventListener('input', () => {
+        selectedDestCoords = null;
+        if (!inpEl.value.trim()) hideDestAddressSuggestions();
+    });
+    inpEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        resolveAndStartCustomDest(inpEl.value.trim());
+    });
+})();
+
+window.startNavToSelectedStreet = function startNavToSelectedStreet() {
+    const sel = document.getElementById('nav-dest-select');
+    const val = sel ? sel.value : '';
+    if (!val) {
+        if (typeof showWarning === 'function') showWarning('🏁 Lütfen önce listeden bir varış noktası seçin.');
+        return;
+    }
+    if (val === 'custom_dest') {
+        const inpEl = document.getElementById('destAddressInput');
+        const q = inpEl ? inpEl.value.trim() : '';
+        if (selectedDestCoords && selectedDestCoords.query === q) {
+            resolveAndStartCustomDest(q, { lat: selectedDestCoords.lat, lon: selectedDestCoords.lon, display_name: selectedDestCoords.label });
+        } else {
+            resolveAndStartCustomDest(q);
+        }
+        return;
+    }
+    window.selectExamDestination(val);
+};
+
+animate();
+
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});

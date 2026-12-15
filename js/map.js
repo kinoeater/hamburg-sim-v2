@@ -1,0 +1,5512 @@
+// --- OSM HARİTA, UZAMSAL IZGARA, YOL AĞI, OTOBAN ŞERİTLERİ, EĞİMLİ KÖPRÜLER VE RESMİ TABELALAR ---
+
+const RENDER_LAYERS = {
+    GROUND: 0.000,
+    CYCLEWAY: 0.008,
+    FILLET: 0.014,
+    ASPHALT: 0.015,
+    MARKINGS: 0.025,
+    BRIDGE_HEIGHT: 5.0
+};
+window.RENDER_LAYERS = RENDER_LAYERS;
+
+window.navLandmarks = [];
+window.sperrflaechen = [];
+window.mandatorySigns = [];
+window.zebraCrossings = [];
+window.roundaboutNodes = [];
+window.hamburgPoiSprites = [];
+let intersectionCrossMesh = null;
+let sperrflaechenGroup = null;
+let zebraCrossingsMesh = null;
+let radfahrerfurtMesh = null;
+let zebraSignMeshes = [];
+let roundaboutSignMeshes = [];
+let proceduralTreeMeshes = [];
+let officialTreeMeshes = [];
+let officialSignCoords = [];
+let elevatedBridgeFootprints = [];
+
+function isNearElevatedBridgeOrRamp(px, pz, margin = 2.5) {
+    for (let i = 0; i < elevatedBridgeFootprints.length; i++) {
+        const seg = elevatedBridgeFootprints[i];
+        const minX = Math.min(seg.x1, seg.x2) - seg.outerHalfW - margin;
+        const maxX = Math.max(seg.x1, seg.x2) + seg.outerHalfW + margin;
+        if (px < minX || px > maxX) continue;
+        const minZ = Math.min(seg.z1, seg.z2) - seg.outerHalfW - margin;
+        const maxZ = Math.max(seg.z1, seg.z2) + seg.outerHalfW + margin;
+        if (pz < minZ || pz > maxZ) continue;
+        if (distToSegment(px, pz, seg).dist < seg.outerHalfW + margin) return true;
+    }
+    return false;
+}
+
+function clearTreeMeshes(meshList) {
+    while (meshList.length > 0) {
+        const m = meshList.pop();
+        scene.remove(m);
+        if (m.geometry) m.geometry.dispose();
+        if (m.material) m.material.dispose();
+    }
+}
+
+function mergeBufferGeometries(geos) {
+    if (!geos || geos.length === 0) return null;
+    const list = [];
+    let totalVerts = 0;
+    let hasUV = true;
+
+    for (let i = 0; i < geos.length; i++) {
+        const orig = geos[i];
+        const g = orig.index ? orig.toNonIndexed() : orig;
+        if (orig !== g) orig.dispose();
+        const pos = g.attributes.position;
+        if (!pos || pos.count === 0) { g.dispose(); continue; }
+        if (!g.attributes.normal) g.computeVertexNormals();
+        if (!g.attributes.uv) hasUV = false;
+        totalVerts += pos.count;
+        list.push(g);
+    }
+    if (totalVerts === 0) return null;
+
+    const positions = new Float32Array(totalVerts * 3);
+    const normals = new Float32Array(totalVerts * 3);
+    const uvs = hasUV ? new Float32Array(totalVerts * 2) : null;
+    let offset = 0;
+
+    for (let i = 0; i < list.length; i++) {
+        const g = list[i];
+        const count = g.attributes.position.count;
+        positions.set(g.attributes.position.array, offset * 3);
+        normals.set(g.attributes.normal.array, offset * 3);
+        if (uvs && g.attributes.uv) uvs.set(g.attributes.uv.array, offset * 2);
+        offset += count;
+        g.dispose();
+    }
+
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    if (uvs) merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    return merged;
+}
+
+function createSlopedQuadGeo(x1, y1, z1, x2, y2, z2, halfW, latOff = 0) {
+    const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz);
+    if (len < 0.05) return null;
+    const rightX = -dz / len, rightZ = dx / len;
+    const lOff = latOff - halfW, rOff = latOff + halfW;
+
+    const l1x = x1 + rightX * lOff, l1z = z1 + rightZ * lOff;
+    const r1x = x1 + rightX * rOff, r1z = z1 + rightZ * rOff;
+    const l2x = x2 + rightX * lOff, l2z = z2 + rightZ * lOff;
+    const r2x = x2 + rightX * rOff, r2z = z2 + rightZ * rOff;
+
+    const dy = y2 - y1, sLen = Math.hypot(len, dy) || 1;
+    const nx = -(dx / len) * (dy / sLen), ny = len / sLen, nz = -(dz / len) * (dy / sLen);
+
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([
+        l1x, y1, l1z,  r1x, y1, r1z,  l2x, y2, l2z,
+        r1x, y1, r1z,  r2x, y2, r2z,  l2x, y2, l2z
+    ], 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute([
+        nx, ny, nz,  nx, ny, nz,  nx, ny, nz,
+        nx, ny, nz,  nx, ny, nz,  nx, ny, nz
+    ], 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1], 2));
+    return g;
+}
+
+function createCyclewayRibbonGeo(pts, ys, halfW, latOff = 0) {
+    if (!pts || pts.length < 2) return null;
+    const cleanPts = [];
+    const cleanYs = [];
+    for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const y = ys && ys[i] !== undefined ? ys[i] : RENDER_LAYERS.CYCLEWAY;
+        if (cleanPts.length === 0) {
+            cleanPts.push(p);
+            cleanYs.push(y);
+        } else {
+            const prev = cleanPts[cleanPts.length - 1];
+            if (Math.hypot(p.x - prev.x, p.z - prev.z) >= 0.1) {
+                cleanPts.push(p);
+                cleanYs.push(y);
+            }
+        }
+    }
+    const n = cleanPts.length;
+    if (n < 2) return null;
+
+    const leftPts = [];
+    const rightPts = [];
+    for (let k = 0; k < n; k++) {
+        let t0x = 0, t0z = 0, has0 = false;
+        let t1x = 0, t1z = 0, has1 = false;
+        if (k > 0) {
+            const dx = cleanPts[k].x - cleanPts[k - 1].x;
+            const dz = cleanPts[k].z - cleanPts[k - 1].z;
+            const l = Math.hypot(dx, dz) || 1;
+            t0x = dx / l; t0z = dz / l; has0 = true;
+        }
+        if (k < n - 1) {
+            const dx = cleanPts[k + 1].x - cleanPts[k].x;
+            const dz = cleanPts[k + 1].z - cleanPts[k].z;
+            const l = Math.hypot(dx, dz) || 1;
+            t1x = dx / l; t1z = dz / l; has1 = true;
+        }
+
+        let mx = 0, mz = 0, scale = 1;
+        if (!has0) {
+            mx = -t1z; mz = t1x;
+        } else if (!has1) {
+            mx = -t0z; mz = t0x;
+        } else {
+            const n0x = -t0z, n0z = t0x;
+            const n1x = -t1z, n1z = t1x;
+            const bx = n0x + n1x, bz = n0z + n1z;
+            const bl = Math.hypot(bx, bz);
+            if (bl < 1e-4) {
+                mx = n1x; mz = n1z; scale = 1;
+            } else {
+                mx = bx / bl; mz = bz / bl;
+                const cosHalf = mx * n1x + mz * n1z;
+                scale = 1 / Math.max(0.45, cosHalf);
+            }
+        }
+
+        const p = cleanPts[k];
+        const y = cleanYs[k];
+        const lOff = (latOff - halfW) * scale;
+        const rOff = (latOff + halfW) * scale;
+        leftPts.push({ x: p.x + mx * lOff, y, z: p.z + mz * lOff });
+        rightPts.push({ x: p.x + mx * rOff, y, z: p.z + mz * rOff });
+    }
+
+    const positions = [];
+    const normals = [];
+    const uvs = [];
+    for (let k = 0; k < n - 1; k++) {
+        const l1 = leftPts[k], r1 = rightPts[k];
+        const l2 = leftPts[k + 1], r2 = rightPts[k + 1];
+        positions.push(
+            l1.x, l1.y, l1.z,  r1.x, r1.y, r1.z,  l2.x, l2.y, l2.z,
+            r1.x, r1.y, r1.z,  r2.x, r2.y, r2.z,  l2.x, l2.y, l2.z
+        );
+        for (let v = 0; v < 6; v++) normals.push(0, 1, 0);
+        uvs.push(0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1);
+    }
+
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    return g;
+}
+
+function buildCyclewayCenterline(pts, elevs, latOff = 0) {
+    if (!pts || pts.length < 2) return null;
+    const cleanPts = [];
+    const cleanElevs = [];
+    for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const e = elevs && elevs[i] !== undefined ? elevs[i] : 0;
+        if (cleanPts.length === 0) {
+            cleanPts.push(p);
+            cleanElevs.push(e);
+        } else {
+            const prev = cleanPts[cleanPts.length - 1];
+            if (Math.hypot(p.x - prev.x, p.z - prev.z) >= 0.1) {
+                cleanPts.push(p);
+                cleanElevs.push(e);
+            }
+        }
+    }
+    const n = cleanPts.length;
+    if (n < 2) return null;
+    if (Math.abs(latOff) < 1e-4) return { pts: cleanPts, elevs: cleanElevs };
+
+    const outPts = [];
+    for (let k = 0; k < n; k++) {
+        let t0x = 0, t0z = 0, has0 = false;
+        let t1x = 0, t1z = 0, has1 = false;
+        if (k > 0) {
+            const dx = cleanPts[k].x - cleanPts[k - 1].x;
+            const dz = cleanPts[k].z - cleanPts[k - 1].z;
+            const l = Math.hypot(dx, dz) || 1;
+            t0x = dx / l; t0z = dz / l; has0 = true;
+        }
+        if (k < n - 1) {
+            const dx = cleanPts[k + 1].x - cleanPts[k].x;
+            const dz = cleanPts[k + 1].z - cleanPts[k].z;
+            const l = Math.hypot(dx, dz) || 1;
+            t1x = dx / l; t1z = dz / l; has1 = true;
+        }
+
+        let mx = 0, mz = 0, scale = 1;
+        if (!has0) {
+            mx = -t1z; mz = t1x;
+        } else if (!has1) {
+            mx = -t0z; mz = t0x;
+        } else {
+            const n0x = -t0z, n0z = t0x;
+            const n1x = -t1z, n1z = t1x;
+            const bx = n0x + n1x, bz = n0z + n1z;
+            const bl = Math.hypot(bx, bz);
+            if (bl < 1e-4) {
+                mx = n1x; mz = n1z; scale = 1;
+            } else {
+                mx = bx / bl; mz = bz / bl;
+                const cosHalf = mx * n1x + mz * n1z;
+                scale = 1 / Math.max(0.45, cosHalf);
+            }
+        }
+        const p = cleanPts[k];
+        const off = latOff * scale;
+        outPts.push({ x: p.x + mx * off, z: p.z + mz * off });
+    }
+    return { pts: outPts, elevs: cleanElevs };
+}
+
+function createSlopedTaperQuadGeo(x1, y1, z1, x2, y2, z2, hw1, hw2) {
+    const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz);
+    if (len < 0.05) return null;
+    const rightX = -dz / len, rightZ = dx / len;
+
+    const l1x = x1 - rightX * hw1, l1z = z1 - rightZ * hw1;
+    const r1x = x1 + rightX * hw1, r1z = z1 + rightZ * hw1;
+    const l2x = x2 - rightX * hw2, l2z = z2 - rightZ * hw2;
+    const r2x = x2 + rightX * hw2, r2z = z2 + rightZ * hw2;
+
+    const dy = y2 - y1, sLen = Math.hypot(len, dy) || 1;
+    const nx = -(dx / len) * (dy / sLen), ny = len / sLen, nz = -(dz / len) * (dy / sLen);
+
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([
+        l1x, y1, l1z,  r1x, y1, r1z,  l2x, y2, l2z,
+        r1x, y1, r1z,  r2x, y2, r2z,  l2x, y2, l2z
+    ], 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute([
+        nx, ny, nz,  nx, ny, nz,  nx, ny, nz,
+        nx, ny, nz,  nx, ny, nz,  nx, ny, nz
+    ], 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1], 2));
+    return g;
+}
+
+function createSlopedWallGeo(x1, y1Top, y1Bot, z1, x2, y2Top, y2Bot, z2) {
+    const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz);
+    if (len < 0.05) return null;
+    const nx = -dz / len, nz = dx / len;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([
+        x1, y1Bot, z1,  x2, y2Bot, z2,  x1, y1Top, z1,
+        x2, y2Bot, z2,  x2, y2Top, z2,  x1, y1Top, z1,
+        x1, y1Bot, z1,  x1, y1Top, z1,  x2, y2Bot, z2,
+        x2, y2Bot, z2,  x1, y1Top, z1,  x2, y2Top, z2
+    ], 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute([
+        nx, 0, nz,  nx, 0, nz,  nx, 0, nz,
+        nx, 0, nz,  nx, 0, nz,  nx, 0, nz,
+        -nx, 0, -nz,  -nx, 0, -nz,  -nx, 0, -nz,
+        -nx, 0, -nz,  -nx, 0, -nz,  -nx, 0, -nz
+    ], 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(24).fill(0), 2));
+    return g;
+}
+
+// Koordinat Dönüşümleri
+let centerLat = 53.589691;
+let centerLon = 10.103539;
+function latLonToXZ(lat, lon) {
+    return { x: (lon - centerLon) * 66140, z: -(lat - centerLat) * 111320 };
+}
+function xzToLatLon(x, z) {
+    return { lat: centerLat - (z / 111320), lon: centerLon + (x / 66140) };
+}
+function normalizeAngle(a) {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+}
+
+// Hamburg Tuğla / Altbau Cephe Materyalleri
+const hamburgPalettes = [
+    { wall: '#9e3b2e', brick: true,  tile: 0x6b2c22 },
+    { wall: '#7c2f26', brick: true,  tile: 0x3f434a },
+    { wall: '#b84a39', brick: true,  tile: 0x7d3727 },
+    { wall: '#e8dcc8', brick: false, tile: 0x4a4f57 },
+    { wall: '#d9c5a7', brick: false, tile: 0x693429 }
+].map(style => {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = style.wall; ctx.fillRect(0, 0, 128, 128);
+    if (style.brick) {
+        ctx.fillStyle = 'rgba(0,0,0,0.16)';
+        for (let y = 0; y < 128; y += 8) {
+            ctx.fillRect(0, y, 128, 1.5);
+            const off = (y % 16 === 0) ? 0 : 12;
+            for (let x = off; x < 128; x += 24) ctx.fillRect(x, y, 1.5, 8);
+        }
+    } else {
+        ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(0, 118, 128, 6);
+    }
+    ctx.fillStyle = '#f2f2f2'; ctx.fillRect(34, 22, 60, 74);
+    ctx.fillStyle = '#243447'; ctx.fillRect(40, 28, 48, 62);
+    ctx.fillStyle = 'rgba(180,215,255,0.18)'; ctx.fillRect(40, 28, 22, 62);
+    ctx.fillStyle = '#f2f2f2'; ctx.fillRect(62, 28, 4, 62); ctx.fillRect(40, 56, 48, 4);
+    ctx.fillStyle = '#d8d8d8'; ctx.fillRect(30, 96, 68, 6);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1 / 3.5, 1 / 3.5);
+    return {
+        wallMat: new THREE.MeshLambertMaterial({ map: tex }),
+        roofMat: new THREE.MeshLambertMaterial({ color: style.tile })
+    };
+});
+
+// Uzamsal Izgaralar (50x50 m) & Yol Grafiği
+const GRID_SIZE = 50;
+const segmentGrid = new Map();
+const drivableSegments = [];
+const buildingGrid = new Map();
+
+const drivableTypes = [
+    'motorway', 'motorway_link',
+    'primary', 'secondary', 'trunk', 'tertiary',
+    'primary_link', 'secondary_link', 'tertiary_link', 'trunk_link',
+    'residential', 'unclassified', 'service', 'living_street', 'road'
+];
+const mainRoadTypes = [
+    'motorway', 'motorway_link',
+    'primary', 'secondary', 'trunk', 'tertiary',
+    'primary_link', 'secondary_link', 'tertiary_link', 'trunk_link'
+];
+
+const roadGraph = new Map();
+const nodeSigns = new Map();
+const hamburgPrioritySigns = [];
+const sensitivePOIs = [];
+const onewayEdges = [];
+const baustelleZones = [];
+const autobahnLaneZones = [];
+
+const EXAM_EXIT_OVERRIDES = [
+    {
+        name: 'Selgros Prüfung Çıkışı',
+        lat: 53.543915,
+        lon: 10.148861,
+        radius: 65,
+        matchHeading: (h) => Math.cos(h) > 0.30,
+        movements: [['left', 'through'], ['right']]
+    }
+];
+
+function addSegmentToGrid(seg) {
+    drivableSegments.push(seg);
+    const pad = seg.halfW + 15;
+    const minGX = Math.floor((Math.min(seg.x1, seg.x2) - pad) / GRID_SIZE);
+    const maxGX = Math.floor((Math.max(seg.x1, seg.x2) + pad) / GRID_SIZE);
+    const minGZ = Math.floor((Math.min(seg.z1, seg.z2) - pad) / GRID_SIZE);
+    const maxGZ = Math.floor((Math.max(seg.z1, seg.z2) + pad) / GRID_SIZE);
+    for (let gx = minGX; gx <= maxGX; gx++) {
+        for (let gz = minGZ; gz <= maxGZ; gz++) {
+            const key = `${gx}_${gz}`;
+            let cell = segmentGrid.get(key);
+            if (!cell) { cell = []; segmentGrid.set(key, cell); }
+            cell.push(seg);
+        }
+    }
+}
+
+function getNearbySegments(px, pz) {
+    return segmentGrid.get(`${Math.floor(px / GRID_SIZE)}_${Math.floor(pz / GRID_SIZE)}`) || [];
+}
+
+function addBuildingPolyToGrid(poly, holes = []) {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < poly.length; i++) {
+        if (poly[i].x < minX) minX = poly[i].x;
+        if (poly[i].x > maxX) maxX = poly[i].x;
+        if (poly[i].z < minZ) minZ = poly[i].z;
+        if (poly[i].z > maxZ) maxZ = poly[i].z;
+    }
+    const bObj = { poly, holes, minX, maxX, minZ, maxZ, roofTopY: null };
+    const minGX = Math.floor((minX - 4) / GRID_SIZE);
+    const maxGX = Math.floor((maxX + 4) / GRID_SIZE);
+    const minGZ = Math.floor((minZ - 4) / GRID_SIZE);
+    const maxGZ = Math.floor((maxZ + 4) / GRID_SIZE);
+    for (let gx = minGX; gx <= maxGX; gx++) {
+        for (let gz = minGZ; gz <= maxGZ; gz++) {
+            const key = `${gx}_${gz}`;
+            let cell = buildingGrid.get(key);
+            if (!cell) { cell = []; buildingGrid.set(key, cell); }
+            cell.push(bObj);
+        }
+    }
+    return bObj;
+}
+
+function isUndergroundBuilding(tags) {
+    const layer = Number.parseInt(tags?.layer, 10);
+    return (Number.isFinite(layer) && layer < 0) ||
+        String(tags?.location || '').toLowerCase() === 'underground' ||
+        String(tags?.tunnel || '').toLowerCase() === 'yes';
+}
+
+function pointInPoly(px, pz, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const xi = poly[i].x, zi = poly[i].z;
+        const xj = poly[j].x, zj = poly[j].z;
+        if (((zi > pz) !== (zj > pz)) && (px < (xj - xi) * (pz - zi) / (zj - zi + 1e-9) + xi)) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+function segmentsIntersect2D(a, b, c, d) {
+    const cross = (p, q, r) => (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x);
+    const onSegment = (p, q, r) =>
+        r.x >= Math.min(p.x, q.x) - 1e-8 && r.x <= Math.max(p.x, q.x) + 1e-8 &&
+        r.z >= Math.min(p.z, q.z) - 1e-8 && r.z <= Math.max(p.z, q.z) + 1e-8;
+    const abC = cross(a, b, c), abD = cross(a, b, d);
+    const cdA = cross(c, d, a), cdB = cross(c, d, b);
+    if (((abC > 1e-8 && abD < -1e-8) || (abC < -1e-8 && abD > 1e-8)) &&
+        ((cdA > 1e-8 && cdB < -1e-8) || (cdA < -1e-8 && cdB > 1e-8))) return true;
+    return (Math.abs(abC) <= 1e-8 && onSegment(a, b, c)) ||
+        (Math.abs(abD) <= 1e-8 && onSegment(a, b, d)) ||
+        (Math.abs(cdA) <= 1e-8 && onSegment(c, d, a)) ||
+        (Math.abs(cdB) <= 1e-8 && onSegment(c, d, b));
+}
+
+function isInsideAnyBuilding(px, pz, pad = 0) {
+    const list = buildingGrid.get(`${Math.floor(px / GRID_SIZE)}_${Math.floor(pz / GRID_SIZE)}`);
+    if (!list) return false;
+    const pts = pad > 0
+        ? [[px, pz], [px + pad, pz], [px - pad, pz], [px, pz + pad], [px, pz - pad]]
+        : [[px, pz]];
+    for (let i = 0; i < list.length; i++) {
+        const b = list[i];
+        if (px + pad < b.minX || px - pad > b.maxX || pz + pad < b.minZ || pz - pad > b.maxZ) continue;
+        for (let k = 0; k < pts.length; k++) {
+            if (pointInPoly(pts[k][0], pts[k][1], b.poly) &&
+                !b.holes.some(hole => pointInPoly(pts[k][0], pts[k][1], hole))) return true;
+        }
+    }
+    return false;
+}
+
+function getBuildingRoofTopY(px, pz, pad = 2) {
+    const minGX = Math.floor((px - pad) / GRID_SIZE);
+    const maxGX = Math.floor((px + pad) / GRID_SIZE);
+    const minGZ = Math.floor((pz - pad) / GRID_SIZE);
+    const maxGZ = Math.floor((pz + pad) / GRID_SIZE);
+    const candidates = new Set();
+    for (let gx = minGX; gx <= maxGX; gx++) {
+        for (let gz = minGZ; gz <= maxGZ; gz++) {
+            for (const building of buildingGrid.get(`${gx}_${gz}`) || []) candidates.add(building);
+        }
+    }
+
+    let roofTopY = null;
+    for (const building of candidates) {
+        if (px + pad < building.minX || px - pad > building.maxX ||
+            pz + pad < building.minZ || pz - pad > building.maxZ) continue;
+
+        const inOuter = pointInPoly(px, pz, building.poly);
+        const inHole = building.holes.some(hole => pointInPoly(px, pz, hole));
+        let nearBuilding = inOuter && !inHole;
+        if (!nearBuilding) {
+            for (const ring of [building.poly, ...building.holes]) {
+                for (let i = 0; i < ring.length; i++) {
+                    const a = ring[i], b = ring[(i + 1) % ring.length];
+                    if (distToSegment(px, pz, { x1: a.x, z1: a.z, x2: b.x, z2: b.z }).dist <= pad) {
+                        nearBuilding = true;
+                        break;
+                    }
+                }
+                if (nearBuilding) break;
+            }
+        }
+        if (nearBuilding && Number.isFinite(building.roofTopY)) {
+            roofTopY = Math.max(roofTopY ?? -Infinity, building.roofTopY);
+        }
+    }
+    return roofTopY;
+}
+
+function classifySensitiveTags(tags) {
+    if (!tags) return null;
+    const am = String(tags.amenity || '').toLowerCase();
+    const hc = String(tags.healthcare || '').toLowerCase();
+    const bd = String(tags.building || '').toLowerCase();
+    const lb = `${tags.name || ''} ${tags.operator || ''} ${tags.description || ''}`.toLowerCase();
+    if (am === 'kindergarten' || lb.includes('kindergarten') || lb.includes('kita')) return 'kita';
+    if (am === 'school' || lb.includes('schule') || lb.includes('gymnasium') || lb.includes('grundschule')) return 'schule';
+    if (am === 'hospital' || am === 'clinic' || hc === 'hospital' || hc === 'clinic' || bd === 'hospital' || lb.includes('krankenhaus') || lb.includes('klinik') || lb.includes('clinic')) return 'krankenhaus';
+    if (am === 'place_of_worship' || bd === 'church' || lb.includes('kirche') || lb.includes('st. ')) return 'kirche';
+    return null;
+}
+
+function classifyLandmark(tags) {
+    if (!tags) return null;
+    const name = String(tags.name || tags.brand || tags.operator || '').trim();
+    const low = `${name} ${tags.brand || ''} ${tags.operator || ''}`.toLowerCase();
+    const shop = String(tags.shop || '').toLowerCase();
+    const am = String(tags.amenity || '').toLowerCase();
+    const rw = String(tags.railway || '').toLowerCase();
+    const st = String(tags.station || '').toLowerCase();
+
+    if (am === 'fuel') {
+        let brand = name || 'Tankstelle', color = '#2563eb', accent = '#ffffff';
+        if (low.includes('aral')) { brand = 'ARAL'; color = '#0055aa'; accent = '#ffffff'; }
+        else if (low.includes('shell')) { brand = 'SHELL'; color = '#facc15'; accent = '#dc2626'; }
+        else if (low.includes('jet')) { brand = 'JET'; color = '#facc15'; accent = '#111827'; }
+        else if (low.includes('esso')) { brand = 'ESSO'; color = '#dc2626'; accent = '#ffffff'; }
+        else if (low.includes('hem')) { brand = 'HEM'; color = '#16a34a'; accent = '#ffffff'; }
+        else if (low.includes('star')) { brand = 'STAR'; color = '#dc2626'; accent = '#facc15'; }
+        return { kind: 'fuel', label: brand, bg: color, fg: accent };
+    }
+
+    if (rw === 'station' || rw === 'subway_entrance' || rw === 'halt' || st === 'subway' || st === 'light_rail') {
+        const isS = st === 'light_rail' || low.includes('s-bahn') || /^s\s/.test(low);
+        const isU = st === 'subway' || rw === 'subway_entrance' || low.includes('u-bahn') || /^u\s/.test(low);
+        const stationTitle = String(tags.name || '').trim();
+        if (isU || isS) return { kind: 'transit', transitType: isS ? 'S' : 'U', label: stationTitle };
+    }
+
+    if (am === 'vehicle_inspection' || low.includes('tüv') || low.includes('tuev') || low.includes('tuv')) {
+        return { kind: 'tuv', label: name || 'TÜV NORD', bg: '#004b93', fg: '#ffffff', border: '#ffffff' };
+    }
+
+    if (shop === 'mall' || shop === 'department_store' || low.includes('center') || low.includes('billstedt-center') || low.includes('quarree')) {
+        return { kind: 'mall', label: name || 'Einkaufszentrum', bg: '#1e3a8a', fg: '#ffffff', border: '#facc15' };
+    }
+
+    if (shop === 'supermarket' || shop === 'wholesale' || shop === 'doityourself' ||
+        /selgros|edeka|rewe|lidl|aldi|penny|kaufland|netto|bauhaus|obi|ikea|budni/.test(low)) {
+        let bg = '#0f766e', fg = '#ffffff', border = '#ffffff';
+        if (low.includes('selgros')) { bg = '#b91c1c'; fg = '#ffffff'; border = '#facc15'; }
+        else if (low.includes('edeka')) { bg = '#facc15'; fg = '#004b93'; border = '#004b93'; }
+        else if (low.includes('rewe')) { bg = '#cc071e'; fg = '#ffffff'; border = '#ffffff'; }
+        else if (low.includes('lidl')) { bg = '#0050aa'; fg = '#fff000'; border = '#e60a14'; }
+        else if (low.includes('aldi')) { bg = '#004b93'; fg = '#ffffff'; border = '#f97316'; }
+        else if (low.includes('penny')) { bg = '#cd1719'; fg = '#ffed00'; border = '#ffffff'; }
+        else if (low.includes('kaufland')) { bg = '#e10915'; fg = '#ffffff'; border = '#ffffff'; }
+        else if (low.includes('netto')) { bg = '#ffdd00'; fg = '#d91e18'; border = '#d91e18'; }
+        else if (low.includes('bauhaus') || low.includes('obi')) { bg = '#ea580c'; fg = '#ffffff'; border = '#ffffff'; }
+        return { kind: 'market', label: name || 'Supermarkt', bg, fg, border };
+    }
+
+    return null;
+}
+
+function distToSegment(px, pz, s) {
+    const dx = s.x2 - s.x1, dz = s.z2 - s.z1;
+    const lenSq = dx * dx + dz * dz;
+    let t = lenSq > 0 ? ((px - s.x1) * dx + (pz - s.z1) * dz) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+    const cx = s.x1 + t * dx, cz = s.z1 + t * dz;
+    return { dist: Math.hypot(px - cx, pz - cz), cx, cz, t };
+}
+
+function isOnAnyRoad(px, pz, margin = 0.6, excludeWayId) {
+    const list = getNearbySegments(px, pz);
+    for (let i = 0; i < list.length; i++) {
+        if (excludeWayId !== undefined && list[i].wayId === excludeWayId) continue;
+        if (distToSegment(px, pz, list[i]).dist < list[i].halfW + margin) return true;
+    }
+    return false;
+}
+
+function isOnGroundRoad(px, pz, margin = 0.6) {
+    const list = getNearbySegments(px, pz);
+    for (let i = 0; i < list.length; i++) {
+        if (!list[i].isBridge && distToSegment(px, pz, list[i]).dist < list[i].halfW + margin) return true;
+    }
+    return false;
+}
+
+function findNearestRoadInfo(px, pz, preferredStreet = '') {
+    let best = null;
+    const pref = preferredStreet.trim().toLowerCase();
+    const list = pref ? drivableSegments : getNearbySegments(px, pz);
+
+    for (let i = 0; i < list.length; i++) {
+        const seg = list[i];
+        const d = distToSegment(px, pz, seg);
+        const maxSearch = pref ? seg.halfW + 45.0 : seg.halfW + 12.0;
+        if (d.dist >= maxSearch) continue;
+        const nameMatch = pref && seg.name && seg.name.toLowerCase() === pref;
+        const score = nameMatch ? d.dist * 0.2 : d.dist;
+        if (!best || score < best.score) {
+            const segY = (seg.y1 !== undefined && seg.y2 !== undefined) ? (seg.y1 + (seg.y2 - seg.y1) * d.t) : 0;
+            best = { x: d.cx, z: d.cz, y: segY, dist: d.dist, score, angle: seg.heading, width: seg.halfW * 2, name: seg.name || '', isOneway: !!seg.isOneway };
+        }
+    }
+    return best;
+}
+
+function computeEinbahnAlignment(sx, sz) {
+    let best = null;
+    for (let i = 0; i < onewayEdges.length; i++) {
+        const oe = onewayEdges[i];
+        if (Math.abs(oe.x1 - sx) > 60 && Math.abs(oe.x2 - sx) > 60) continue;
+        const d = distToSegment(sx, sz, oe);
+        if (d.dist < 18 && (!best || d.dist < best.dist)) {
+            best = { dist: d.dist, cx: d.cx, cz: d.cz, heading: oe.legalHeading };
+        }
+    }
+    if (!best) return null;
+    const h = best.heading;
+    const dotRight = (best.cx - sx) * (-Math.cos(h)) + (best.cz - sz) * Math.sin(h);
+    return dotRight < 0 ? { signType: 'einbahn_left', rotY: h + Math.PI / 2 } : { signType: 'einbahn_right', rotY: h - Math.PI / 2 };
+}
+
+function resolvePOIsToFrontingStreets() {
+    for (let i = 0; i < sensitivePOIs.length; i++) {
+        const p = sensitivePOIs[i];
+        if (p.kind === 'kirche') continue;
+        const road = findNearestRoadInfo(p.x, p.z, p.addrStreet || '');
+        if (road && road.dist < 42) {
+            p.streetName = (p.addrStreet || road.name || '').trim().toLowerCase();
+            p.roadX = road.x; p.roadZ = road.z; p.roadAngle = road.angle;
+        }
+    }
+}
+
+function detectSensitiveKindNear(signX, signZ) {
+    const signRoad = findNearestRoadInfo(signX, signZ);
+    const signStreet = signRoad ? (signRoad.name || '').trim().toLowerCase() : '';
+    let found = null, bestDist = 300;
+    for (let i = 0; i < sensitivePOIs.length; i++) {
+        const p = sensitivePOIs[i];
+        if (p.kind === 'kirche') continue;
+        if (p.kind === 'krankenhaus') {
+            const dd = Math.hypot(signX - p.x, signZ - p.z);
+            if (dd <= 280 && dd < bestDist) { bestDist = dd; found = 'krankenhaus'; }
+            continue;
+        }
+        if (!signRoad || p.roadX === undefined) continue;
+        if (p.streetName && signStreet) { if (p.streetName !== signStreet) continue; }
+        else {
+            const lat = Math.abs((signRoad.x - p.roadX) * (-Math.cos(p.roadAngle)) + (signRoad.z - p.roadZ) * Math.sin(p.roadAngle));
+            if (lat > 14) continue;
+        }
+        const da = Math.hypot(signRoad.x - p.roadX, signRoad.z - p.roadZ);
+        if (da <= 300 && da < bestDist) { bestDist = da; found = p.kind; }
+    }
+    return found;
+}
+
+function markTrueEinbahnStreets() {
+    roadGraph.forEach((fromNode) => {
+        fromNode.neighbors.forEach((edge) => {
+            if (!edge.isOneway) { edge.isTrueEinbahn = false; return; }
+            const toNode = roadGraph.get(edge.to);
+            if (!toNode) { edge.isTrueEinbahn = false; return; }
+            const mx = (fromNode.x + toNode.x) * 0.5, mz = (fromNode.z + toNode.z) * 0.5;
+            const edgeH = Math.atan2(toNode.x - fromNode.x, toNode.z - fromNode.z);
+            const edgeName = (edge.name || '').trim().toLowerCase();
+            const nearby = getNearbySegments(mx, mz);
+            let hasParallel = false;
+            for (let i = 0; i < nearby.length; i++) {
+                const seg = nearby[i];
+                if (!seg.isOneway) continue;
+                if (Math.abs(normalizeAngle(edgeH - seg.heading)) < 2.25) continue;
+                if (Math.hypot(mx - (seg.x1 + seg.x2) * 0.5, mz - (seg.z1 + seg.z2) * 0.5) > 45) continue;
+                const segName = (seg.name || '').trim().toLowerCase();
+                if ((edgeName && segName === edgeName) || (mainRoadTypes.includes(edge.highway) && mainRoadTypes.includes(seg.highway))) {
+                    hasParallel = true; break;
+                }
+            }
+            edge.isTrueEinbahn = !hasParallel;
+        });
+    });
+}
+
+function getOrCreateNode(id, x, z) {
+    if (!roadGraph.has(id)) roadGraph.set(id, { id, x, z, neighbors: [], incoming: [], allWays: new Set() });
+    return roadGraph.get(id);
+}
+
+function getStrictCurbPos(x, z, heading, roadHalfW, extraOut = 1.4) {
+    if (heading !== 0) {
+        const rightX = -Math.cos(heading), rightZ = Math.sin(heading);
+        const fwdX = Math.sin(heading), fwdZ = Math.cos(heading);
+        const cx0 = x + rightX * (roadHalfW + extraOut) + fwdX * 1.5;
+        const cz0 = z + rightZ * (roadHalfW + extraOut) + fwdZ * 1.5;
+        if (!isOnAnyRoad(cx0, cz0, 0.45) && !isInsideAnyBuilding(cx0, cz0, 0.5)) return { x: cx0, z: cz0 };
+    }
+    for (const r of [1.4, 2.4, 3.6, 5.0, 7.0, 9.5, 12.5, 16.0]) {
+        for (let i = 0; i < 16; i++) {
+            const a = (i * Math.PI * 2) / 16;
+            const cx = x + Math.cos(a) * r, cz = z + Math.sin(a) * r;
+            if (!isOnAnyRoad(cx, cz, 0.5) && !isInsideAnyBuilding(cx, cz, 0.5)) return { x: cx, z: cz };
+        }
+    }
+    return { x, z };
+}
+
+function pickBestExitEdge(startNode) {
+    if (!startNode || !startNode.neighbors || startNode.neighbors.length === 0) return null;
+    if (startNode.neighbors.length === 1) return startNode.neighbors[0];
+
+    function evaluateEdge(edge) {
+        const isDirectPublic = edge.highway !== 'service';
+        const firstNode = roadGraph.get(edge.to);
+        const intoBuilding = firstNode ? isInsideAnyBuilding(firstNode.x, firstNode.z, 0.6) : false;
+
+        const distMap = new Map([[startNode.id, 0], [edge.to, edge.len]]);
+        const visited = new Set([startNode.id]);
+        const queue = [{ id: edge.to, dist: edge.len }];
+        let distToPublic = isDirectPublic ? 0 : Infinity;
+        let reachedCount = 0;
+
+        while (queue.length > 0 && reachedCount < 60) {
+            queue.sort((a, b) => a.dist - b.dist);
+            const curr = queue.shift();
+            if (visited.has(curr.id)) continue;
+            visited.add(curr.id);
+            reachedCount++;
+
+            const node = roadGraph.get(curr.id);
+            if (!node) continue;
+            for (let i = 0; i < node.neighbors.length; i++) {
+                const nb = node.neighbors[i];
+                if (nb.to === startNode.id) continue;
+                if (nb.highway !== 'service' && curr.dist < distToPublic) distToPublic = curr.dist;
+                const nd = curr.dist + nb.len;
+                if (nd < 320 && (!distMap.has(nb.to) || nd < distMap.get(nb.to))) {
+                    distMap.set(nb.to, nd);
+                    queue.push({ id: nb.to, dist: nd });
+                }
+            }
+        }
+
+        let score = distToPublic;
+        if (intoBuilding) score += 10000;
+        if (reachedCount < 5) score += 5000;
+        if (isDirectPublic) score -= 50;
+        if (edge.name) score -= 10;
+        return score;
+    }
+
+    let bestEdge = startNode.neighbors[0], bestScore = Infinity;
+    for (let i = 0; i < startNode.neighbors.length; i++) {
+        const sc = evaluateEdge(startNode.neighbors[i]);
+        if (sc < bestScore) { bestScore = sc; bestEdge = startNode.neighbors[i]; }
+    }
+    return bestEdge;
+}
+
+function fallbackExtractLaneData(tags, direction) {
+    if (!tags) return { laneCount: null, movements: null, hasTurnData: false };
+    const oneway = String(tags.oneway || 'no').trim().toLowerCase();
+    const isFwdOnly = oneway === 'yes' || oneway === '1' || oneway === 'true' || tags.junction === 'roundabout' || tags.highway === 'motorway';
+    const isRevOnly = oneway === '-1' || oneway === 'reverse';
+    let raw = tags[`turn:lanes:${direction}`];
+    if (raw === undefined) {
+        if (isFwdOnly && direction === 'forward') raw = tags['turn:lanes'];
+        else if (isRevOnly && direction === 'backward') raw = tags['turn:lanes'];
+    }
+    if (!raw) return { laneCount: null, movements: null, hasTurnData: false };
+    const movements = String(raw).split('|').map(lane => {
+        const cl = lane.trim().toLowerCase();
+        return (!cl || cl === 'none') ? [] : cl.split(';').map(m => m.trim()).filter(Boolean);
+    });
+    return { laneCount: movements.length, movements, hasTurnData: true };
+}
+
+function getApproachBand(edge) {
+    const w = edge.width || 7.0;
+    return edge.isOneway ? { minR: -w * 0.36, maxR: w * 0.36 } : { minR: w * 0.06, maxR: w * 0.44 };
+}
+
+function populateIntersectionLaneArrows() {
+    const placedArrowSpots = [], placedStopSpots = [], placedServiceSpots = [], lineGeos = [], onewayGeos = [];
+    const exitZones = EXAM_EXIT_OVERRIDES.map(ov => ({ ...ov, ...latLonToXZ(ov.lat, ov.lon) }));
+
+    const PUBLIC_CROSS_ROADS = new Set([
+        'motorway', 'motorway_link', 'trunk', 'trunk_link',
+        'primary', 'primary_link', 'secondary', 'secondary_link',
+        'tertiary', 'tertiary_link', 'unclassified', 'residential', 'living_street', 'road'
+    ]);
+
+    function traceApproachChain(startFromNode, startToNode, startEdge, maxDist = 34) {
+        const segs = [{
+            from: startFromNode,
+            to: startToNode,
+            edge: startEdge,
+            startDist: 0,
+            endDist: Math.max(0.1, startEdge.len || 1)
+        }];
+        let totalLen = segs[0].endDist;
+        let curFrom = startFromNode;
+        let curTo = startToNode;
+        const visited = new Set([curTo.id, curFrom.id]);
+
+        let guard = 0;
+        while (totalLen < maxDist && guard++ < 8) {
+            if (!curFrom.incoming || curFrom.incoming.length === 0) break;
+            const curH = Math.atan2(curTo.x - curFrom.x, curTo.z - curFrom.z);
+            let bestPrev = null, bestDiff = 0.7;
+
+            for (let i = 0; i < curFrom.incoming.length; i++) {
+                const inc = curFrom.incoming[i];
+                if (!inc || visited.has(inc.from) || !roadGraph.has(inc.from)) continue;
+                const incNode = roadGraph.get(inc.from);
+                const prevEdge = (incNode.neighbors || []).find(e => e.to === curFrom.id);
+                if (!prevEdge || prevEdge.highway !== startEdge.highway) continue;
+                const prevH = Math.atan2(curFrom.x - incNode.x, curFrom.z - incNode.z);
+                const diff = Math.abs(normalizeAngle(prevH - curH));
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    bestPrev = { node: incNode, edge: prevEdge };
+                }
+            }
+            if (!bestPrev) break;
+            visited.add(bestPrev.node.id);
+            const segLen = Math.max(0.1, bestPrev.edge.len || 1);
+            segs.push({
+                from: bestPrev.node,
+                to: curFrom,
+                edge: bestPrev.edge,
+                startDist: totalLen,
+                endDist: totalLen + segLen
+            });
+            totalLen += segLen;
+            curTo = curFrom;
+            curFrom = bestPrev.node;
+        }
+        return { segs, totalLen };
+    }
+
+    function sampleApproachAt(chain, distBack) {
+        const clamped = Math.max(0, Math.min(chain.totalLen, distBack));
+        for (let i = 0; i < chain.segs.length; i++) {
+            const s = chain.segs[i];
+            if (clamped <= s.endDist + 1e-4 || i === chain.segs.length - 1) {
+                const segLen = Math.max(0.1, s.endDist - s.startDist);
+                const localFromEnd = Math.max(0, Math.min(segLen, clamped - s.startDist));
+                const t = 1 - localFromEnd / segLen;
+                const y1 = s.edge.y1 !== undefined ? s.edge.y1 : (s.edge.yOffset || RENDER_LAYERS.ASPHALT);
+                const y2 = s.edge.y2 !== undefined ? s.edge.y2 : (s.edge.yOffset || RENDER_LAYERS.ASPHALT);
+                const dx = s.to.x - s.from.x, dz = s.to.z - s.from.z;
+                const heading = Math.atan2(dx, dz);
+                return {
+                    x: s.from.x + dx * t,
+                    z: s.from.z + dz * t,
+                    y: y1 + (y2 - y1) * t,
+                    heading,
+                    pitch: -Math.atan2(y2 - y1, segLen)
+                };
+            }
+        }
+        return null;
+    }
+
+    const markingDelta = RENDER_LAYERS.MARKINGS - RENDER_LAYERS.ASPHALT;
+
+    function addTransverseBar(pt, latMin, latMax, thickness, yOff = markingDelta) {
+        if (!pt || latMax <= latMin) return;
+        const rightX = -Math.cos(pt.heading), rightZ = Math.sin(pt.heading);
+        const fwdX = Math.sin(pt.heading), fwdZ = Math.cos(pt.heading);
+        const cx = pt.x + rightX * ((latMin + latMax) * 0.5);
+        const cz = pt.z + rightZ * ((latMin + latMax) * 0.5);
+        const halfSpan = (latMax - latMin) * 0.5;
+        const halfT = thickness * 0.5;
+        const x1 = cx - rightX * halfSpan, z1 = cz - rightZ * halfSpan;
+        const x2 = cx + rightX * halfSpan, z2 = cz + rightZ * halfSpan;
+        // createSlopedQuadGeo(x1,y,z1, x2,y,z2, halfW) uses lateral vector (-dz/len, dx/len) = (fwdX, fwdZ)
+        const g = createSlopedQuadGeo(
+            x1 - fwdX * 0, pt.y + yOff, z1 - fwdZ * 0,
+            x2, pt.y + yOff, z2,
+            halfT, 0
+        );
+        if (g) lineGeos.push(g);
+    }
+
+    function addDashedTransverseLine(pt, latMin, latMax, thickness = 0.14, yOff = markingDelta) {
+        if (!pt || latMax <= latMin) return;
+        const span = latMax - latMin;
+        const dashW = 0.55, gapW = 0.55, step = dashW + gapW;
+        for (let off = latMin; off + 0.25 <= latMax; off += step) {
+            const endOff = Math.min(latMax, off + dashW);
+            addTransverseBar(pt, off, endOff, thickness, yOff);
+        }
+    }
+
+    function getCrossRoadInfo(fromNode, toNode, heading) {
+        let maxCrossHalfW = 0;
+        let touchesMainRoad = false;
+        const curDirX = Math.sin(heading), curDirZ = Math.cos(heading);
+        const checkNeighbor = (otherId, edgeObj) => {
+            if (!otherId || otherId === fromNode.id || !roadGraph.has(otherId)) return;
+            const on = roadGraph.get(otherId);
+            const dx = on.x - toNode.x, dz = on.z - toNode.z;
+            const l = Math.hypot(dx, dz) || 1;
+            const cross = Math.abs((dx / l) * curDirZ - (dz / l) * curDirX);
+            const hw = ((edgeObj && edgeObj.width) ? edgeObj.width : 7.0) * 0.5;
+            if (cross > 0.38) {
+                if (hw > maxCrossHalfW) maxCrossHalfW = hw;
+            }
+            if (edgeObj && ['primary', 'secondary', 'tertiary'].includes(edgeObj.highway)) {
+                touchesMainRoad = true;
+            }
+        };
+        (toNode.neighbors || []).forEach(ne => checkNeighbor(ne.to, ne));
+        (toNode.incoming || []).forEach(inc => {
+            if (!inc || inc.from === fromNode.id) return;
+            const inNd = roadGraph.get(inc.from);
+            const inEdge = inNd ? (inNd.neighbors || []).find(e => e.to === toNode.id) : null;
+            checkNeighbor(inc.from, inEdge || { width: 7.0, highway: inc.highway });
+        });
+        return { crossHalfW: Math.min(6.0, maxCrossHalfW), touchesMainRoad };
+    }
+
+    roadGraph.forEach((fromNode) => {
+        fromNode.neighbors.forEach((edge) => {
+            const toNode = roadGraph.get(edge.to);
+            if (!toNode) return;
+            if (['motorway', 'motorway_link', 'trunk'].includes(edge.highway)) return;
+            const heading = Math.atan2(toNode.x - fromNode.x, toNode.z - fromNode.z);
+
+            let isExitOverride = false;
+            if (!edge.turnMovements || edge.turnMovements.length === 0) {
+                for (let z = 0; z < exitZones.length; z++) {
+                    const ez = exitZones[z];
+                    if (
+                        ['service', 'unclassified', 'residential', 'secondary_link', 'primary_link', 'tertiary_link', 'motorway_link'].includes(edge.highway) &&
+                        Math.hypot(toNode.x - ez.x, toNode.z - ez.z) < ez.radius &&
+                        ez.matchHeading(heading)
+                    ) {
+                        edge.turnMovements = ez.movements;
+                        edge.isWayEnd = true;
+                        isExitOverride = true;
+                        break;
+                    }
+                }
+            } else {
+                for (let z = 0; z < exitZones.length; z++) {
+                    const ez = exitZones[z];
+                    if (Math.hypot(toNode.x - ez.x, toNode.z - ez.z) < ez.radius && ez.matchHeading(heading)) {
+                        isExitOverride = true;
+                        break;
+                    }
+                }
+            }
+
+            const totalBranches = (toNode.neighbors ? toNode.neighbors.length : 0) + (toNode.incoming ? toNode.incoming.length : 0);
+            const isSignalNode = typeof nodeSigns !== 'undefined' && nodeSigns.get(String(edge.to)) === 'signal';
+
+            if (!edge.turnMovements || edge.turnMovements.length === 0) {
+                edge.resolvedTurnLanes = null;
+                if (isSignalNode && edge.len >= 6.0 && PUBLIC_CROSS_ROADS.has(edge.highway)) {
+                    const crossInfo = getCrossRoadInfo(fromNode, toNode, heading);
+                    const chain = traceApproachChain(fromNode, toNode, edge, 20);
+                    const stopDist = Math.min(chain.totalLen - 1.0, Math.max(4.5, crossInfo.crossHalfW + 3.0));
+                    const stopPt = sampleApproachAt(chain, stopDist);
+                    if (stopPt && !placedStopSpots.some(s => Math.hypot(s.x - stopPt.x, s.z - stopPt.z) < 8 && Math.abs(normalizeAngle(s.h - stopPt.heading)) < 0.6)) {
+                        placedStopSpots.push({ x: stopPt.x, z: stopPt.z, h: stopPt.heading });
+                        const halfW = (edge.width || 6.0) * 0.5;
+                        const { minR, maxR } = getApproachBand(edge);
+                        const safeMinR = Math.max(-halfW + 0.35, minR);
+                        const safeMaxR = Math.min(halfW - 0.35, maxR);
+                        addTransverseBar(stopPt, safeMinR, safeMaxR, 0.45, markingDelta);
+                        const furt1 = Math.max(1.5, crossInfo.crossHalfW + 0.3);
+                        const furt2 = Math.min(stopDist - 1.1, furt1 + 2.3);
+                        if (furt2 - furt1 >= 1.2) {
+                            addDashedTransverseLine(sampleApproachAt(chain, furt1), safeMinR, safeMaxR, 0.14, markingDelta);
+                            addDashedTransverseLine(sampleApproachAt(chain, furt2), safeMinR, safeMaxR, 0.14, markingDelta);
+                        }
+                    }
+                }
+                return;
+            }
+            edge.resolvedTurnLanes = edge.turnMovements.map(m => m.map(normalizeMovementToken).filter(Boolean).join(';'));
+
+            if (!edge.isWayEnd && totalBranches < 3) return;
+            if (edge.len < 3.0) return;
+
+            const crossInfo = getCrossRoadInfo(fromNode, toNode, heading);
+            const chain = traceApproachChain(fromNode, toNode, edge, 34);
+
+            // Durma çizgisi (Haltlinie): kavşak kenarı/bisiklet yolundan ~4.5 m geride
+            const stopDist = Math.min(Math.max(3.0, chain.totalLen - 1.5), Math.max(4.5, crossInfo.crossHalfW + 3.2));
+            // Yön okları: kavşak düğümünden 12–16 m geride (ve durma çizgisinden en az 6 m geride; toplam yaklaşım kısaysa ortada)
+            const arrowDist = chain.totalLen >= 13.0
+                ? Math.min(chain.totalLen - 1.5, Math.max(12.0, Math.min(16.0, Math.max(stopDist + 6.0, 14.0))))
+                : Math.max(2.2, chain.totalLen * 0.5);
+
+            const arrowPt = sampleApproachAt(chain, arrowDist);
+            if (!arrowPt) return;
+            if (placedArrowSpots.some(s => Math.hypot(s.x - arrowPt.x, s.z - arrowPt.z) < 16 && Math.abs(normalizeAngle(s.h - arrowPt.heading)) < 0.6)) return;
+            placedArrowSpots.push({ x: arrowPt.x, z: arrowPt.z, h: arrowPt.heading });
+
+            const count = edge.turnMovements.length;
+            const halfW = (edge.width || 5.0) * 0.5;
+            const { minR, maxR } = getApproachBand(edge);
+            const safeMinR = Math.max(-halfW + 0.35, minR);
+            const safeMaxR = Math.min(halfW - 0.35, maxR);
+            const laneW = Math.max(0.8, (safeMaxR - safeMinR) / count);
+            const arrowScaleX = Math.min(1.0, (laneW * 0.76) / 1.35);
+            const arrowScaleZ = Math.min(1.0, Math.max(0.55, arrowScaleX));
+            const rightX = -Math.cos(arrowPt.heading), rightZ = Math.sin(arrowPt.heading);
+            const yPos = arrowPt.y + markingDelta;
+
+            for (let idx = 0; idx < count; idx++) {
+                const rOff = safeMinR + laneW * (idx + 0.5);
+                const mat = getLaneArrowMaterial(edge.turnMovements[idx]);
+                if (mat) {
+                    const m = new THREE.Mesh(laneArrowGeo, mat);
+                    m.rotation.order = 'YXZ';
+                    m.scale.set(arrowScaleX, 1, arrowScaleZ);
+                    m.position.set(arrowPt.x + rightX * rOff, yPos, arrowPt.z + rightZ * rOff);
+                    m.rotation.set(arrowPt.pitch, arrowPt.heading, 0);
+                    m.renderOrder = 3;
+                    scene.add(m);
+                }
+            }
+
+            const shouldDrawStopAndMarkings = isSignalNode || isExitOverride || count >= 2 || crossInfo.touchesMainRoad;
+            if (shouldDrawStopAndMarkings && chain.totalLen >= 5.5) {
+                const stopPt = sampleApproachAt(chain, stopDist);
+                if (stopPt && !placedStopSpots.some(s => Math.hypot(s.x - stopPt.x, s.z - stopPt.z) < 8 && Math.abs(normalizeAngle(s.h - stopPt.heading)) < 0.6)) {
+                    placedStopSpots.push({ x: stopPt.x, z: stopPt.z, h: stopPt.heading });
+                    // 1. Durma Çizgisi (Haltlinie — Zeichen 294, 0.45 m kalınlık)
+                    addTransverseBar(stopPt, safeMinR, safeMaxR, 0.45, markingDelta);
+
+                    // 2. Yaya / Bisiklet Geçidi Kesikli Çizgileri (Furt)
+                    if (isSignalNode || isExitOverride || crossInfo.touchesMainRoad) {
+                        const furt1 = Math.max(1.5, crossInfo.crossHalfW + 0.35);
+                        const furt2 = Math.min(stopDist - 1.1, furt1 + 2.3);
+                        if (furt2 - furt1 >= 1.1) {
+                            addDashedTransverseLine(sampleApproachAt(chain, furt1), safeMinR, safeMaxR, 0.14, markingDelta);
+                            addDashedTransverseLine(sampleApproachAt(chain, furt2), safeMinR, safeMaxR, 0.14, markingDelta);
+                        }
+                    }
+
+                    // 3. Şerit Ayırıcı Düz Çizgi (Fahrstreifenbegrenzung — Zeichen 295, durma çizgisinden geriye 15 m)
+                    if (count >= 2) {
+                        const divEnd = Math.min(chain.totalLen - 0.5, stopDist + 15.0);
+                        for (let idx = 0; idx < count - 1; idx++) {
+                            const sOff = safeMinR + laneW * (idx + 1);
+                            const stepM = 2.5;
+                            for (let d = stopDist; d < divEnd - 0.3; d += stepM) {
+                                const dNext = Math.min(divEnd, d + stepM);
+                                const pA = sampleApproachAt(chain, dNext);
+                                const pB = sampleApproachAt(chain, d);
+                                if (pA && pB) {
+                                    const lg = createSlopedQuadGeo(pA.x, pA.y + markingDelta, pA.z, pB.x, pB.y + markingDelta, pB.z, 0.075, sOff);
+                                    if (lg) lineGeos.push(lg);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (count >= 2) {
+                const divStart = Math.max(2.0, arrowDist - 6.0);
+                const divEnd = Math.min(chain.totalLen - 0.5, arrowDist + 7.5);
+                for (let idx = 0; idx < count - 1; idx++) {
+                    const sOff = safeMinR + laneW * (idx + 1);
+                    const pA = sampleApproachAt(chain, divEnd);
+                    const pB = sampleApproachAt(chain, divStart);
+                    if (pA && pB) {
+                        const lg = createSlopedQuadGeo(pA.x, pA.y + markingDelta, pA.z, pB.x, pB.y + markingDelta, pB.z, 0.065, sOff);
+                        if (lg) lineGeos.push(lg);
+                    }
+                }
+            }
+        });
+    });
+
+    roadGraph.forEach((fromNode) => {
+        fromNode.neighbors.forEach((edge) => {
+            if (edge.turnMovements) return;
+            const toNode = roadGraph.get(edge.to);
+            if (!toNode) return;
+            const heading = Math.atan2(toNode.x - fromNode.x, toNode.z - fromNode.z);
+            const mx = (fromNode.x + toNode.x) * 0.5, mz = (fromNode.z + toNode.z) * 0.5;
+            const yMid = (edge.y1 !== undefined && edge.y2 !== undefined) ? (edge.y1 + edge.y2) * 0.5 : (edge.yOffset || RENDER_LAYERS.ASPHALT);
+
+            if (edge.isTrueEinbahn && edge.highway !== 'service' && edge.highway !== 'motorway' && edge.len >= 12) {
+                const g = onewayArrowGeo.clone();
+                g.rotateY(heading); g.translate(mx, yMid + markingDelta, mz);
+                onewayGeos.push(g);
+                return;
+            }
+            if (edge.highway === 'service' && edge.len >= 5) {
+                const rightX = -Math.cos(heading), rightZ = Math.sin(heading);
+                const sideOff = edge.isOneway ? 0 : (edge.width || 5) * 0.24;
+                const px = mx + rightX * sideOff, pz = mz + rightZ * sideOff;
+                if (placedServiceSpots.some(s => Math.hypot(s.x - px, s.z - pz) < 14 && Math.abs(normalizeAngle(s.h - heading)) < 0.6)) return;
+                placedServiceSpots.push({ x: px, z: pz, h: heading });
+
+                const g = onewayArrowGeo.clone();
+                g.scale(0.55, 1, 0.55); g.rotateY(heading);
+                g.translate(px, yMid + markingDelta, pz);
+                onewayGeos.push(g);
+            }
+        });
+    });
+
+    const mergedLines = mergeBufferGeometries(lineGeos);
+    if (mergedLines) { const lm = new THREE.Mesh(mergedLines, laneLineMat); lm.renderOrder = 3; scene.add(lm); }
+    const mergedOneway = mergeBufferGeometries(onewayGeos);
+    if (mergedOneway) { const om = new THREE.Mesh(mergedOneway, onewayArrowMat); om.renderOrder = 3; scene.add(om); }
+}
+
+// Kavisli (S-eğrisi) daralan/genişleyen asfalt ve dış çizgi geometrisi üretici
+function createCurvedStripGeometries(p1, p2, heading, innerOffset, widthFn, y1, sideSign = 1, steps = 10, withOuterLine = false, y2 = y1) {
+    const dx = p2.x - p1.x, dz = p2.z - p1.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.5) return { asphalt: null, line: null };
+
+    const dirX = dx / len, dirZ = dz / len;
+    const rightX = -Math.cos(heading), rightZ = Math.sin(heading);
+
+    const aPos = [], aNorm = [], aUv = [];
+    const lPos = [], lNorm = [], lUv = [];
+
+    function pushQuad(posArr, normArr, uvArr, ax, az, bx, bz, cx, cz, dx2, dz2, y0, y1s, flip) {
+        if (!flip) {
+            posArr.push(ax, y0, az, bx, y0, bz, cx, y1s, cz, bx, y0, bz, dx2, y1s, dz2, cx, y1s, cz);
+        } else {
+            posArr.push(ax, y0, az, cx, y1s, cz, bx, y0, bz, bx, y0, bz, cx, y1s, cz, dx2, y1s, dz2);
+        }
+        for (let k = 0; k < 6; k++) { normArr.push(0, 1, 0); uvArr.push(0, 0); }
+    }
+
+    const flip = sideSign < 0;
+    const edgeLineW = 0.14;
+
+    for (let s = 0; s < steps; s++) {
+        const d0 = (s / steps) * len;
+        const d1 = ((s + 1) / steps) * len;
+        const y0 = y1 + (y2 - y1) * (d0 / len);
+        const y1s = y1 + (y2 - y1) * (d1 / len);
+        const w0 = Math.max(0, widthFn(d0));
+        const w1 = Math.max(0, widthFn(d1));
+        if (w0 <= 0.02 && w1 <= 0.02) continue;
+
+        const bx0 = p1.x + dirX * d0, bz0 = p1.z + dirZ * d0;
+        const bx1 = p1.x + dirX * d1, bz1 = p1.z + dirZ * d1;
+
+        const inOff0 = innerOffset * sideSign;
+        const outOff0 = (innerOffset + w0) * sideSign;
+        const outOff1 = (innerOffset + w1) * sideSign;
+
+        const in0x = bx0 + rightX * inOff0, in0z = bz0 + rightZ * inOff0;
+        const out0x = bx0 + rightX * outOff0, out0z = bz0 + rightZ * outOff0;
+        const in1x = bx1 + rightX * inOff0, in1z = bz1 + rightZ * inOff0;
+        const out1x = bx1 + rightX * outOff1, out1z = bz1 + rightZ * outOff1;
+
+        pushQuad(aPos, aNorm, aUv, in0x, in0z, out0x, out0z, in1x, in1z, out1x, out1z, y0, y1s, flip);
+
+        if (withOuterLine) {
+            const li0x = bx0 + rightX * ((innerOffset + Math.max(0, w0 - edgeLineW)) * sideSign);
+            const li0z = bz0 + rightZ * ((innerOffset + Math.max(0, w0 - edgeLineW)) * sideSign);
+            const li1x = bx1 + rightX * ((innerOffset + Math.max(0, w1 - edgeLineW)) * sideSign);
+            const li1z = bz1 + rightZ * ((innerOffset + Math.max(0, w1 - edgeLineW)) * sideSign);
+            const markingOffset = RENDER_LAYERS.MARKINGS - RENDER_LAYERS.FILLET;
+            pushQuad(lPos, lNorm, lUv, li0x, li0z, out0x, out0z, li1x, li1z, out1x, out1z, y0 + markingOffset, y1s + markingOffset, flip);
+        }
+    }
+
+    let asphalt = null, line = null;
+    if (aPos.length > 0) {
+        asphalt = new THREE.BufferGeometry();
+        asphalt.setAttribute('position', new THREE.Float32BufferAttribute(aPos, 3));
+        asphalt.setAttribute('normal', new THREE.Float32BufferAttribute(aNorm, 3));
+        asphalt.setAttribute('uv', new THREE.Float32BufferAttribute(aUv, 2));
+    }
+    if (lPos.length > 0) {
+        line = new THREE.BufferGeometry();
+        line.setAttribute('position', new THREE.Float32BufferAttribute(lPos, 3));
+        line.setAttribute('normal', new THREE.Float32BufferAttribute(lNorm, 3));
+        line.setAttribute('uv', new THREE.Float32BufferAttribute(lUv, 2));
+    }
+    return { asphalt, line };
+}
+
+// Yollarda şerit sayısı/genişlik değişen düğümlere kavisli asfalt geçişi ekler
+function buildWidthTransitionTapers(extraAsphaltGeos, extraMarkingGeos) {
+    const smoothS = u => {
+        const t = Math.max(0, Math.min(1, u));
+        return t * t * (3 - 2 * t);
+    };
+    const isElevatedEdge = edge => Boolean(edge.isBridge) || Math.max(
+        Math.abs(edge.y1 ?? edge.yOffset ?? 0),
+        Math.abs(edge.y2 ?? edge.yOffset ?? 0)
+    ) > 0.75;
+
+    roadGraph.forEach((node) => {
+        if (!node.incoming || node.incoming.length === 0 || node.neighbors.length === 0) return;
+
+        node.incoming.forEach((inc) => {
+            if (!drivableTypes.includes(inc.highway) || inc.highway === 'service') return;
+            const prevNode = roadGraph.get(inc.from);
+            if (!prevNode) return;
+            const prevEdge = prevNode.neighbors.find(n => n.to === node.id);
+            if (!prevEdge) return;
+
+            const inH = Math.atan2(node.x - prevNode.x, node.z - prevNode.z);
+
+            node.neighbors.forEach((nextEdge) => {
+                if (nextEdge.to === inc.from || !drivableTypes.includes(nextEdge.highway) || nextEdge.highway === 'service') return;
+                const nextNode = roadGraph.get(nextEdge.to);
+                if (!nextNode) return;
+
+                const outH = Math.atan2(nextNode.x - node.x, nextNode.z - node.z);
+                if (Math.abs(normalizeAngle(outH - inH)) > 0.45) return;
+
+                const wDiff = prevEdge.width - nextEdge.width;
+                if (Math.abs(wDiff) < 0.6) return;
+                const halfDiff = Math.abs(wDiff) * 0.5;
+                const filletOffset = RENDER_LAYERS.FILLET - RENDER_LAYERS.ASPHALT;
+                const getEdgeY = (edge, endpoint) =>
+                    (edge[endpoint] ?? edge.yOffset ?? RENDER_LAYERS.ASPHALT) + filletOffset;
+
+                const isAutobahnLaneDrop = wDiff > 0 &&
+                    ['motorway', 'trunk'].includes(prevEdge.highway) &&
+                    prevEdge.highway === nextEdge.highway &&
+                    prevEdge.isOneway && nextEdge.isOneway &&
+                    prevEdge.totalLanes > nextEdge.totalLanes;
+                const isMotorwayWidthChange = prevEdge.highway === 'motorway' || nextEdge.highway === 'motorway';
+                const hasSlope = edge => Math.abs(
+                    (edge.y1 ?? edge.yOffset ?? 0) - (edge.y2 ?? edge.yOffset ?? 0)
+                ) > 0.15;
+                const isBridgeTransition = isElevatedEdge(prevEdge) || isElevatedEdge(nextEdge) ||
+                    hasSlope(prevEdge) || hasSlope(nextEdge);
+                const taperWidth = isMotorwayWidthChange ? Math.abs(wDiff) : halfDiff;
+                if (isAutobahnLaneDrop) {
+                    const laneWidth = Math.max(3.0, nextEdge.width / Math.max(1, nextEdge.totalLanes));
+                    const taperLen = isBridgeTransition ? 32 : 45;
+                    const baseHalf = nextEdge.width * 0.5;
+                    const visited = new Set([node.id]);
+                    let taperEdge = nextEdge;
+                    let taperFrom = node;
+                    let taperDistance = 0;
+
+                    while (taperEdge && taperDistance < taperLen) {
+                        const taperTo = roadGraph.get(taperEdge.to);
+                        if (!taperTo || visited.has(taperTo.id)) break;
+                        const segmentLen = Math.min(taperEdge.len, taperLen - taperDistance);
+                        const segmentHeading = Math.atan2(taperTo.x - taperFrom.x, taperTo.z - taperFrom.z);
+                        const segmentT = segmentLen / Math.max(0.1, taperEdge.len);
+                        const segmentEnd = segmentLen < taperEdge.len - 1e-4
+                            ? { x: taperFrom.x + (taperTo.x - taperFrom.x) * segmentT, z: taperFrom.z + (taperTo.z - taperFrom.z) * segmentT }
+                            : taperTo;
+                        const stripWidth = d => laneWidth * (1 - smoothS((taperDistance + d) / taperLen));
+                        const segmentY1 = getEdgeY(taperEdge, 'y1');
+                        const segmentY2 = segmentY1 + (getEdgeY(taperEdge, 'y2') - segmentY1) * segmentT;
+                        const strip = createCurvedStripGeometries(
+                            taperFrom, segmentEnd, segmentHeading, baseHalf, stripWidth, segmentY1, 1, 12, false, segmentY2
+                        );
+                        if (strip.asphalt) extraAsphaltGeos.push(strip.asphalt);
+
+                        const edgeY1 = getEdgeY(taperEdge, 'y1') + RENDER_LAYERS.ASPHALT - RENDER_LAYERS.FILLET;
+                        const edgeY2 = getEdgeY(taperEdge, 'y2') + RENDER_LAYERS.ASPHALT - RENDER_LAYERS.FILLET;
+                        const dx = taperTo.x - taperFrom.x, dz = taperTo.z - taperFrom.z;
+                        for (let d = 0; d + 3 <= segmentLen; d += 4.5) {
+                            const dashLen = Math.min(3, segmentLen - d);
+                            const t0 = d / taperEdge.len, t1 = (d + dashLen) / taperEdge.len;
+                            const dash = createSlopedQuadGeo(
+                                taperFrom.x + dx * t0, edgeY1 + (edgeY2 - edgeY1) * t0 + (RENDER_LAYERS.MARKINGS - RENDER_LAYERS.ASPHALT),
+                                taperFrom.z + dz * t0,
+                                taperFrom.x + dx * t1, edgeY1 + (edgeY2 - edgeY1) * t1 + (RENDER_LAYERS.MARKINGS - RENDER_LAYERS.ASPHALT),
+                                taperFrom.z + dz * t1,
+                                0.11, baseHalf
+                            );
+                            if (dash) extraMarkingGeos.push(dash);
+                        }
+
+                        taperDistance += segmentLen;
+                        visited.add(taperTo.id);
+                        if (taperDistance >= taperLen || segmentLen < taperEdge.len - 1e-4) break;
+                        const nextSegment = taperTo.neighbors.find(candidate =>
+                            candidate.highway === nextEdge.highway &&
+                            candidate.totalLanes === nextEdge.totalLanes &&
+                            candidate.to !== taperFrom.id
+                        );
+                        if (!nextSegment) break;
+                        const followingNode = roadGraph.get(nextSegment.to);
+                        if (!followingNode) break;
+                        const followingHeading = Math.atan2(followingNode.x - taperTo.x, followingNode.z - taperTo.z);
+                        if (Math.abs(normalizeAngle(followingHeading - segmentHeading)) > 0.2) break;
+                        taperFrom = taperTo;
+                        taperEdge = nextSegment;
+                    }
+                    return;
+                }
+
+                const maxTaper = isBridgeTransition
+                    ? 32
+                    : ((prevEdge.highway === 'motorway' || nextEdge.highway === 'motorway') ? 45 : 26);
+                const taperSides = isBridgeTransition
+                    ? [-1, 1]
+                    : (isMotorwayWidthChange ? [1] : [-1, 1]);
+                if (wDiff > 0 && nextEdge.len >= 4) {
+                    const taperLen = Math.min(maxTaper, nextEdge.len);
+                    const baseHalf = nextEdge.width * 0.5;
+                    const fn = (d) => d >= taperLen ? 0 : taperWidth * smoothS(1 - d / taperLen);
+                    taperSides.forEach(side => {
+                        const res = createCurvedStripGeometries(
+                            node, nextNode, outH, baseHalf, fn, getEdgeY(nextEdge, 'y1'), side, 12, false, getEdgeY(nextEdge, 'y2')
+                        );
+                        if (res.asphalt) extraAsphaltGeos.push(res.asphalt);
+                    });
+                } else if (wDiff < 0 && prevEdge.len >= 4) {
+                    const taperLen = Math.min(maxTaper, prevEdge.len);
+                    const baseHalf = prevEdge.width * 0.5;
+                    const startD = prevEdge.len - taperLen;
+                    const fn = (d) => d <= startD ? 0 : taperWidth * smoothS((d - startD) / taperLen);
+                    taperSides.forEach(side => {
+                        const res = createCurvedStripGeometries(
+                            prevNode, node, inH, baseHalf, fn, getEdgeY(prevEdge, 'y1'), side, 12, false, getEdgeY(prevEdge, 'y2')
+                        );
+                        if (res.asphalt) extraAsphaltGeos.push(res.asphalt);
+                    });
+                }
+            });
+        });
+    });
+}
+
+// Otoban Giriş/Çıkış Şeritleri (Kavisli), 300/200/100m Zeichen 450, Ausfahrt ve Leitpfosten
+function populateAutobahnSigns() {
+    const placedAutoSigns = [], extraAsphaltGeos = [], extraMarkingGeos = [];
+    const smoothS = u => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, u)));
+
+    function getAutoRightCurb(x, z, heading, roadHalfW, baseOut = 1.6) {
+        const rightX = -Math.cos(heading), rightZ = Math.sin(heading);
+        for (let extra = baseOut; extra <= 7.5; extra += 0.9) {
+            const cx = x + rightX * (roadHalfW + extra);
+            const cz = z + rightZ * (roadHalfW + extra);
+            if (!isOnGroundRoad(cx, cz, 0.55) && !isInsideAnyBuilding(cx, cz, 0.5)) return { x: cx, z: cz };
+        }
+        return getStrictCurbPos(x, z, heading, roadHalfW, baseOut);
+    }
+
+    function tryPlaceAutoSign(x, z, heading, roadHalfW, type, val, minDist = 85) {
+        const curb = getAutoRightCurb(x, z, heading, roadHalfW, 1.6);
+        const tooClose = placedAutoSigns.some(
+            s => s.type === type && Math.hypot(s.x - curb.x, s.z - curb.z) < minDist && Math.abs(normalizeAngle(s.h - heading)) < 0.75
+        );
+        if (tooClose) return;
+        placedAutoSigns.push({ x: curb.x, z: curb.z, h: heading, type });
+
+        const az = ((180 - (heading * 180) / Math.PI) % 360 + 360) % 360;
+        addSign3DToScene(curb.x, curb.z, type, val, az);
+        if (['autobahn', 'autobahn_end', 'ausfahrt', 'ausfahrt_300', 'ausfahrt_200', 'ausfahrt_100', 'richt_130', 'speed_end'].includes(type)) {
+            hamburgPrioritySigns.push({ x: curb.x, z: curb.z, type, nr: 'AUTO_AB', azimut: az });
+        }
+    }
+
+    function isInsideAutobahnLaneZone(x, z, zone) {
+        const dx = zone.x2 - zone.x1, dz = zone.z2 - zone.z1;
+        const lenSq = dx * dx + dz * dz;
+        if (lenSq < 0.01) return false;
+        const t = ((x - zone.x1) * dx + (z - zone.z1) * dz) / lenSq;
+        if (t < 0 || t > 1) return false;
+        const len = Math.sqrt(lenSq);
+        const rightX = -dz / len, rightZ = dx / len;
+        const lateral = (x - (zone.x1 + dx * t)) * rightX + (z - (zone.z1 + dz * t)) * rightZ;
+        const rightExtra = Math.max(zone.extraW || 0, zone.hasAuxRightLane ? 3.2 : 0);
+        return lateral >= -zone.baseHalfW && lateral <= zone.baseHalfW + rightExtra;
+    }
+
+    function addSolidLaneSeparator(p1, p2, y1, y2, latOff, lineLen) {
+        const dx = p2.x - p1.x, dz = p2.z - p1.z;
+        const len = Math.hypot(dx, dz);
+        const drawLen = Math.min(len, Math.max(0, lineLen));
+        if (len < 0.1 || drawLen < 0.1) return;
+        const t = drawLen / len;
+        const markOffset = RENDER_LAYERS.MARKINGS - RENDER_LAYERS.ASPHALT + 0.001;
+        const line = createSlopedQuadGeo(
+            p1.x, y1 + markOffset, p1.z,
+            p1.x + dx * t, y1 + (y2 - y1) * t + markOffset, p1.z + dz * t,
+            0.14, latOff
+        );
+        if (line) extraMarkingGeos.push(line);
+    }
+
+    function buildAuxiliaryStrip(p1, p2, heading, baseHalfW, extraW, yOff, widthFn, isForkEnd = false, solidSeparatorLen = 0, edgeY1 = yOff, edgeY2 = edgeY1) {
+        const dx = p2.x - p1.x, dz = p2.z - p1.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 1.5) return;
+        const dirX = dx / len, dirZ = dz / len;
+        const rightX = -Math.cos(heading), rightZ = Math.sin(heading);
+
+        const res = createCurvedStripGeometries(p1, p2, heading, baseHalfW, widthFn, edgeY1 - 0.001, 1, Math.max(6, Math.min(16, Math.ceil(len / 4))), true, edgeY2 - 0.001);
+        if (res.asphalt) extraAsphaltGeos.push(res.asphalt);
+        if (res.line) extraMarkingGeos.push(res.line);
+
+        const solidLen = Math.min(len, Math.max(0, solidSeparatorLen));
+        if (solidLen > 0) addSolidLaneSeparator(p1, p2, edgeY1, edgeY2, baseHalfW, solidLen);
+        const markOffset = RENDER_LAYERS.MARKINGS - RENDER_LAYERS.ASPHALT;
+        for (let d = solidLen > 0 ? solidLen : 1.0; d + 3.0 <= len; d += 6.0) {
+            if (widthFn(d + 1.5) < extraW * 0.45) continue;
+            const t0 = d / len, t1 = (d + 3.0) / len;
+            const dash = createSlopedQuadGeo(
+                p1.x + dirX * d, edgeY1 + (edgeY2 - edgeY1) * t0 + markOffset, p1.z + dirZ * d,
+                p1.x + dirX * (d + 3.0), edgeY1 + (edgeY2 - edgeY1) * t1 + markOffset, p1.z + dirZ * (d + 3.0),
+                0.14, baseHalfW
+            );
+            extraMarkingGeos.push(dash);
+        }
+
+        if (isForkEnd) {
+            const count = Math.min(6, Math.max(3, Math.floor(len / 3.0)));
+            for (let k = 0; k < count; k++) {
+                const t = 1.0 - (k + 0.5) / (count + 1);
+                const bar = new THREE.PlaneGeometry(1.6, 0.32);
+                bar.rotateX(-Math.PI / 2); bar.rotateY(heading + 0.55);
+                bar.translate(p1.x + dx * t + rightX * (baseHalfW + 0.9), yOff + markOffset, p1.z + dz * t + rightZ * (baseHalfW + 0.9));
+                extraMarkingGeos.push(bar);
+            }
+        }
+    }
+
+    roadGraph.forEach((fromNode) => {
+        fromNode.neighbors.forEach((edge) => {
+            const toNode = roadGraph.get(edge.to);
+            if (!toNode || edge.len < 6) return;
+            const heading = Math.atan2(toNode.x - fromNode.x, toNode.z - fromNode.z);
+            const fwdX = Math.sin(heading), fwdZ = Math.cos(heading);
+            const halfW = (edge.width || 6.0) * 0.5;
+
+            const fromHasMotorway = fromNode.allWays.has('motorway');
+            const toHasMotorway = toNode.allWays.has('motorway');
+            const fromIsCity = [...fromNode.allWays].some(w => !['motorway', 'motorway_link'].includes(w));
+            const toIsCity = [...toNode.allWays].some(w => !['motorway', 'motorway_link'].includes(w));
+
+            if (edge.highway === 'motorway_link' && !fromHasMotorway) {
+                edge.maxspeed = Math.min(edge.maxspeed || 80, 80);
+                if (fromIsCity) {
+                    const sx = fromNode.x + fwdX * Math.min(8, edge.len * 0.35);
+                    const sz = fromNode.z + fwdZ * Math.min(8, edge.len * 0.35);
+                    tryPlaceAutoSign(sx, sz, heading, halfW, 'autobahn', '', 65);
+                    tryPlaceAutoSign(sx + fwdX * 5.5, sz + fwdZ * 5.5, heading, halfW, 'speed', String(edge.maxspeed), 65);
+                }
+            }
+
+            if (edge.highway === 'motorway_link' && fromHasMotorway) {
+                edge.maxspeed = Math.min(edge.maxspeed || 60, 60);
+                const dAus = Math.min(26, edge.len * 0.55);
+                const dSpd = Math.min(38, edge.len * 0.80);
+                tryPlaceAutoSign(fromNode.x + fwdX * dAus, fromNode.z + fwdZ * dAus, heading, halfW, 'ausfahrt', '', 70);
+                tryPlaceAutoSign(fromNode.x + fwdX * dSpd, fromNode.z + fwdZ * dSpd, heading, halfW, 'speed', String(edge.maxspeed), 70);
+            }
+            if (edge.highway === 'motorway_link' && toIsCity && !toHasMotorway) {
+                const ex = toNode.x - fwdX * Math.min(10, edge.len * 0.35);
+                const ez = toNode.z - fwdZ * Math.min(10, edge.len * 0.35);
+                tryPlaceAutoSign(ex, ez, heading, halfW, 'autobahn_end', '', 70);
+                tryPlaceAutoSign(ex + fwdX * 4.5, ez + fwdZ * 4.5, heading, halfW, 'speed', '50', 70);
+            }
+
+            if (edge.highway === 'motorway') {
+                const lim = edge.maxspeed || 130;
+                const signType = lim >= 130 ? 'richt_130' : 'speed';
+                const mx = (fromNode.x + toNode.x) * 0.5, mz = (fromNode.z + toNode.z) * 0.5;
+                const signHalfW = halfW + (edge.hasAuxRightLane ? 3.2 : 0);
+                tryPlaceAutoSign(mx, mz, heading, signHalfW, signType, String(lim), fromNode.allWays.has('motorway_link') ? 55 : 210);
+            }
+        });
+    });
+
+    // Çıkış (Ausfahrt): 160m Yavaşlama Şeridi; 100/200/300m Zeichen 450 yavaşlama şeridi başlangıcından (0 m) geriye sayar
+    const DECEL_LEN = 160, TAPER_LEN = 40;
+    function traceBackExit(exitNode) {
+        const targets = [
+            { dist: DECEL_LEN + 100, type: 'ausfahrt_100' },
+            { dist: DECEL_LEN + 200, type: 'ausfahrt_200' },
+            { dist: DECEL_LEN + 300, type: 'ausfahrt_300' }
+        ];
+        let currNode = exitNode, walked = 0, tIdx = 0;
+        const visited = new Set([currNode.id]);
+
+        const outAuto = exitNode.neighbors.find(e => e.highway === 'motorway');
+
+        while (walked < DECEL_LEN + 340) {
+            const incList = (currNode.incoming || []).filter(inc => inc.highway === 'motorway' && !visited.has(inc.from));
+            if (incList.length === 0) break;
+            const prevNode = roadGraph.get(incList[0].from);
+            if (!prevNode) break;
+            visited.add(prevNode.id);
+
+            const segDx = currNode.x - prevNode.x, segDz = currNode.z - prevNode.z;
+            const segLen = Math.hypot(segDx, segDz);
+            if (segLen < 0.5) { currNode = prevNode; continue; }
+            const heading = Math.atan2(segDx, segDz);
+            const edgeObj = prevNode.neighbors.find(n => n.to === currNode.id);
+            const baseHalfW = ((edgeObj && edgeObj.width) ? edgeObj.width : 7.5) * 0.5;
+            const outLanes = (outAuto && outAuto.totalLanes)
+                ? outAuto.totalLanes
+                : Math.max(3, (edgeObj && edgeObj.totalLanes) || 0);
+            const hasNativeDecel = !!(edgeObj && (edgeObj.hasAuxRightLane || (outAuto && edgeObj.totalLanes > outLanes)));
+            const extraW = hasNativeDecel ? 0 : 3.2;
+
+            if (walked < DECEL_LEN) {
+                if (!hasNativeDecel) {
+                    const walkedAtCurr = walked;
+                    const widthFn = (dFromPrev) => {
+                        const distToExit = walkedAtCurr + (segLen - dFromPrev);
+                        if (distToExit >= DECEL_LEN) return 0;
+                        if (distToExit <= DECEL_LEN - TAPER_LEN) return extraW;
+                        return extraW * smoothS((DECEL_LEN - distToExit) / TAPER_LEN);
+                    };
+                    buildAuxiliaryStrip(prevNode, currNode, heading, baseHalfW, extraW, RENDER_LAYERS.ASPHALT, widthFn, walked < 22);
+                }
+                autobahnLaneZones.push({
+                    type: 'decel', isNativeLane: !!hasNativeDecel, decelLen: DECEL_LEN,
+                    x1: prevNode.x, z1: prevNode.z, x2: currNode.x, z2: currNode.z,
+                    heading, baseHalfW,
+                    extraW: edgeObj && edgeObj.hasAuxRightLane ? 3.2 : extraW,
+                    hasAuxRightLane: !!(edgeObj && edgeObj.hasAuxRightLane), distToExit: walked
+                });
+            }
+
+            while (tIdx < targets.length && walked + segLen >= targets[tIdx].dist) {
+                const frac = (targets[tIdx].dist - walked) / segLen;
+                tryPlaceAutoSign(currNode.x - segDx * frac, currNode.z - segDz * frac, heading, baseHalfW, targets[tIdx].type, '', 55);
+                tIdx++;
+            }
+            walked += segLen;
+            currNode = prevNode;
+        }
+    }
+
+    // Giriş (Auffahrt): 240m Hızlanma Şeridi + Rampa Birleşim Boşluğu Doldurma
+    const ACCEL_LEN = 240, ACCEL_TAPER_LEN = 55;
+    function traceForwardAccel(mergeNode) {
+        let currNode = mergeNode, walked = 0;
+        const visited = new Set([currNode.id]);
+
+        const prevAutoInc = (mergeNode.incoming || []).find(inc => inc.highway === 'motorway');
+        const prevAutoNode = prevAutoInc ? roadGraph.get(prevAutoInc.from) : null;
+        const prevAutoEdge = prevAutoNode ? prevAutoNode.neighbors.find(n => n.to === mergeNode.id) : null;
+        const firstNext = mergeNode.neighbors.find(e => e.highway === 'motorway');
+        if (firstNext) {
+            firstNext.solidMergeLen = 18;
+            firstNext.hasAccelLane = true;
+        }
+        const prevLanes = (prevAutoEdge && prevAutoEdge.totalLanes)
+            ? prevAutoEdge.totalLanes
+            : (firstNext && firstNext.totalLanes ? firstNext.totalLanes : 3);
+        const firstIsNative = !!(firstNext && firstNext.hasAuxRightLane) ||
+            !!(prevAutoEdge && firstNext && firstNext.totalLanes > prevLanes);
+
+        let lineEndNode = mergeNode;
+        let lineEdge = firstNext ? prevAutoEdge : null;
+        let lineStartNode = prevAutoNode;
+        let remainingSolidLen = 45;
+        const lineVisited = new Set([mergeNode.id]);
+        while (lineEdge && lineStartNode && remainingSolidLen > 0) {
+            if (lineVisited.has(lineStartNode.id)) break;
+            lineVisited.add(lineStartNode.id);
+            const edgeLen = lineEdge.len || Math.hypot(lineEndNode.x - lineStartNode.x, lineEndNode.z - lineStartNode.z);
+            if (edgeLen < 0.1) break;
+            const drawLen = Math.min(remainingSolidLen, edgeLen);
+            const startT = (edgeLen - drawLen) / edgeLen;
+            const edgeY1 = lineEdge.y1 ?? lineEdge.yOffset ?? RENDER_LAYERS.ASPHALT;
+            const edgeY2 = lineEdge.y2 ?? lineEdge.yOffset ?? edgeY1;
+            const lineStart = {
+                x: lineStartNode.x + (lineEndNode.x - lineStartNode.x) * startT,
+                z: lineStartNode.z + (lineEndNode.z - lineStartNode.z) * startT
+            };
+            const lineStartY = edgeY1 + (edgeY2 - edgeY1) * startT;
+            addSolidLaneSeparator(
+                lineStart, lineEndNode, lineStartY, edgeY2,
+                (lineEdge.width || 9.6) * 0.5, drawLen
+            );
+            remainingSolidLen -= drawLen;
+            if (remainingSolidLen <= 0) break;
+
+            const previousIncoming = (lineStartNode.incoming || []).find(
+                inc => inc.highway === 'motorway' && !lineVisited.has(inc.from)
+            );
+            const previousNode = previousIncoming ? roadGraph.get(previousIncoming.from) : null;
+            const previousEdge = previousNode
+                ? previousNode.neighbors.find(edge => edge.to === lineStartNode.id)
+                : null;
+            if (!previousNode || !previousEdge) break;
+            lineEndNode = lineStartNode;
+            lineStartNode = previousNode;
+            lineEdge = previousEdge;
+        }
+
+        const firstNextNode = firstNext ? roadGraph.get(firstNext.to) : null;
+        if (prevAutoNode && prevAutoEdge && firstNext && firstNextNode) {
+            const prevHeading = Math.atan2(mergeNode.x - prevAutoNode.x, mergeNode.z - prevAutoNode.z);
+            const nextHeading = Math.atan2(firstNextNode.x - mergeNode.x, firstNextNode.z - mergeNode.z);
+            const prevRightX = -Math.cos(prevHeading), prevRightZ = Math.sin(prevHeading);
+            const nextRightX = -Math.cos(nextHeading), nextRightZ = Math.sin(nextHeading);
+            const prevHalfW = (prevAutoEdge.width || 9.6) * 0.5;
+            const nextHalfW = (firstNext.width || 9.6) * 0.5;
+            const prevLineEnd = {
+                x: mergeNode.x + prevRightX * prevHalfW,
+                z: mergeNode.z + prevRightZ * prevHalfW
+            };
+            const nextLineStart = {
+                x: mergeNode.x + nextRightX * nextHalfW,
+                z: mergeNode.z + nextRightZ * nextHalfW
+            };
+            const prevY2 = prevAutoEdge.y2 ?? prevAutoEdge.yOffset ?? RENDER_LAYERS.ASPHALT;
+            const nextY1 = firstNext.y1 ?? firstNext.yOffset ?? prevY2;
+            addSolidLaneSeparator(
+                prevLineEnd, nextLineStart, prevY2, nextY1, 0,
+                Math.hypot(nextLineStart.x - prevLineEnd.x, nextLineStart.z - prevLineEnd.z)
+            );
+        }
+
+        (mergeNode.incoming || []).filter(inc => inc.highway === 'motorway_link').forEach(inc => {
+            const rNode = roadGraph.get(inc.from);
+            if (!rNode || !firstNext) return;
+            const rEdge = rNode.neighbors.find(n => n.to === mergeNode.id);
+            if (!rEdge || rEdge.len < 3) return;
+            const rHeading = Math.atan2(mergeNode.x - rNode.x, mergeNode.z - rNode.z);
+            const rHalfW = (rEdge.width || 5.2) * 0.5;
+            const targetOuterW = ((firstNext.width || 9.6) * 0.5) +
+                ((firstNext.hasAuxRightLane || !firstIsNative) ? 3.2 : 0);
+            const flareW = Math.max(0, targetOuterW - rHalfW);
+            if (flareW > 0.4) {
+                const flareLen = Math.min(38, rEdge.len);
+                const startD = rEdge.len - flareLen;
+                const fn = (d) => d <= startD ? 0 : flareW * smoothS((d - startD) / flareLen);
+                const res = createCurvedStripGeometries(rNode, mergeNode, rHeading, rHalfW, fn, RENDER_LAYERS.FILLET, 1, 8, false);
+                if (res.asphalt) extraAsphaltGeos.push(res.asphalt);
+            }
+        });
+
+        while (walked < ACCEL_LEN) {
+            const nextEdge = currNode.neighbors.find(e => e.highway === 'motorway' && !visited.has(e.to));
+            if (!nextEdge) break;
+            const nextNode = roadGraph.get(nextEdge.to);
+            if (!nextNode) break;
+            nextEdge.hasAccelLane = true;
+            visited.add(nextNode.id);
+
+            const heading = Math.atan2(nextNode.x - currNode.x, nextNode.z - currNode.z);
+            const baseHalfW = (nextEdge.width || 7.5) * 0.5;
+            const isNative = !!nextEdge.hasAuxRightLane || !!(prevAutoEdge && nextEdge.totalLanes > prevLanes);
+            const extraW = isNative ? 0 : 3.2;
+            const walkedAtCurr = walked;
+            const edgeY1 = nextEdge.y1 ?? nextEdge.yOffset ?? RENDER_LAYERS.ASPHALT;
+            const edgeY2 = nextEdge.y2 ?? nextEdge.yOffset ?? edgeY1;
+            const solidSeparatorLen = Math.max(0, 18 - walkedAtCurr);
+
+            if (!isNative) {
+                const widthFn = (dFromCurr) => {
+                    const distFromMerge = walkedAtCurr + dFromCurr;
+                    if (distFromMerge >= ACCEL_LEN) return 0;
+                    if (distFromMerge <= ACCEL_LEN - ACCEL_TAPER_LEN) return extraW;
+                    return extraW * smoothS((ACCEL_LEN - distFromMerge) / ACCEL_TAPER_LEN);
+                };
+                buildAuxiliaryStrip(
+                    currNode, nextNode, heading, baseHalfW, extraW, RENDER_LAYERS.ASPHALT,
+                    widthFn, false, solidSeparatorLen, edgeY1, edgeY2
+                );
+            } else if (nextEdge.hasAuxRightLane) {
+                addSolidLaneSeparator(currNode, nextNode, edgeY1, edgeY2, baseHalfW, solidSeparatorLen);
+            }
+
+            autobahnLaneZones.push({
+                type: 'accel', isNativeLane: isNative, accelLen: ACCEL_LEN,
+                x1: currNode.x, z1: currNode.z, x2: nextNode.x, z2: nextNode.z,
+                heading, baseHalfW,
+                extraW: nextEdge.hasAuxRightLane ? 3.2 : extraW,
+                hasAuxRightLane: !!nextEdge.hasAuxRightLane, distFromMerge: walked
+            });
+            walked += nextEdge.len;
+            currNode = nextNode;
+        }
+    }
+
+    roadGraph.forEach((node) => {
+        if (node.allWays.has('motorway')) {
+            if (node.neighbors.some(e => e.highway === 'motorway_link')) traceBackExit(node);
+            if ((node.incoming || []).some(inc => inc.highway === 'motorway_link')) traceForwardAccel(node);
+        }
+    });
+
+    buildWidthTransitionTapers(extraAsphaltGeos, extraMarkingGeos);
+
+    const mExtraAsph = mergeBufferGeometries(extraAsphaltGeos);
+    if (mExtraAsph) { const ea = new THREE.Mesh(mExtraAsph, new THREE.MeshLambertMaterial({ color: 0x2f2f2f, depthTest: true, depthWrite: true })); ea.renderOrder = 2; scene.add(ea); }
+    const mExtraMark = mergeBufferGeometries(extraMarkingGeos);
+    if (mExtraMark) { const em = new THREE.Mesh(mExtraMark, laneLineMat); em.renderOrder = 3; scene.add(em); }
+
+    // Leitpfosten (Zeichen 620 — Düzde 50 m, virajlarda 22-35 m)
+    const postPositions = [];
+    const motorwayLinkNodes = [];
+    roadGraph.forEach(node => {
+        if (node.allWays?.has('motorway_link') ||
+            (node.neighbors || []).some(n => n.highway === 'motorway_link') ||
+            (node.incoming || []).some(inc => inc.highway === 'motorway_link')) {
+            motorwayLinkNodes.push(node);
+        }
+    });
+    const shouldSkipPost = (x, z) =>
+        motorwayLinkNodes.some(node => Math.hypot(node.x - x, node.z - z) < 35) ||
+        autobahnLaneZones.some(zone =>
+            (zone.type === 'accel' || zone.type === 'decel') &&
+            distToSegment(x, z, zone).dist < zone.baseHalfW + (zone.extraW || 0) + 0.6
+        );
+
+    roadGraph.forEach((fromNode) => {
+        fromNode.neighbors.forEach((edge) => {
+            if (edge.highway !== 'motorway' || edge.len < 8) return;
+            const toNode = roadGraph.get(edge.to);
+            if (!toNode) return;
+
+            const heading = Math.atan2(toNode.x - fromNode.x, toNode.z - fromNode.z);
+            let spacing = 50;
+            const nextAuto = toNode.neighbors.find(n => n.highway === 'motorway' && n.to !== fromNode.id);
+            if (nextAuto) {
+                const nn = roadGraph.get(nextAuto.to);
+                if (nn) {
+                    const bend = Math.abs(normalizeAngle(Math.atan2(nn.x - toNode.x, nn.z - toNode.z) - heading));
+                    if (bend > 0.12) spacing = 22;
+                    else if (bend > 0.05) spacing = 35;
+                }
+            }
+
+            const halfW = (edge.width || 7.5) * 0.5;
+            const rightX = -Math.cos(heading), rightZ = Math.sin(heading);
+            const fwdX = Math.sin(heading), fwdZ = Math.cos(heading);
+
+            for (let d = spacing * 0.5; d < edge.len; d += spacing) {
+                const bx = fromNode.x + fwdX * d, bz = fromNode.z + fwdZ * d;
+                let rightExtra = edge.hasAuxRightLane ? 3.2 : 0;
+                autobahnLaneZones.forEach(zone => {
+                    if ((zone.type === 'accel' || zone.type === 'decel') && isInsideAutobahnLaneZone(bx, bz, zone)) {
+                        rightExtra = Math.max(rightExtra, zone.extraW || 0, zone.hasAuxRightLane ? 3.2 : 0);
+                    }
+                });
+                const rx = bx + rightX * (halfW + rightExtra + 0.75), rz = bz + rightZ * (halfW + rightExtra + 0.75);
+                const lx = bx - rightX * (halfW + 0.75), lz = bz - rightZ * (halfW + 0.75);
+                if (!shouldSkipPost(rx, rz) && !isOnAnyRoad(rx, rz, 0.9)) postPositions.push({ x: rx, z: rz, h: heading });
+                if (!shouldSkipPost(lx, lz) && !isOnAnyRoad(lx, lz, 0.9)) postPositions.push({ x: lx, z: lz, h: heading });
+            }
+        });
+    });
+
+    if (postPositions.length > 0) {
+        const lpBodyInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 1.0, 0.08), new THREE.MeshLambertMaterial({ color: 0xf8fafc }), postPositions.length);
+        const lpBandInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.15, 0.22, 0.09), new THREE.MeshLambertMaterial({ color: 0x111827 }), postPositions.length);
+        const dummy = new THREE.Object3D();
+        postPositions.forEach((p, i) => {
+            dummy.position.set(p.x, 0.5, p.z); dummy.rotation.set(0, p.h, 0); dummy.updateMatrix();
+            lpBodyInst.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(p.x, 0.78, p.z); dummy.updateMatrix();
+            lpBandInst.setMatrixAt(i, dummy.matrix);
+        });
+        scene.add(lpBodyInst, lpBandInst);
+    }
+}
+
+// Araç yolu üst geçitlerini yükseltir; diğer köprüleri zemine yakın tutar.
+function computeNodeElevations(elements) {
+    const elev = new Map();
+    if (!Array.isArray(elements) || elements.length === 0) return elev;
+
+    const adj = new Map();
+    const bridgeNodes = new Map();
+    const flatBridgeNodes = new Map();
+    const vehicleRoadGrid = new Map();
+    const roadGridSize = 50;
+    const bridgeWays = [];
+    const bridgeVehicleRoadTypes = new Set([
+        'motorway', 'motorway_link', 'trunk', 'trunk_link',
+        'primary', 'primary_link', 'secondary', 'secondary_link',
+        'tertiary', 'tertiary_link', 'unclassified', 'residential',
+        'living_street', 'service'
+    ]);
+
+    const gridKey = (x, z) => `${x}_${z}`;
+    const addRoadSegment = segment => {
+        const pad = 1;
+        const minGX = Math.floor((Math.min(segment.x1, segment.x2) - pad) / roadGridSize);
+        const maxGX = Math.floor((Math.max(segment.x1, segment.x2) + pad) / roadGridSize);
+        const minGZ = Math.floor((Math.min(segment.z1, segment.z2) - pad) / roadGridSize);
+        const maxGZ = Math.floor((Math.max(segment.z1, segment.z2) + pad) / roadGridSize);
+        for (let gx = minGX; gx <= maxGX; gx++) {
+            for (let gz = minGZ; gz <= maxGZ; gz++) {
+                const key = gridKey(gx, gz);
+                let bucket = vehicleRoadGrid.get(key);
+                if (!bucket) { bucket = []; vehicleRoadGrid.set(key, bucket); }
+                bucket.push(segment);
+            }
+        }
+    };
+
+    const segmentsIntersect = (a, b) => {
+        const rx = a.x2 - a.x1, rz = a.z2 - a.z1;
+        const sx = b.x2 - b.x1, sz = b.z2 - b.z1;
+        const qx = b.x1 - a.x1, qz = b.z1 - a.z1;
+        const cross = (x1, z1, x2, z2) => x1 * z2 - z1 * x2;
+        const denom = cross(rx, rz, sx, sz);
+        if (Math.abs(denom) <= 1e-8) return false;
+        const t = cross(qx, qz, sx, sz) / denom;
+        const u = cross(qx, qz, rx, rz) / denom;
+        return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+    };
+
+    const addAdj = (a, b, len) => {
+        if (!a || !b || a === b) return;
+        let la = adj.get(a);
+        if (!la) { la = []; adj.set(a, la); }
+        la.push({ to: b, len });
+    };
+
+    for (let k = 0; k < elements.length; k++) {
+        const el = elements[k];
+        if (!el || el.type !== 'way' || !el.tags || !el.tags.highway || !el.geometry || el.geometry.length < 2) continue;
+        const type = el.tags.highway;
+        const rawLayer = parseInt(el.tags.layer);
+        const hasLayer = !isNaN(rawLayer);
+        const layer = hasLayer ? rawLayer : 0;
+        const isTunnel = (el.tags.tunnel && el.tags.tunnel !== 'no') || layer < 0 || el.tags.indoor === 'yes';
+        if (!drivableTypes.includes(type)) continue;
+        const accessTags = [el.tags.access, el.tags.motor_vehicle, el.tags.motorcar]
+            .map(value => String(value || '').toLowerCase());
+        const isClosedToMotorTraffic = accessTags.some(value => value === 'no' || value === 'private');
+        const hasBridge = Boolean(el.tags.bridge && el.tags.bridge !== 'no');
+        const isElevated = !isTunnel && (hasBridge || layer >= 1);
+        const effectiveLayer = isTunnel ? Math.min(layer, -1) : (hasBridge ? Math.max(layer, 1) : layer);
+
+        const pts = el.geometry.map(pt => latLonToXZ(pt.lat, pt.lon));
+        const ids = pts.map((p, i) => el.nodes ? String(el.nodes[i]) : `${Math.round(p.x * 2)}_${Math.round(p.z * 2)}`);
+        const wayId = String(el.id ?? `way_${k}`);
+        const segments = isElevated ? [] : null;
+
+        for (let i = 0; i < pts.length - 1; i++) {
+            const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
+            if (len < 0.1) continue;
+            const id1 = ids[i], id2 = ids[i + 1];
+            const p1 = pts[i], p2 = pts[i + 1];
+            const segment = {
+                x1: p1.x, z1: p1.z, x2: p2.x, z2: p2.z,
+                wayId, layer: effectiveLayer,
+                node1: el.nodes ? id1 : null,
+                node2: el.nodes ? id2 : null
+            };
+            if (bridgeVehicleRoadTypes.has(type) && !isClosedToMotorTraffic) addRoadSegment(segment);
+            if (segments) segments.push(segment);
+            if (!isTunnel) {
+                addAdj(id1, id2, len);
+                addAdj(id2, id1, len);
+            }
+        }
+        if (segments && segments.length > 0) bridgeWays.push({ ids, segments, wayId, layer: effectiveLayer });
+    }
+
+    const roadSegmentsInRange = (segment) => {
+        const pad = 1;
+        const minGX = Math.floor((Math.min(segment.x1, segment.x2) - pad) / roadGridSize);
+        const maxGX = Math.floor((Math.max(segment.x1, segment.x2) + pad) / roadGridSize);
+        const minGZ = Math.floor((Math.min(segment.z1, segment.z2) - pad) / roadGridSize);
+        const maxGZ = Math.floor((Math.max(segment.z1, segment.z2) + pad) / roadGridSize);
+        const found = new Set();
+        for (let gx = minGX; gx <= maxGX; gx++) {
+            for (let gz = minGZ; gz <= maxGZ; gz++) {
+                const bucket = vehicleRoadGrid.get(gridKey(gx, gz)) || [];
+                for (const candidate of bucket) found.add(candidate);
+            }
+        }
+        return found;
+    };
+
+    const hasVehicleRoadBelow = bridgeWay => bridgeWay.segments.some(segment => {
+        for (const other of roadSegmentsInRange(segment)) {
+            if (other.wayId === bridgeWay.wayId || other.layer >= bridgeWay.layer) continue;
+            const sharesNode = segment.node1 !== null && (
+                segment.node1 === other.node1 || segment.node1 === other.node2 ||
+                segment.node2 === other.node1 || segment.node2 === other.node2
+            );
+            if (sharesNode) continue;
+            if (segmentsIntersect(segment, other)) return true;
+        }
+        return false;
+    });
+
+    const flatBridgeElev = Math.max(0, 0.05 - RENDER_LAYERS.ASPHALT);
+    for (const bridgeWay of bridgeWays) {
+        const elevated = hasVehicleRoadBelow(bridgeWay);
+        const wayElev = elevated
+            ? RENDER_LAYERS.BRIDGE_HEIGHT - RENDER_LAYERS.ASPHALT
+            : flatBridgeElev;
+        for (const id of bridgeWay.ids) {
+            if (elevated) bridgeNodes.set(id, Math.max(bridgeNodes.get(id) || 0, wayElev));
+            else flatBridgeNodes.set(id, Math.max(flatBridgeNodes.get(id) || 0, wayElev));
+        }
+    }
+
+    flatBridgeNodes.forEach((height, id) => {
+        elev.set(id, Math.max(elev.get(id) || 0, height));
+    });
+    if (bridgeNodes.size === 0) return elev;
+
+    const RAMP_LEN = 95.0;
+    const sourcesByHeight = new Map();
+    bridgeNodes.forEach((height, nodeId) => {
+        elev.set(nodeId, Math.max(elev.get(nodeId) || 0, height));
+        let sources = sourcesByHeight.get(height);
+        if (!sources) { sources = []; sourcesByHeight.set(height, sources); }
+        sources.push(nodeId);
+    });
+
+    for (const [targetY, sources] of sourcesByHeight) {
+        const bestDist = new Map();
+        const queue = [];
+        for (const nodeId of sources) {
+            bestDist.set(nodeId, 0);
+            queue.push({ id: nodeId, d: 0 });
+        }
+
+        while (queue.length > 0) {
+            queue.sort((a, b) => a.d - b.d);
+            const cur = queue.shift();
+            if (cur.d > bestDist.get(cur.id)) continue;
+
+            for (const nb of adj.get(cur.id) || []) {
+                const nd = cur.d + nb.len;
+                if (nd >= RAMP_LEN || nd >= (bestDist.get(nb.to) ?? Infinity)) continue;
+
+                bestDist.set(nb.to, nd);
+                const t = Math.max(0, 1 - nd / RAMP_LEN);
+                const smoothT = t * t * (3 - 2 * t);
+                const rampY = targetY * smoothT;
+                elev.set(nb.to, Math.max(elev.get(nb.to) || 0, rampY));
+                queue.push({ id: nb.to, d: nd });
+            }
+        }
+    }
+
+    return elev;
+}
+
+const BRAND_SIGN_KEYWORDS = ['edeka', 'penny', 'lidl', 'rewe', 'aldi', 'selgros', 'netto', 'budni', 'rossmann', 'tüv', 'tuev', 'tuv'];
+const _brandSpriteMatCache = new Map();
+
+function getBrandLabelMat(text, maxWallLen = 14) {
+    const raw = String(text || '').trim();
+    const low = raw.toLowerCase();
+    const brandHit = BRAND_SIGN_KEYWORDS.find(k => low.includes(k));
+    const wallWidth = Math.max(0.5, maxWallLen * 0.85);
+    const cacheKey = brandHit || `super_${low}_${wallWidth.toFixed(1)}`;
+    let mat = _brandSpriteMatCache.get(cacheKey);
+    if (!mat) {
+        const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const display = raw || 'SUPERMARKT';
+
+        if (low.includes('edeka')) {
+            ctx.fillStyle = '#FFED00'; ctx.fillRect(0, 0, 512, 512);
+            ctx.strokeStyle = '#00509E'; ctx.lineWidth = 32; ctx.strokeRect(16, 16, 480, 480);
+            ctx.fillStyle = '#00509E'; ctx.font = '900 108px sans-serif';
+            ctx.fillText('EDEKA', 256, 264);
+        } else if (low.includes('penny')) {
+            ctx.fillStyle = '#CD1719'; ctx.fillRect(0, 0, 512, 512);
+            ctx.fillStyle = '#FFED00'; ctx.fillRect(0, 392, 512, 120);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 112px sans-serif';
+            ctx.fillText('PENNY.', 256, 224);
+        } else if (low.includes('lidl')) {
+            ctx.fillStyle = '#0050AA'; ctx.fillRect(0, 0, 512, 512);
+            ctx.beginPath(); ctx.arc(256, 256, 208, 0, Math.PI * 2);
+            ctx.fillStyle = '#FFF000'; ctx.fill();
+            ctx.lineWidth = 26; ctx.strokeStyle = '#E60A14'; ctx.stroke();
+            ctx.font = '900 118px sans-serif';
+            ctx.fillStyle = '#0050AA'; ctx.fillText('L', 152, 262);
+            ctx.save(); ctx.translate(220, 256); ctx.rotate(-0.18);
+            ctx.fillStyle = '#E60A14'; ctx.fillText('I', 0, 0); ctx.restore();
+            ctx.fillStyle = '#0050AA'; ctx.fillText('D', 288, 262);
+            ctx.fillText('L', 362, 262);
+        } else if (low.includes('rewe')) {
+            ctx.fillStyle = '#CC071E'; ctx.fillRect(0, 0, 512, 512);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 14; ctx.strokeRect(18, 18, 476, 476);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 132px sans-serif';
+            ctx.fillText('REWE', 256, 262);
+        } else if (low.includes('aldi')) {
+            ctx.fillStyle = '#001E78'; ctx.fillRect(0, 0, 512, 512);
+            ctx.strokeStyle = '#F97316'; ctx.lineWidth = 26; ctx.strokeRect(13, 13, 486, 486);
+            ctx.strokeStyle = '#38BDF8'; ctx.lineWidth = 14; ctx.strokeRect(34, 34, 444, 444);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 136px sans-serif';
+            ctx.fillText('ALDI', 256, 262);
+        } else if (low.includes('selgros')) {
+            ctx.fillStyle = '#003B73'; ctx.fillRect(0, 0, 512, 512);
+            ctx.fillStyle = '#DC2626'; ctx.fillRect(0, 392, 512, 84);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 92px sans-serif';
+            ctx.fillText('SELGROS', 256, 224);
+        } else if (low.includes('tüv') || low.includes('tuev') || low.includes('tuv')) {
+            ctx.fillStyle = '#005CA9'; ctx.fillRect(0, 0, 512, 512);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 14; ctx.strokeRect(16, 16, 480, 480);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = '900 124px sans-serif'; ctx.fillText('TÜV', 256, 202);
+            ctx.font = '900 104px sans-serif'; ctx.fillText('NORD', 256, 326);
+        } else if (low.includes('netto')) {
+            ctx.fillStyle = '#FFDD00'; ctx.fillRect(0, 0, 512, 512);
+            ctx.strokeStyle = '#D91E18'; ctx.lineWidth = 28; ctx.strokeRect(14, 14, 484, 484);
+            ctx.fillStyle = '#D91E18'; ctx.font = '900 116px sans-serif';
+            ctx.fillText('NETTO', 256, 262);
+        } else if (low.includes('budni')) {
+            ctx.fillStyle = '#005CA9'; ctx.fillRect(0, 0, 512, 512);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 18; ctx.strokeRect(16, 16, 480, 480);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 116px sans-serif';
+            ctx.fillText('BUDNI', 256, 262);
+        } else if (low.includes('rossmann')) {
+            ctx.fillStyle = '#D50C2F'; ctx.fillRect(0, 0, 512, 512);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 18; ctx.strokeRect(16, 16, 480, 480);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 84px sans-serif';
+            ctx.fillText('ROSSMANN', 256, 262);
+        } else {
+            c.height = 256;
+            let fontSize = display.length > 10 ? 58 : 86;
+            ctx.font = `900 ${fontSize}px sans-serif`;
+            let textWidth = ctx.measureText(display).width;
+            const paddingX = 36;
+            const maxCanvasWidth = wallWidth / 2.8 * c.height;
+            const maxTextWidth = Math.max(1, maxCanvasWidth - paddingX * 2);
+            if (textWidth > maxTextWidth) {
+                fontSize *= maxTextWidth / textWidth;
+                ctx.font = `900 ${fontSize}px sans-serif`;
+                textWidth = ctx.measureText(display).width;
+            }
+            c.width = Math.ceil(textWidth + paddingX * 2);
+            ctx.fillStyle = '#0f766e'; ctx.fillRect(0, 0, c.width, c.height);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 18; ctx.strokeRect(0, 0, c.width, c.height);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = `900 ${fontSize}px sans-serif`;
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(display, c.width * 0.5, c.height * 0.5);
+        }
+        mat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c) });
+        _brandSpriteMatCache.set(cacheKey, mat);
+    }
+    return mat;
+}
+
+const _brandTotemSideMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+const _brandTotemPoleGeo = new THREE.BoxGeometry(0.32, 4.0, 0.22);
+
+function createBrandLabel(text, x, y, z, rotY = 0, maxWallLen = 14) {
+    const faceMat = getBrandLabelMat(text, maxWallLen);
+    const maxW = Math.max(0.5, maxWallLen * 0.85);
+    const aspect = faceMat.map.image.width / faceMat.map.image.height;
+    const boxH = Math.min(2.8, maxW / aspect);
+    const boxW = Math.min(maxW, boxH * aspect);
+    const boxGeo = new THREE.BoxGeometry(boxW, boxH, 0.28);
+    const grp = new THREE.Group();
+    grp.position.set(x, 0, z);
+    grp.rotation.y = rotY;
+
+    const box = new THREE.Mesh(
+        boxGeo,
+        [_brandTotemSideMat, _brandTotemSideMat, _brandTotemSideMat, _brandTotemSideMat, faceMat, faceMat]
+    );
+    box.position.y = y;
+
+    const pole = new THREE.Mesh(_brandTotemPoleGeo, _brandTotemSideMat);
+    pole.position.y = 2.0;
+
+    grp.add(pole, box);
+    scene.add(grp);
+    return grp;
+}
+
+// Harita Oluşturma
+function renderMap(elements) {
+    buildingGrid.clear();
+    clearPoiSprites();
+    window.navLandmarks.length = 0;
+    window.sperrflaechen.length = 0;
+    window.mandatorySigns.length = 0;
+    window.zebraCrossings.length = 0;
+    window.roundaboutNodes.length = 0;
+    if (intersectionCrossMesh) {
+        scene.remove(intersectionCrossMesh);
+        if (intersectionCrossMesh.geometry) intersectionCrossMesh.geometry.dispose();
+        if (intersectionCrossMesh.material) intersectionCrossMesh.material.dispose();
+        intersectionCrossMesh = null;
+    }
+    if (sperrflaechenGroup) {
+        scene.remove(sperrflaechenGroup);
+        sperrflaechenGroup.traverse(obj => {
+            if (obj.geometry) obj.geometry.dispose();
+            if (obj.material) obj.material.dispose();
+        });
+        sperrflaechenGroup = null;
+    }
+    if (zebraCrossingsMesh) {
+        scene.remove(zebraCrossingsMesh);
+        if (zebraCrossingsMesh.geometry) zebraCrossingsMesh.geometry.dispose();
+        if (zebraCrossingsMesh.material) zebraCrossingsMesh.material.dispose();
+        zebraCrossingsMesh = null;
+    }
+    if (radfahrerfurtMesh) {
+        scene.remove(radfahrerfurtMesh);
+        if (radfahrerfurtMesh.geometry) radfahrerfurtMesh.geometry.dispose();
+        if (radfahrerfurtMesh.material) radfahrerfurtMesh.material.dispose();
+        radfahrerfurtMesh = null;
+    }
+    while (zebraSignMeshes.length > 0) {
+        const sm = zebraSignMeshes.pop();
+        scene.remove(sm);
+    }
+    while (roundaboutSignMeshes.length > 0) {
+        const rm = roundaboutSignMeshes.pop();
+        scene.remove(rm);
+    }
+    clearTreeMeshes(proceduralTreeMeshes);
+    clearTreeMeshes(officialTreeMeshes);
+    if (typeof clearPoiSprites === 'function') clearPoiSprites();
+    officialSignCoords.length = 0;
+    elevatedBridgeFootprints.length = 0;
+    const asphaltMat = new THREE.MeshLambertMaterial({ color: 0x2f2f2f, depthTest: true, depthWrite: true });
+    const walkwayTex = (() => {
+        const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#9aa0a6'; ctx.fillRect(0, 0, 64, 64);
+        ctx.strokeStyle = '#7e848a'; ctx.lineWidth = 2;
+        ctx.strokeRect(0, 0, 32, 32); ctx.strokeRect(32, 32, 32, 32);
+        const t = new THREE.CanvasTexture(c);
+        t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.5, 0.5);
+        return t;
+    })();
+    const walkwayMat = new THREE.MeshLambertMaterial({ map: walkwayTex });
+    const cyclewayMat = new THREE.MeshLambertMaterial({
+        color: 0xa63434,
+        depthTest: true,
+        depthWrite: true
+    });
+
+    const wallBuckets = hamburgPalettes.map(() => []);
+    const roofBuckets = hamburgPalettes.map(() => []);
+    const useBuildingDetail = typeof window.BuildingDetail !== 'undefined';
+    const detailWallBuckets = { brick_res: [], plaster_res: [], retail: [], office: [] };
+    const detailRoofBuckets = { brick_res: [], plaster_res: [], retail: [], office: [] };
+    const roofEntries = [];
+    const roadBuckets = { asphalt: [], walkway: [], cycleway: [] };
+    const waterGeos = [];
+    const waterY = RENDER_LAYERS.GROUND + 0.002;
+    const roadMarkingGeos = [];
+    const radfahrerfurtGeos = [];
+    const pendingCyclewayPaths = [];
+    const bridgeConcreteGeos = [];
+    const bridgeBarrierCandidates = [];
+    const bridgePillarCandidates = [];
+
+    const specialNodes = [], crossingNodes = [], osmBusStopNodes = [];
+    const footwayPts = [], cyclewayPts = [];
+    const labeledStreets = new Set(), labeledPOIs = new Set();
+    const pendingBaustelles = [], fallbackBusCandidates = [];
+    const pendingRoofSigns = [], pendingGasStations = [], pendingTransit = [], pendingBrandFacadeSigns = [];
+    const pendingStreetPoiLabels = [];
+    const mallWallGeos = [], schoolWallGeos = [];
+    const nodeElev = computeNodeElevations(elements);
+
+    const ignoredBuildingTypes = new Set(['canopy', 'bridge']);
+    const getHighwayRenderProps = (el) => {
+        const type = el.tags.highway || ((el.tags.cycleway || el.tags.bicycle === 'designated') ? 'cycleway' : '');
+        const rawLayerPre = parseInt(el.tags.layer);
+        const layerPre = isNaN(rawLayerPre) ? 0 : rawLayerPre;
+        const isTunnelPre = (el.tags.tunnel && el.tags.tunnel !== 'no') || layerPre < 0;
+        if (el.tags.indoor === 'yes' || isTunnelPre) return null;
+        if (
+            type === 'service' ||
+            el.tags.service === 'parking_aisle' ||
+            el.tags.service === 'driveway' ||
+            el.tags.service === 'parking' ||
+            el.tags.amenity === 'parking'
+        ) {
+            const geom = el.geometry;
+            if (!geom || geom.length === 0) return null;
+            let sumX = 0, sumZ = 0;
+            for (let i = 0; i < geom.length; i++) {
+                const p = latLonToXZ(geom[i].lat, geom[i].lon);
+                sumX += p.x;
+                sumZ += p.z;
+            }
+            const mx = sumX / geom.length;
+            const mz = sumZ / geom.length;
+            const nearOrigin = Math.hypot(mx, mz) <= 130;
+            const nearExamOverride = EXAM_EXIT_OVERRIDES.some(ov => {
+                const ovPos = latLonToXZ(ov.lat, ov.lon);
+                return Math.hypot(mx - ovPos.x, mz - ovPos.z) <= 130;
+            });
+            if (!nearOrigin && !nearExamOverride) return null;
+        }
+        const onewayTag = String(el.tags.oneway || 'no').trim().toLowerCase();
+        const isForwardOnly = onewayTag === 'yes' || onewayTag === 'true' || onewayTag === '1' || el.tags.junction === 'roundabout' || type === 'motorway';
+        const isReverseOnly = onewayTag === '-1' || onewayTag === 'reverse';
+        const isOneway = isForwardOnly || isReverseOnly;
+
+        const parsedLanes = Number.parseInt(el.tags.lanes, 10);
+        let width = 6, bucketKey = 'asphalt', baseYOffset = RENDER_LAYERS.ASPHALT;
+        if (['motorway', 'primary', 'secondary', 'trunk'].includes(type)) { width = isOneway ? 7.5 : 11; baseYOffset = RENDER_LAYERS.ASPHALT; }
+        else if (['motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link'].includes(type)) { width = isOneway ? 5.2 : 7.5; baseYOffset = RENDER_LAYERS.ASPHALT; }
+        else if (['tertiary', 'residential', 'unclassified', 'road'].includes(type)) { width = isOneway ? 5.5 : 7.5; baseYOffset = RENDER_LAYERS.ASPHALT; }
+        else if (['service', 'living_street'].includes(type)) { width = 5; baseYOffset = RENDER_LAYERS.ASPHALT; }
+        else if (type === 'cycleway' || (el.tags.bicycle === 'designated' && ['path', 'footway', 'track'].includes(type))) { width = 1.8; bucketKey = 'cycleway'; baseYOffset = RENDER_LAYERS.CYCLEWAY; }
+        else if (['footway', 'pedestrian', 'path'].includes(type)) { width = 2.2; bucketKey = 'walkway'; baseYOffset = 0.004; }
+
+        const fwdLaneInfo = (el.laneData && el.laneData.forward) ? el.laneData.forward : fallbackExtractLaneData(el.tags, 'forward');
+        const bwdLaneInfo = (el.laneData && el.laneData.backward) ? el.laneData.backward : fallbackExtractLaneData(el.tags, 'backward');
+        const taggedFwdCount = Number.parseInt(el.tags['lanes:forward'], 10);
+        const taggedBwdCount = Number.parseInt(el.tags['lanes:backward'], 10);
+        let fwdCount = (fwdLaneInfo.movements && fwdLaneInfo.movements.length) ||
+            fwdLaneInfo.laneCount || (taggedFwdCount > 0 ? taggedFwdCount : 0);
+        let bwdCount = (bwdLaneInfo.movements && bwdLaneInfo.movements.length) ||
+            bwdLaneInfo.laneCount || (taggedBwdCount > 0 ? taggedBwdCount : 0);
+        if (!isOneway && parsedLanes >= 2) {
+            if (!fwdCount && !bwdCount && parsedLanes % 2 === 0) {
+                fwdCount = parsedLanes / 2;
+                bwdCount = parsedLanes / 2;
+            } else if (fwdCount && !bwdCount) {
+                bwdCount = Math.max(0, parsedLanes - fwdCount);
+            } else if (bwdCount && !fwdCount) {
+                fwdCount = Math.max(0, parsedLanes - bwdCount);
+            }
+        } else if (isForwardOnly && !fwdCount && parsedLanes > 0) {
+            fwdCount = parsedLanes;
+        } else if (isReverseOnly && !bwdCount && parsedLanes > 0) {
+            bwdCount = parsedLanes;
+        }
+        const directionalLanes = fwdCount + bwdCount;
+        let totalLanes = parsedLanes > 0
+            ? parsedLanes
+            : Math.max(directionalLanes, width >= 9.5 ? 2 : 1);
+        const hasAuxRightLane = type === 'motorway' && totalLanes === 4;
+        if (hasAuxRightLane) {
+            totalLanes = 3;
+            width = 9.6;
+        } else if (!type.endsWith('_link') && totalLanes >= 3 && width < totalLanes * 3.2) {
+            width = totalLanes * 3.2;
+        }
+
+        return { type, isForwardOnly, isReverseOnly, isOneway, width, bucketKey, baseYOffset, fwdLaneInfo, bwdLaneInfo, fwdCount, bwdCount, totalLanes, hasAuxRightLane };
+    };
+
+    const splitMainRoadTypes = new Set(['primary', 'secondary', 'tertiary', 'trunk']);
+    const splitRoadIncidences = new Map();
+    const splitRoadKey = (type, name) => `${type}\u0000${name}`;
+    elements.forEach((el, wayIndex) => {
+        const tags = el?.tags;
+        const type = tags?.highway;
+        const name = String(tags?.name || '').trim();
+        if (el?.type !== 'way' || !splitMainRoadTypes.has(type) || !name || !el.geometry || el.geometry.length < 2) return;
+
+        const oneway = String(tags.oneway || 'no').trim().toLowerCase();
+        const forwardOnly = ['yes', '1', 'true'].includes(oneway) || tags.junction === 'roundabout';
+        const reverseOnly = ['-1', 'reverse'].includes(oneway);
+        const nodeIds = Array.isArray(el.nodes) && el.nodes.length === el.geometry.length
+            ? el.nodes.map(String)
+            : el.geometry.map(pt => {
+                const p = latLonToXZ(pt.lat, pt.lon);
+                return `${Math.round(p.x * 2)}_${Math.round(p.z * 2)}`;
+            });
+        const wayKey = String(el.id ?? wayIndex);
+
+        nodeIds.forEach(nodeId => {
+            const key = `${splitRoadKey(type, name)}\u0000${nodeId}`;
+            let incidence = splitRoadIncidences.get(key);
+            if (!incidence) {
+                incidence = { type, name, nodeId, hasBidirectional: false, oneWayWays: new Set() };
+                splitRoadIncidences.set(key, incidence);
+            }
+            if (!forwardOnly && !reverseOnly) {
+                incidence.hasBidirectional = true;
+            } else {
+                incidence.oneWayWays.add(wayKey);
+            }
+        });
+    });
+    const splitLaneNodesByRoad = new Map();
+    splitRoadIncidences.forEach(incidence => {
+        if (!incidence.hasBidirectional || incidence.oneWayWays.size < 2) return;
+        const key = splitRoadKey(incidence.type, incidence.name);
+        let nodes = splitLaneNodesByRoad.get(key);
+        if (!nodes) { nodes = new Set(); splitLaneNodesByRoad.set(key, nodes); }
+        nodes.add(incidence.nodeId);
+    });
+
+    const nodeMaxWidth = new Map();
+    const nodeAsphaltMeta = new Map();
+    const nodeNeighborIds = new Map();
+    const recordNeighborPair = (a, b) => {
+        if (!a || !b || a === b) return;
+        let sa = nodeNeighborIds.get(a);
+        if (!sa) { sa = new Set(); nodeNeighborIds.set(a, sa); }
+        sa.add(b);
+        let sb = nodeNeighborIds.get(b);
+        if (!sb) { sb = new Set(); nodeNeighborIds.set(b, sb); }
+        sb.add(a);
+    };
+
+    const suppressedBuildingElements = new WeakSet();
+    const buildingGridRecordsByElement = new WeakMap();
+    const buildingBlockRoadTypes = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
+    const mainRoadCenterlineGrid = new Map();
+    const addMainRoadCenterline = segment => {
+        const minGX = Math.floor(Math.min(segment.x1, segment.x2) / GRID_SIZE);
+        const maxGX = Math.floor(Math.max(segment.x1, segment.x2) / GRID_SIZE);
+        const minGZ = Math.floor(Math.min(segment.z1, segment.z2) / GRID_SIZE);
+        const maxGZ = Math.floor(Math.max(segment.z1, segment.z2) / GRID_SIZE);
+        for (let gx = minGX; gx <= maxGX; gx++) {
+            for (let gz = minGZ; gz <= maxGZ; gz++) {
+                const key = `${gx}_${gz}`;
+                let cell = mainRoadCenterlineGrid.get(key);
+                if (!cell) { cell = []; mainRoadCenterlineGrid.set(key, cell); }
+                cell.push(segment);
+            }
+        }
+    };
+    elements.forEach(el => {
+        if (el?.type !== 'way' || !el.tags || !buildingBlockRoadTypes.has(el.tags.highway) ||
+            !Array.isArray(el.geometry) || el.geometry.length < 2) return;
+        const points = el.geometry.map(pt => latLonToXZ(pt.lat, pt.lon));
+        for (let i = 0; i < points.length - 1; i++) {
+            const a = points[i], b = points[i + 1];
+            if (Math.hypot(b.x - a.x, b.z - a.z) > 0.1) {
+                addMainRoadCenterline({ x1: a.x, z1: a.z, x2: b.x, z2: b.z });
+            }
+        }
+    });
+    const isBuildingOnMainRoadCenterline = poly => {
+        if (poly.length < 3) return false;
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        let centerX = 0, centerZ = 0;
+        poly.forEach(pt => {
+            minX = Math.min(minX, pt.x); maxX = Math.max(maxX, pt.x);
+            minZ = Math.min(minZ, pt.z); maxZ = Math.max(maxZ, pt.z);
+            centerX += pt.x / poly.length;
+            centerZ += pt.z / poly.length;
+        });
+        const candidates = new Set();
+        for (let gx = Math.floor(minX / GRID_SIZE); gx <= Math.floor(maxX / GRID_SIZE); gx++) {
+            for (let gz = Math.floor(minZ / GRID_SIZE); gz <= Math.floor(maxZ / GRID_SIZE); gz++) {
+                for (const segment of mainRoadCenterlineGrid.get(`${gx}_${gz}`) || []) candidates.add(segment);
+            }
+        }
+        for (const segment of candidates) {
+            if (distToSegment(centerX, centerZ, segment).dist <= 0.5 ||
+                pointInPoly(segment.x1, segment.z1, poly) ||
+                pointInPoly(segment.x2, segment.z2, poly) ||
+                pointInPoly((segment.x1 + segment.x2) * 0.5, (segment.z1 + segment.z2) * 0.5, poly)) {
+                return true;
+            }
+            const roadStart = { x: segment.x1, z: segment.z1 };
+            const roadEnd = { x: segment.x2, z: segment.z2 };
+            for (let i = 0; i < poly.length; i++) {
+                if (segmentsIntersect2D(roadStart, roadEnd, poly[i], poly[(i + 1) % poly.length])) return true;
+            }
+        }
+        return false;
+    };
+    const shouldSuppressBuilding = (el, tags) => {
+        const buildingTag = tags['building:part'] || tags.building;
+        if (!buildingTag) return false;
+        if (isUndergroundBuilding(tags)) return true;
+        if (String(tags.building || '').toLowerCase() === 'bridge' ||
+            String(tags.covered || '').toLowerCase() === 'yes') return false;
+        const poly = el.geometry.map(pt => latLonToXZ(pt.lat, pt.lon));
+        if (poly.length > 3 && Math.hypot(
+            poly[0].x - poly[poly.length - 1].x,
+            poly[0].z - poly[poly.length - 1].z
+        ) < 0.1) poly.pop();
+        return isBuildingOnMainRoadCenterline(poly);
+    };
+
+    elements.forEach(el => {
+        if (el.type === 'way' && el.tags && el.geometry && el.geometry.length >= 2) {
+            const waterway = String(el.tags.waterway || '').toLowerCase();
+            const isWaterArea = String(el.tags.natural || '').toLowerCase() === 'water' ||
+                waterway === 'riverbank' ||
+                String(el.tags.landuse || '').toLowerCase() === 'reservoir';
+            const isWaterLine = ['river', 'stream', 'canal', 'drain', 'ditch'].includes(waterway);
+            if (isWaterArea || isWaterLine) {
+                const waterPts = el.geometry.map(pt => latLonToXZ(pt.lat, pt.lon));
+                if (isWaterArea && waterPts.length >= 3) {
+                    if (Math.hypot(
+                        waterPts[0].x - waterPts[waterPts.length - 1].x,
+                        waterPts[0].z - waterPts[waterPts.length - 1].z
+                    ) < 0.1) waterPts.pop();
+                    if (waterPts.length >= 3) {
+                        const shape = new THREE.Shape();
+                        shape.moveTo(waterPts[0].x, -waterPts[0].z);
+                        for (let i = 1; i < waterPts.length; i++) shape.lineTo(waterPts[i].x, -waterPts[i].z);
+                        shape.closePath();
+                        const waterGeo = new THREE.ShapeGeometry(shape);
+                        waterGeo.rotateX(-Math.PI / 2);
+                        waterGeo.translate(0, waterY, 0);
+                        waterGeos.push(waterGeo);
+                    }
+                } else if (isWaterLine) {
+                    const taggedWidth = parseFloat(String(el.tags.width || ''));
+                    const defaultWidth = waterway === 'river' ? 8 : waterway === 'canal' ? 5 : waterway === 'stream' ? 1.5 : 0.8;
+                    const halfWidth = Math.max(0.2, Math.min(25, (taggedWidth > 0 ? taggedWidth : defaultWidth) * 0.5));
+                    for (let i = 0; i < waterPts.length - 1; i++) {
+                        const p1 = waterPts[i], p2 = waterPts[i + 1];
+                        const waterGeo = createSlopedQuadGeo(p1.x, waterY, p1.z, p2.x, waterY, p2.z, halfWidth);
+                        if (waterGeo) waterGeos.push(waterGeo);
+                    }
+                }
+            }
+        }
+        if (el.type === 'way' && el.tags && (el.tags.building || el.tags['building:part']) && el.geometry && el.geometry.length >= 3) {
+            const buildingTag = el.tags['building:part'] || el.tags.building;
+            if (shouldSuppressBuilding(el, el.tags)) suppressedBuildingElements.add(el);
+            else if (!ignoredBuildingTypes.has(String(buildingTag).toLowerCase())) {
+                const poly = el.geometry.map(pt => latLonToXZ(pt.lat, pt.lon));
+                if (poly.length > 3 && Math.hypot(
+                    poly[0].x - poly[poly.length - 1].x,
+                    poly[0].z - poly[poly.length - 1].z
+                ) < 0.1) poly.pop();
+                const buildingRecord = addBuildingPolyToGrid(
+                    poly,
+                    (el.holes || []).map(ring => ring.map(pt => latLonToXZ(pt.lat, pt.lon)))
+                );
+                buildingGridRecordsByElement.set(el, buildingRecord);
+            }
+        }
+        if (el.type === 'way' && el.tags && (el.tags.highway || el.tags.cycleway || el.tags.bicycle === 'designated') && el.geometry && el.geometry.length >= 2) {
+            const props = getHighwayRenderProps(el);
+            if (!props) return;
+            const pts = el.geometry.map(pt => latLonToXZ(pt.lat, pt.lon));
+            const ids = pts.map((p, i) => el.nodes ? String(el.nodes[i]) : `${Math.round(p.x * 2)}_${Math.round(p.z * 2)}`);
+            for (let i = 0; i < pts.length - 1; i++) {
+                const p1 = pts[i], p2 = pts[i + 1];
+                if (Math.hypot(p2.x - p1.x, p2.z - p1.z) < 0.1) continue;
+                const id1 = ids[i], id2 = ids[i + 1];
+                recordNeighborPair(id1, id2);
+                if (props.bucketKey !== 'asphalt') continue;
+                nodeMaxWidth.set(id1, Math.max(nodeMaxWidth.get(id1) || 0, props.width));
+                nodeMaxWidth.set(id2, Math.max(nodeMaxWidth.get(id2) || 0, props.width));
+
+                const y1 = props.baseYOffset + (nodeElev.get(id1) || 0);
+                const y2 = props.baseYOffset + (nodeElev.get(id2) || 0);
+                const hasSlope = Math.abs(y1 - y2) > 0.15;
+                [[id1, p1, y1], [id2, p2, y2]].forEach(([nid, pt, ny]) => {
+                    const prev = nodeAsphaltMeta.get(nid);
+                    if (prev) {
+                        prev.maxW = Math.max(prev.maxW, props.width);
+                        prev.count += 1;
+                        prev.y = Math.max(prev.y, ny);
+                        prev.hasSlope = prev.hasSlope || hasSlope;
+                    } else {
+                        nodeAsphaltMeta.set(nid, { id: nid, maxW: props.width, count: 1, x: pt.x, y: ny, z: pt.z, hasSlope });
+                    }
+                });
+            }
+        }
+    });
+
+    const narrowMedianSegments = [];
+    const narrowMedianGrid = new Map();
+    const pairedMedianWaySideVotes = new Map();
+    const pairRoadSegments = [];
+    const medianRoadTypes = new Set(['primary', 'secondary', 'tertiary', 'trunk']);
+    elements.forEach((el, wayIndex) => {
+        if (el?.type !== 'way' || !el.tags || !medianRoadTypes.has(el.tags.highway) ||
+            !String(el.tags.name || '').trim() || !Array.isArray(el.geometry) || el.geometry.length < 2) return;
+        const props = getHighwayRenderProps(el);
+        if (!props || !props.isOneway) return;
+        const pts = el.geometry.map(pt => latLonToXZ(pt.lat, pt.lon));
+        const ids = Array.isArray(el.nodes) && el.nodes.length === pts.length
+            ? el.nodes.map(String)
+            : pts.map(p => `${Math.round(p.x * 2)}_${Math.round(p.z * 2)}`);
+        const reverse = props.isReverseOnly;
+        for (let i = 0; i < pts.length - 1; i++) {
+            const rawStart = pts[i], rawEnd = pts[i + 1];
+            const len = Math.hypot(rawEnd.x - rawStart.x, rawEnd.z - rawStart.z);
+            if (len < 2) continue;
+            const start = reverse ? rawEnd : rawStart;
+            const end = reverse ? rawStart : rawEnd;
+            const startId = reverse ? ids[i + 1] : ids[i];
+            const endId = reverse ? ids[i] : ids[i + 1];
+            pairRoadSegments.push({
+                order: pairRoadSegments.length,
+                key: `${String(el.id ?? wayIndex)}:${i}`,
+                wayId: String(el.id ?? wayIndex),
+                name: String(el.tags.name).trim(),
+                highway: el.tags.highway,
+                width: props.width,
+                x1: start.x, z1: start.z, id1: startId,
+                x2: end.x, z2: end.z, id2: endId,
+                y1: props.baseYOffset + (nodeElev.get(startId) || 0),
+                y2: props.baseYOffset + (nodeElev.get(endId) || 0),
+                rawX1: rawStart.x, rawZ1: rawStart.z,
+                rawX2: rawEnd.x, rawZ2: rawEnd.z
+            });
+        }
+    });
+
+    const pairGrid = new Map();
+    pairRoadSegments.forEach(segment => {
+        const pad = 11;
+        const minGX = Math.floor((Math.min(segment.x1, segment.x2) - pad) / GRID_SIZE);
+        const maxGX = Math.floor((Math.max(segment.x1, segment.x2) + pad) / GRID_SIZE);
+        const minGZ = Math.floor((Math.min(segment.z1, segment.z2) - pad) / GRID_SIZE);
+        const maxGZ = Math.floor((Math.max(segment.z1, segment.z2) + pad) / GRID_SIZE);
+        for (let gx = minGX; gx <= maxGX; gx++) {
+            for (let gz = minGZ; gz <= maxGZ; gz++) {
+                const key = `${gx}_${gz}`;
+                let cell = pairGrid.get(key);
+                if (!cell) { cell = []; pairGrid.set(key, cell); }
+                cell.push(segment);
+            }
+        }
+    });
+
+    const medianPairKeys = new Set();
+    pairRoadSegments.forEach(a => {
+        const minGX = Math.floor((Math.min(a.x1, a.x2) - 11) / GRID_SIZE);
+        const maxGX = Math.floor((Math.max(a.x1, a.x2) + 11) / GRID_SIZE);
+        const minGZ = Math.floor((Math.min(a.z1, a.z2) - 11) / GRID_SIZE);
+        const maxGZ = Math.floor((Math.max(a.z1, a.z2) + 11) / GRID_SIZE);
+        const nearby = new Set();
+        for (let gx = minGX; gx <= maxGX; gx++) {
+            for (let gz = minGZ; gz <= maxGZ; gz++) {
+                for (const candidate of pairGrid.get(`${gx}_${gz}`) || []) nearby.add(candidate);
+            }
+        }
+
+        const adx = a.x2 - a.x1, adz = a.z2 - a.z1;
+        const aLen = Math.hypot(adx, adz);
+        const ux = adx / aLen, uz = adz / aLen;
+        const rightX = -uz, rightZ = ux;
+        for (const b of nearby) {
+            if (b.order <= a.order || b.wayId === a.wayId || b.name !== a.name ||
+                !medianRoadTypes.has(b.highway)) continue;
+            const pairKey = `${a.key}|${b.key}`;
+            if (medianPairKeys.has(pairKey)) continue;
+
+            const bdx = b.x2 - b.x1, bdz = b.z2 - b.z1;
+            const bLen = Math.hypot(bdx, bdz);
+            const alignment = (ux * bdx + uz * bdz) / bLen;
+            if (alignment > -0.85) continue;
+
+            const bStartAlong = (b.x1 - a.x1) * ux + (b.z1 - a.z1) * uz;
+            const bEndAlong = (b.x2 - a.x1) * ux + (b.z2 - a.z1) * uz;
+            const overlapStart = Math.max(0, Math.min(bStartAlong, bEndAlong));
+            const overlapEnd = Math.min(aLen, Math.max(bStartAlong, bEndAlong));
+            const overlapLen = overlapEnd - overlapStart;
+            if (overlapLen < Math.max(4, Math.min(aLen, bLen) * 0.35)) continue;
+
+            const pointOnA = distance => ({
+                x: a.x1 + ux * distance,
+                z: a.z1 + uz * distance,
+                y: a.y1 + (a.y2 - a.y1) * (distance / aLen)
+            });
+            const pointOnB = distance => {
+                const t = (distance - bStartAlong) / (bEndAlong - bStartAlong);
+                return {
+                    x: b.x1 + (b.x2 - b.x1) * t,
+                    z: b.z1 + (b.z2 - b.z1) * t,
+                    y: b.y1 + (b.y2 - b.y1) * t
+                };
+            };
+            const aStart = pointOnA(overlapStart), aEnd = pointOnA(overlapEnd);
+            const bStart = pointOnB(overlapStart), bEnd = pointOnB(overlapEnd);
+            const separationStart = (bStart.x - aStart.x) * rightX + (bStart.z - aStart.z) * rightZ;
+            const separationEnd = (bEnd.x - aEnd.x) * rightX + (bEnd.z - aEnd.z) * rightZ;
+            if (separationStart * separationEnd <= 0 ||
+                Math.abs(separationStart) >= 11 || Math.abs(separationEnd) >= 11 ||
+                Math.abs(aStart.y - bStart.y) > 0.35 || Math.abs(aEnd.y - bEnd.y) > 0.35) continue;
+
+            medianPairKeys.add(pairKey);
+            const gapStart = Math.abs(separationStart) - (a.width + b.width) * 0.5;
+            const gapEnd = Math.abs(separationEnd) - (a.width + b.width) * 0.5;
+            const midStart = {
+                x: (aStart.x + bStart.x) * 0.5,
+                z: (aStart.z + bStart.z) * 0.5,
+                y: (aStart.y + bStart.y) * 0.5
+            };
+            const midEnd = {
+                x: (aEnd.x + bEnd.x) * 0.5,
+                z: (aEnd.z + bEnd.z) * 0.5,
+                y: (aEnd.y + bEnd.y) * 0.5
+            };
+            const medianAsphalt = createSlopedTaperQuadGeo(
+                midStart.x, midStart.y, midStart.z,
+                midEnd.x, midEnd.y, midEnd.z,
+                Math.max(0, gapStart) * 0.5, Math.max(0, gapEnd) * 0.5
+            );
+            if (medianAsphalt && Math.max(gapStart, gapEnd) > 0.05) roadBuckets.asphalt.push(medianAsphalt);
+
+            const medianLine = createSlopedQuadGeo(
+                midStart.x, midStart.y + RENDER_LAYERS.MARKINGS - RENDER_LAYERS.ASPHALT, midStart.z,
+                midEnd.x, midEnd.y + RENDER_LAYERS.MARKINGS - RENDER_LAYERS.ASPHALT, midEnd.z,
+                0.09, 0
+            );
+            if (medianLine) roadMarkingGeos.push(medianLine);
+
+            const corridor = {
+                x1: midStart.x, z1: midStart.z,
+                x2: midEnd.x, z2: midEnd.z,
+                halfW: Math.max(0.75, Math.max(Math.abs(separationStart), Math.abs(separationEnd)) * 0.5 + 0.6)
+            };
+            narrowMedianSegments.push(corridor);
+
+            const rawAHeadingX = (a.rawX2 - a.rawX1) / aLen;
+            const rawAHeadingZ = (a.rawZ2 - a.rawZ1) / aLen;
+            const rawBHeadingX = (b.rawX2 - b.rawX1) / bLen;
+            const rawBHeadingZ = (b.rawZ2 - b.rawZ1) / bLen;
+            const aMidX = (a.x1 + a.x2) * 0.5, aMidZ = (a.z1 + a.z2) * 0.5;
+            const bMidX = (b.x1 + b.x2) * 0.5, bMidZ = (b.z1 + b.z2) * 0.5;
+            const sideA = Math.sign((bMidX - aMidX) * -rawAHeadingZ + (bMidZ - aMidZ) * rawAHeadingX);
+            const sideB = Math.sign((aMidX - bMidX) * -rawBHeadingZ + (aMidZ - bMidZ) * rawBHeadingX);
+            [[a.wayId, sideA], [b.wayId, sideB]].forEach(([wayId, side]) => {
+                if (!side) return;
+                let votes = pairedMedianWaySideVotes.get(wayId);
+                if (!votes) { votes = { positive: 0, negative: 0 }; pairedMedianWaySideVotes.set(wayId, votes); }
+                if (side > 0) votes.positive++;
+                else votes.negative++;
+            });
+        }
+    });
+
+    const pairedMedianInnerSideByWay = new Map();
+    pairedMedianWaySideVotes.forEach((votes, wayId) => {
+        if (votes.positive !== votes.negative) {
+            pairedMedianInnerSideByWay.set(wayId, votes.positive > votes.negative ? 1 : -1);
+        }
+    });
+    narrowMedianSegments.forEach(segment => {
+        const minGX = Math.floor((Math.min(segment.x1, segment.x2) - segment.halfW) / GRID_SIZE);
+        const maxGX = Math.floor((Math.max(segment.x1, segment.x2) + segment.halfW) / GRID_SIZE);
+        const minGZ = Math.floor((Math.min(segment.z1, segment.z2) - segment.halfW) / GRID_SIZE);
+        const maxGZ = Math.floor((Math.max(segment.z1, segment.z2) + segment.halfW) / GRID_SIZE);
+        for (let gx = minGX; gx <= maxGX; gx++) {
+            for (let gz = minGZ; gz <= maxGZ; gz++) {
+                const key = `${gx}_${gz}`;
+                let cell = narrowMedianGrid.get(key);
+                if (!cell) { cell = []; narrowMedianGrid.set(key, cell); }
+                cell.push(segment);
+            }
+        }
+    });
+    const isInsideNarrowMedian = (x, z, ux, uz) => (narrowMedianGrid.get(`${Math.floor(x / GRID_SIZE)}_${Math.floor(z / GRID_SIZE)}`) || [])
+        .some(segment => {
+            const dx = segment.x2 - segment.x1, dz = segment.z2 - segment.z1;
+            const len = Math.hypot(dx, dz) || 1;
+            if (Math.abs(ux * dx / len + uz * dz / len) < 0.85) return false;
+            return distToSegment(x, z, segment).dist <= segment.halfW;
+        });
+
+    const smoothPolylineCorners = (rawPts, rawIds) => {
+        if (!rawPts || rawPts.length < 3) return { pts: rawPts, ids: rawIds };
+        const cleanPts = [rawPts[0]];
+        const cleanIds = [rawIds[0]];
+        for (let i = 1; i < rawPts.length; i++) {
+            const prev = cleanPts[cleanPts.length - 1];
+            const cur = rawPts[i];
+            if (i === rawPts.length - 1 || Math.hypot(cur.x - prev.x, cur.z - prev.z) >= 0.25) {
+                cleanPts.push(cur);
+                cleanIds.push(rawIds[i]);
+            }
+        }
+        if (cleanPts.length < 3) return { pts: cleanPts, ids: cleanIds };
+
+        const outPts = [cleanPts[0]];
+        const outIds = [cleanIds[0]];
+        const minTurn = (6 * Math.PI) / 180;
+        const maxTurn = (165 * Math.PI) / 180;
+
+        for (let i = 1; i < cleanPts.length - 1; i++) {
+            const pPrev = cleanPts[i - 1];
+            const pCurr = cleanPts[i];
+            const pNext = cleanPts[i + 1];
+            const idCurr = cleanIds[i];
+            const nSet = nodeNeighborIds.get(idCurr);
+            const degree = nSet ? nSet.size : 2;
+
+            const d1x = pCurr.x - pPrev.x, d1z = pCurr.z - pPrev.z;
+            const d2x = pNext.x - pCurr.x, d2z = pNext.z - pCurr.z;
+            const l1 = Math.hypot(d1x, d1z), l2 = Math.hypot(d2x, d2z);
+            if (degree !== 2 || l1 < 1.2 || l2 < 1.2) {
+                outPts.push(pCurr);
+                outIds.push(idCurr);
+                continue;
+            }
+            const u1x = d1x / l1, u1z = d1z / l1;
+            const u2x = d2x / l2, u2z = d2z / l2;
+            const dot = Math.max(-1, Math.min(1, u1x * u2x + u1z * u2z));
+            const turnRad = Math.acos(dot);
+            if (turnRad <= minTurn || turnRad >= maxTurn) {
+                outPts.push(pCurr);
+                outIds.push(idCurr);
+                continue;
+            }
+
+            const cut = Math.min(4.5, Math.min(l1, l2) * 0.45, Math.max(2.0, 4.5 * Math.sin(turnRad * 0.5)));
+            if (cut < 0.8) {
+                outPts.push(pCurr);
+                outIds.push(idCurr);
+                continue;
+            }
+
+            const sx = pCurr.x - u1x * cut, sz = pCurr.z - u1z * cut;
+            const ex = pCurr.x + u2x * cut, ez = pCurr.z + u2z * cut;
+            const ePrev = nodeElev.get(cleanIds[i - 1]) || 0;
+            const eCurr = nodeElev.get(idCurr) || 0;
+            const eNext = nodeElev.get(cleanIds[i + 1]) || 0;
+            const eStart = eCurr + (ePrev - eCurr) * Math.min(1, cut / l1);
+            const eEnd = eCurr + (eNext - eCurr) * Math.min(1, cut / l2);
+            const steps = turnRad > (12 * Math.PI) / 180 ? 8 : 6;
+            const midStep = Math.floor(steps / 2);
+            for (let k = 0; k <= steps; k++) {
+                const t = k / steps, it = 1 - t;
+                const bx = it * it * sx + 2 * it * t * pCurr.x + t * t * ex;
+                const bz = it * it * sz + 2 * it * t * pCurr.z + t * t * ez;
+                const be = it * it * eStart + 2 * it * t * eCurr + t * t * eEnd;
+                const bid = k === midStep ? idCurr : `${idCurr}_b${k}`;
+                if (be > 0 && !nodeElev.has(bid)) nodeElev.set(bid, be);
+                outPts.push({ x: bx, z: bz });
+                outIds.push(bid);
+            }
+        }
+        outPts.push(cleanPts[cleanPts.length - 1]);
+        outIds.push(cleanIds[cleanIds.length - 1]);
+        return { pts: outPts, ids: outIds };
+    };
+
+    const junctionBranches = new Map();
+    const registerJunctionBranch = (nodeId, toPt, widthVal, yVal) => {
+        if (!nodeId || !toPt) return;
+        const meta = nodeAsphaltMeta.get(nodeId);
+        if (!meta) return;
+        const dx = toPt.x - meta.x, dz = toPt.z - meta.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.5) return;
+        let list = junctionBranches.get(nodeId);
+        if (!list) { list = []; junctionBranches.set(nodeId, list); }
+        const ux = dx / len, uz = dz / len;
+        if (list.some(b => (b.ux * ux + b.uz * uz) > 0.992)) return;
+        list.push({ ux, uz, len, halfW: widthVal * 0.5, y: yVal, ang: Math.atan2(uz, ux) });
+    };
+    let shopCount = 0;
+    const sampleNames = [];
+    const inspectBrandPoi = (tags) => {
+        if (!tags) return null;
+        const rawLabel = String(tags.name || tags.brand || tags.operator || tags.shop || '').trim();
+        const probe = `${tags.name || ''} ${tags.brand || ''} ${tags.operator || ''}`.toLowerCase();
+        const brandHit = BRAND_SIGN_KEYWORDS.find(k => probe.includes(k));
+        if (brandHit || (tags.shop === 'supermarket') || tags.shop || tags.brand) {
+            shopCount++;
+            if (rawLabel) sampleNames.push(rawLabel);
+        }
+        if (brandHit || tags.shop === 'supermarket') {
+            const label = String(tags.name || tags.brand || tags.operator || 'Supermarkt').trim();
+            return (brandHit && !label.toLowerCase().includes(brandHit))
+                ? `${tags.brand || tags.operator || brandHit.toUpperCase()} ${label}`.trim()
+                : label;
+        }
+        return null;
+    };
+
+    const detachedHouseTypes = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'bungalow']);
+    const flatRoofTypes = new Set(['garage', 'garages', 'shed', 'carport', 'hut', 'roof', 'retail', 'supermarket', 'warehouse', 'industrial', 'commercial']);
+    elements.forEach(el => {
+        if (el.type === 'node') {
+            const tags = el.tags || {}, pos = latLonToXZ(el.lat, el.lon);
+            const poiKind = classifySensitiveTags(tags);
+            if (poiKind) {
+                sensitivePOIs.push({ x: pos.x, z: pos.z, kind: poiKind, addrStreet: tags['addr:street'] || '' });
+                const title = tags.name || poiKind, k = `${title}_${Math.round(pos.x)}_${Math.round(pos.z)}`;
+                if (!labeledPOIs.has(k)) {
+                    pendingStreetPoiLabels.push({
+                        text: `${poiKind === 'kita' ? '🧸 ' : poiKind === 'schule' ? '🏫 ' : poiKind === 'krankenhaus' ? '🏥 ' : '⛪ '}${title}`,
+                        x: pos.x,
+                        z: pos.z
+                    });
+                    labeledPOIs.add(k);
+                }
+                if (poiKind === 'kirche') addChurchTower(pos.x, pos.z, 0);
+            }
+            const lm = classifyLandmark(tags);
+            const brandLabel = inspectBrandPoi(tags);
+            if (lm && lm.kind === 'fuel') pendingGasStations.push({ x: pos.x, z: pos.z, label: lm.label, bg: lm.bg, fg: lm.fg });
+            else if (lm && lm.kind === 'transit') pendingTransit.push({ x: pos.x, z: pos.z, transitType: lm.transitType, label: lm.label });
+            else if (lm && (lm.kind === 'tuv' || lm.kind === 'mall' || lm.kind === 'market') && !brandLabel) pendingRoofSigns.push({ x: pos.x, z: pos.z, isNode: true, label: lm.label, bg: lm.bg, fg: lm.fg, border: lm.border });
+            if (brandLabel) {
+                pendingBrandFacadeSigns.push({ isNode: true, label: brandLabel, cx: pos.x, cz: pos.z });
+            }
+            if (tags.highway === 'bus_stop' || tags.public_transport === 'platform' || tags.public_transport === 'stop_position') osmBusStopNodes.push({ x: pos.x, z: pos.z });
+            if (tags.highway === 'crossing') {
+                const cv = String(tags.crossing || '').toLowerCase();
+                const hasTrafficSig = cv === 'traffic_signals' || String(tags['crossing:signals'] || '').toLowerCase() === 'yes';
+                if (!hasTrafficSig && (isRealZebraCrossingNode(tags) || cv === 'zebra' || cv === 'uncontrolled')) {
+                    crossingNodes.push({ x: pos.x, z: pos.z, isUncontrolled: cv === 'uncontrolled' });
+                }
+            }
+            if (tags.highway === 'traffic_signals' || tags.highway === 'stop' || tags.highway === 'give_way' || tags.traffic_sign) specialNodes.push(el);
+            return;
+        }
+        if (el.type !== 'way' || !el.geometry) return;
+        const tags = el.tags || {};
+        const buildingSuppressed = suppressedBuildingElements.has(el);
+        const buildingTag = buildingSuppressed ? null : (tags['building:part'] || tags.building);
+        if (el.geometry.length < 2) {
+            if (buildingTag) console.warn('[BUILDING_POLYGON_INVALID]', el.id, 'insufficient points');
+            return;
+        }
+
+        const wayPoi = classifySensitiveTags(tags);
+        const wayLm = classifyLandmark(tags);
+        const wayPts = el.geometry.map(pt => latLonToXZ(pt.lat, pt.lon));
+        const midPt = wayPts.reduce((acc, p) => ({ x: acc.x + p.x / wayPts.length, z: acc.z + p.z / wayPts.length }), { x: 0, z: 0 });
+        const defaultLevels = (wayLm && (wayLm.kind === 'market' || wayLm.kind === 'tuv')) ? 2 : 4;
+        const bType = String(buildingTag || 'yes').toLowerCase();
+        const buildingPts = wayPts.slice();
+        if (buildingPts.length > 3 && Math.hypot(
+            buildingPts[0].x - buildingPts[buildingPts.length - 1].x,
+            buildingPts[0].z - buildingPts[buildingPts.length - 1].z
+        ) < 0.1) buildingPts.pop();
+        let twiceArea = 0;
+        if (buildingTag && buildingPts.length >= 3) {
+            for (let i = 0; i < buildingPts.length; i++) {
+                const a = buildingPts[i], b = buildingPts[(i + 1) % buildingPts.length];
+                twiceArea += a.x * b.z - b.x * a.z;
+            }
+        }
+        const areaM2 = Math.abs(twiceArea) * 0.5;
+        const hasValidBuildingFootprint = buildingPts.length >= 3 &&
+            buildingPts.every(pt => Number.isFinite(pt.x) && Number.isFinite(pt.z)) &&
+            areaM2 > 1e-4;
+        if (buildingTag && !hasValidBuildingFootprint) {
+            console.warn('[BUILDING_POLYGON_INVALID]', el.id, 'degenerate footprint');
+        }
+        let levels = defaultLevels;
+        let wallH = defaultLevels * 3.2;
+        if (buildingTag) {
+            const taggedHeight = Number.parseFloat(tags.height);
+            const taggedLevels = Number.parseFloat(tags['building:levels']);
+            if (Number.isFinite(taggedHeight) && taggedHeight >= 2.2) {
+                wallH = taggedHeight;
+                levels = Math.max(1, Math.round(wallH / 3.2));
+            } else if (Number.isFinite(taggedLevels) && taggedLevels > 0) {
+                levels = taggedLevels;
+                wallH = levels * 3.2;
+            } else if (['garage', 'garages', 'shed', 'carport', 'hut', 'roof'].includes(bType)) {
+                levels = 1;
+                wallH = 2.8;
+            } else if (bType === 'bungalow') {
+                levels = 1;
+                wallH = 3.2;
+            } else if (['house', 'detached', 'semidetached_house', 'terrace'].includes(bType)) {
+                levels = ['semidetached_house', 'terrace'].includes(bType) ? 2 : 1.5;
+                wallH = levels === 2 ? 6.0 : 4.8;
+            } else if (['retail', 'supermarket', 'warehouse', 'industrial', 'commercial'].includes(bType)) {
+                levels = 2;
+                wallH = 5.5;
+            } else if (['apartments', 'residential', 'dormitory'].includes(bType)) {
+                levels = bType === 'dormitory' ? 4 : 3;
+                wallH = levels === 4 ? 13.5 : 10.5;
+            } else if (bType === 'yes') {
+                if (areaM2 < 45) {
+                    levels = 1;
+                    wallH = 2.8;
+                } else if (areaM2 <= 170) {
+                    levels = 1.5;
+                    wallH = 5.2;
+                } else if (areaM2 <= 500) {
+                    levels = 3;
+                    wallH = 11.0;
+                } else {
+                    levels = 3;
+                    wallH = 9.5;
+                }
+            } else if (['church', 'cathedral', 'mosque', 'temple'].includes(bType)) {
+                levels = 4;
+                wallH = 13;
+            } else if (['school', 'university', 'college', 'hospital', 'office', 'hotel', 'civic', 'government'].includes(bType)) {
+                levels = 3;
+                wallH = 9.5;
+            } else {
+                levels = 2;
+                wallH = 6.4;
+            }
+        }
+        const isDetachedHouse = detachedHouseTypes.has(bType) ||
+            (bType === 'yes' && areaM2 >= 45 && areaM2 <= 170);
+        const isFlatRoof = flatRoofTypes.has(bType) || (bType === 'yes' && areaM2 > 170) ||
+            ['supermarket', 'warehouse', 'industrial', 'commercial'].includes(String(tags.shop || '').toLowerCase()) ||
+            Boolean(wayLm && wayLm.kind === 'market');
+
+        const isFuelWay = wayLm && wayLm.kind === 'fuel';
+        if (isFuelWay) {
+            pendingGasStations.push({ x: midPt.x, z: midPt.z, label: wayLm.label, bg: wayLm.bg, fg: wayLm.fg });
+        }
+
+        if (wayPoi) {
+            sensitivePOIs.push({ x: midPt.x, z: midPt.z, kind: wayPoi, addrStreet: (el.tags && el.tags['addr:street']) || '' });
+            const title = (el.tags && el.tags.name) || wayPoi, pk = `${title}_${Math.round(midPt.x)}_${Math.round(midPt.z)}`;
+            if (!labeledPOIs.has(pk)) {
+                pendingStreetPoiLabels.push({
+                    text: `${wayPoi === 'kita' ? '🧸 ' : wayPoi === 'schule' ? '🏫 ' : wayPoi === 'krankenhaus' ? '🏥 ' : '⛪ '}${title}`,
+                    x: midPt.x,
+                    z: midPt.z
+                });
+                labeledPOIs.add(pk);
+            }
+            if (wayPoi === 'kirche') addChurchTower(midPt.x, midPt.z, levels * 3.5);
+        }
+
+        const wayBrandLabel = inspectBrandPoi(el.tags);
+        let bHeight = 8;
+        if (!isFuelWay && buildingTag && hasValidBuildingFootprint && !ignoredBuildingTypes.has(String(buildingTag).toLowerCase())) {
+            const shape = new THREE.Shape();
+            buildingPts.forEach((pos, idx) => {
+                if (idx === 0) shape.moveTo(pos.x, -pos.z); else shape.lineTo(pos.x, -pos.z);
+            });
+            shape.closePath();
+            if (Array.isArray(el.holes)) {
+                el.holes.forEach(ring => {
+                    if (!Array.isArray(ring) || ring.length < 3) return;
+                    const holePts = ring.map(pt => latLonToXZ(pt.lat, pt.lon));
+                    if (holePts.length > 3 && Math.hypot(
+                        holePts[0].x - holePts[holePts.length - 1].x,
+                        holePts[0].z - holePts[holePts.length - 1].z
+                    ) < 0.1) holePts.pop();
+                    if (holePts.length < 3) return;
+                    const hole = new THREE.Path();
+                    holePts.forEach((pos, idx) => {
+                        if (idx === 0) hole.moveTo(pos.x, -pos.z); else hole.lineTo(pos.x, -pos.z);
+                    });
+                    hole.closePath();
+                    shape.holes.push(hole);
+                });
+            }
+            const pIdx = Math.abs(el.id) % hamburgPalettes.length;
+            const isPitchedRoof = isDetachedHouse && !isFlatRoof;
+            bHeight = wallH || 8;
+            const bTag = bType;
+            const shopTag = String(el.tags.shop || '').toLowerCase();
+            const amTag = String(el.tags.amenity || '').toLowerCase();
+            const h = Math.abs((Number(el.id) || Math.round(midPt.x * 13 + midPt.z * 7)) * 37) % 100;
+            const hasAnyTag = (arr) => arr.some(t => bTag === t || shopTag === t || amTag === t);
+            const isRetailB = hasAnyTag(['retail', 'commercial', 'supermarket', 'mall', 'department_store']) || !!(wayLm && (wayLm.kind === 'mall' || wayLm.kind === 'market'));
+            const isPublicB = hasAnyTag(['school', 'kindergarten', 'university', 'college', 'hospital', 'clinic', 'public', 'civic', 'government', 'townhall', 'police', 'fire_station']) || !!(wayPoi && (wayPoi === 'schule' || wayPoi === 'kita' || wayPoi === 'krankenhaus'));
+            const isOfficeB = hasAnyTag(['office', 'industrial', 'warehouse']) || !!(wayLm && wayLm.kind === 'tuv');
+
+            let bKind;
+            if (isRetailB) {
+                bKind = h < 85 ? 'retail' : (h < 95 ? 'office' : 'brick_res');
+            } else if (isPublicB) {
+                bKind = h < 60 ? 'plaster_res' : (h < 90 ? 'office' : 'brick_res');
+            } else if (isOfficeB) {
+                bKind = h < 80 ? 'office' : (h < 95 ? 'plaster_res' : 'brick_res');
+            } else {
+                bKind = h < 80 ? 'brick_res' : 'plaster_res';
+            }
+
+            const wg = new THREE.ExtrudeGeometry(shape, { depth: wallH, bevelEnabled: false });
+            wg.rotateX(-Math.PI / 2);
+            wg.computeBoundingBox();
+            const wgMinY = wg.boundingBox ? wg.boundingBox.min.y : 0;
+            if (wgMinY !== RENDER_LAYERS.GROUND) wg.translate(0, RENDER_LAYERS.GROUND - wgMinY, 0);
+            if (wg.attributes.uv) {
+                const uvArr = wg.attributes.uv.array;
+                for (let uvi = 1; uvi < uvArr.length; uvi += 2) {
+                    uvArr[uvi] -= 0.55;
+                }
+                wg.attributes.uv.needsUpdate = true;
+            }
+            let rg, roofTopY = wallH + 0.25, roofRise = 0;
+            if (isPitchedRoof) {
+                let longestDx = 1, longestDz = 0, longestEdgeLen = 0;
+                for (let i = 0; i < buildingPts.length; i++) {
+                    const a = buildingPts[i], b = buildingPts[(i + 1) % buildingPts.length];
+                    const dx = b.x - a.x, dz = b.z - a.z;
+                    const len = Math.hypot(dx, dz);
+                    if (len > longestEdgeLen) {
+                        longestDx = dx / len;
+                        longestDz = dz / len;
+                        longestEdgeLen = len;
+                    }
+                }
+                let angle = Math.atan2(longestDz, longestDx);
+                const projectFootprint = () => {
+                    const cosA = Math.cos(angle), sinA = Math.sin(angle);
+                    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+                    buildingPts.forEach(pt => {
+                        const u = pt.x * cosA + pt.z * sinA;
+                        const v = -pt.x * sinA + pt.z * cosA;
+                        minU = Math.min(minU, u);
+                        maxU = Math.max(maxU, u);
+                        minV = Math.min(minV, v);
+                        maxV = Math.max(maxV, v);
+                    });
+                    return { minU, maxU, minV, maxV };
+                };
+                let bounds = projectFootprint();
+                if (bounds.maxU - bounds.minU < bounds.maxV - bounds.minV) {
+                    angle += Math.PI / 2;
+                    bounds = projectFootprint();
+                }
+                const lenU = bounds.maxU - bounds.minU;
+                const lenV = bounds.maxV - bounds.minV;
+                const centerU = (bounds.minU + bounds.maxU) * 0.5;
+                const centerV = (bounds.minV + bounds.maxV) * 0.5;
+                const cosA = Math.cos(angle), sinA = Math.sin(angle);
+                const cx = centerU * cosA - centerV * sinA;
+                const cz = centerU * sinA + centerV * cosA;
+                const eave = 0.125;
+                const minU = -lenU * 0.5 - eave, maxU = lenU * 0.5 + eave;
+                const minV = -lenV * 0.5 - eave, maxV = lenV * 0.5 + eave;
+                roofRise = Math.max(1.8, Math.min(2.8, lenV * 0.35));
+                const positions = [];
+                const addTriangle = (a, b, c, faceUp = false) => {
+                    if (faceUp) {
+                        const normalY = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+                        if (normalY < 0) [b, c] = [c, b];
+                    }
+                    positions.push(...a, ...b, ...c);
+                };
+                const addQuad = (a, b, c, d) => {
+                    addTriangle(a, b, c, true);
+                    addTriangle(a, c, d, true);
+                };
+                const ridgeV = 0;
+                addQuad(
+                    [minU, wallH, minV], [minU, wallH + roofRise, ridgeV],
+                    [maxU, wallH + roofRise, ridgeV], [maxU, wallH, minV]
+                );
+                addQuad(
+                    [minU, wallH, maxV], [minU, wallH + roofRise, ridgeV],
+                    [maxU, wallH + roofRise, ridgeV], [maxU, wallH, maxV]
+                );
+                addTriangle([minU, wallH, minV], [minU, wallH, maxV], [minU, wallH + roofRise, ridgeV]);
+                addTriangle([maxU, wallH, minV], [maxU, wallH + roofRise, ridgeV], [maxU, wallH, maxV]);
+                rg = new THREE.BufferGeometry();
+                rg.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+                rg.rotateY(-angle);
+                rg.translate(cx, 0, cz);
+                rg.computeVertexNormals();
+                rg.computeBoundingBox();
+                roofTopY = wallH + roofRise;
+            } else {
+                rg = new THREE.ExtrudeGeometry(shape, { depth: 0.25, bevelEnabled: false });
+                rg.rotateX(-Math.PI / 2);
+                rg.translate(0, wallH, 0);
+                rg.computeBoundingBox();
+                roofTopY = rg.boundingBox ? rg.boundingBox.max.y : (wallH + 0.25);
+            }
+            const buildingRecord = buildingGridRecordsByElement.get(el);
+            if (buildingRecord) buildingRecord.roofTopY = roofTopY;
+
+            if (useBuildingDetail) {
+                detailWallBuckets[bKind].push(wg);
+                detailRoofBuckets[bKind].push(rg);
+                roofEntries.push({ x: midPt.x, z: midPt.z, height: bHeight + roofRise, roofTopY, kind: bKind });
+            } else {
+                if (wayLm && (wayLm.kind === 'mall' || wayLm.kind === 'market' || wayLm.kind === 'tuv')) {
+                    mallWallGeos.push(wg);
+                } else if (wayPoi && (wayPoi === 'schule' || wayPoi === 'kita' || wayPoi === 'krankenhaus')) {
+                    schoolWallGeos.push(wg);
+                } else {
+                    wallBuckets[pIdx].push(wg);
+                }
+                roofBuckets[pIdx].push(rg);
+            }
+
+            if (wayLm && (wayLm.kind === 'mall' || wayLm.kind === 'market' || wayLm.kind === 'tuv') && !wayBrandLabel) {
+                pendingRoofSigns.push({ x: midPt.x, z: midPt.z, wayPts, wallH, label: wayLm.label, bg: wayLm.bg, fg: wayLm.fg, border: wayLm.border });
+            } else if (wayPoi && (wayPoi === 'schule' || wayPoi === 'kita' || wayPoi === 'krankenhaus')) {
+                pendingRoofSigns.push({ x: midPt.x, z: midPt.z, wayPts, wallH, label: (el.tags.name || wayPoi.toUpperCase()), bg: wayPoi === 'krankenhaus' ? '#dc2626' : '#0369a1', fg: '#ffffff', border: '#ffffff' });
+            }
+        }
+        if (wayBrandLabel && !buildingSuppressed) {
+            pendingBrandFacadeSigns.push({ isNode: false, label: wayBrandLabel, cx: midPt.x, cz: midPt.z, bHeight, pts: wayPts });
+        }
+
+        if (el.tags && (el.tags.highway || el.tags.cycleway || el.tags.bicycle === 'designated')) {
+            const props = getHighwayRenderProps(el);
+            if (!props) return;
+            const { type, isForwardOnly, isReverseOnly, isOneway, width, bucketKey, baseYOffset, fwdLaneInfo, bwdLaneInfo, fwdCount, bwdCount, totalLanes, hasAuxRightLane } = props;
+            const streetName = el.tags.name || "";
+            const laneTransitionNodes = splitLaneNodesByRoad.get(splitRoadKey(type, streetName));
+            const isRoundaboutWay = el.tags.junction === 'roundabout';
+            const isBuildingPassage = el.tags.tunnel === 'building_passage' || el.tags.indoor === 'yes';
+            const isDrivable = drivableTypes.includes(type) && !isBuildingPassage;
+
+            const cwTag = String(el.tags.cycleway || '').toLowerCase();
+            const cwBoth = String(el.tags['cycleway:both'] || '').toLowerCase();
+            const cwRight = String(el.tags['cycleway:right'] || '').toLowerCase();
+            const cwLeft = String(el.tags['cycleway:left'] || '').toLowerCase();
+            const isDrawCw = v => ['lane', 'track', 'opposite_lane', 'opposite_track'].includes(v);
+            let drawCycleRight = bucketKey === 'asphalt' && (isDrawCw(cwRight) || isDrawCw(cwBoth) || (isDrawCw(cwTag) && !isReverseOnly));
+            let drawCycleLeft = bucketKey === 'asphalt' && (isDrawCw(cwLeft) || isDrawCw(cwBoth) || (isDrawCw(cwTag) && (!isOneway || isReverseOnly)));
+            const pairedInnerSide = pairedMedianInnerSideByWay.get(String(el.id));
+            if (pairedInnerSide > 0) drawCycleRight = false;
+            else if (pairedInnerSide < 0) drawCycleLeft = false;
+
+            const zStr = `${el.tags['zone:maxspeed'] || ''} ${el.tags['maxspeed:type'] || ''} ${el.tags['source:maxspeed'] || ''}`.toLowerCase();
+            const isZone = zStr.includes('zone30') || zStr.includes('zone:30') || zStr.includes('de:zone30');
+            const rawSpeed = String(el.tags.maxspeed || '').trim().toLowerCase();
+            let limit = rawSpeed === 'none' ? 130 : parseInt(rawSpeed);
+            if (isNaN(limit)) {
+                if (type === 'motorway') limit = 130;
+                else if (type === 'motorway_link' || type === 'trunk' || type === 'trunk_link') limit = 80;
+                else if (type === 'living_street') limit = 10;
+                else if (isZone || ['residential', 'service'].includes(type)) limit = 30;
+                else limit = 50;
+            }
+
+            const rawLayer = parseInt(el.tags.layer);
+            const layer = isNaN(rawLayer) ? 0 : rawLayer;
+            const isBridge = Boolean(el.tags.bridge && el.tags.bridge !== 'no') || layer > 0;
+
+            const rawPts = el.geometry.map(pt => latLonToXZ(pt.lat, pt.lon));
+            const rawIds = rawPts.map((p, i) => el.nodes ? String(el.nodes[i]) : `${Math.round(p.x * 2)}_${Math.round(p.z * 2)}`);
+            const smoothedWay = (bucketKey === 'asphalt' || bucketKey === 'cycleway')
+                ? smoothPolylineCorners(rawPts, rawIds)
+                : { pts: rawPts, ids: rawIds };
+            const pts = smoothedWay.pts;
+            const ids = smoothedWay.ids;
+            if (bucketKey === 'walkway' && pts.length >= 1) {
+                const mp = pts[Math.floor(pts.length / 2)];
+                footwayPts.push({ x: mp.x, z: mp.z });
+            } else if ((bucketKey === 'cycleway' || drawCycleRight || drawCycleLeft || (el.tags && (el.tags.cycleway || el.tags['cycleway:right'] || el.tags['cycleway:left'] || el.tags['cycleway:both']))) && pts.length >= 1) {
+                const mp = pts[Math.floor(pts.length / 2)];
+                cyclewayPts.push({ x: mp.x, z: mp.z });
+            }
+
+            if (streetName && isDrivable && !labeledStreets.has(streetName)) {
+                const midIdx = Math.floor(pts.length / 2);
+                const mid = pts[midIdx];
+                const midY = baseYOffset + (nodeElev.get(ids[midIdx]) || 0);
+                createStreetLabel(streetName, mid.x, mid.z, false, midY);
+                labeledStreets.add(streetName);
+            }
+
+            const isMajorRoad = mainRoadTypes.includes(type);
+            if (bucketKey === 'cycleway' && pts.length >= 2) {
+                const cycElevs = ids.map(id => nodeElev.get(id) || 0);
+                pendingCyclewayPaths.push({ pts, elevs: cycElevs, halfW: width * 0.5, latOff: 0, wayId: el.id, addEndCaps: true, isSeparateCycleway: true });
+            } else if (bucketKey === 'asphalt' && (drawCycleRight || drawCycleLeft) && pts.length >= 2) {
+                const laneElevs = ids.map(id => nodeElev.get(id) || 0);
+                if (drawCycleRight) {
+                    const rOff = width * 0.5 + 0.6;
+                    pendingCyclewayPaths.push({ pts, elevs: laneElevs, halfW: 0.55, latOff: rOff, wayId: el.id });
+                }
+                if (drawCycleLeft) {
+                    const lOff = -(width * 0.5 + 0.6);
+                    pendingCyclewayPaths.push({ pts, elevs: laneElevs, halfW: 0.55, latOff: lOff, wayId: el.id });
+                }
+            }
+
+            for (let i = 0; i < pts.length - 1; i++) {
+                const p1 = pts[i], p2 = pts[i + 1];
+                const dx = p2.x - p1.x, dz = p2.z - p1.z, len = Math.hypot(dx, dz);
+                if (len < 0.1) continue;
+
+                const id1 = ids[i], id2 = ids[i + 1];
+                const e1 = nodeElev.get(id1) || 0, e2 = nodeElev.get(id2) || 0;
+                const y1 = baseYOffset + e1, y2 = baseYOffset + e2;
+                const yMid = (y1 + y2) * 0.5;
+                const isSlopedOrElevated = (e1 > 0.05 || e2 > 0.05);
+
+                const segAngle = Math.atan2(dx, dz);
+                const midSegX = (p1.x + p2.x) * 0.5, midSegZ = (p1.z + p2.z) * 0.5;
+
+                if (bucketKey === 'asphalt') {
+                    registerJunctionBranch(id1, p2, width, y1);
+                    registerJunctionBranch(id2, p1, width, y2);
+                    const halfBase = width * 0.5;
+                    const hw1 = Math.min(width * 1.45, nodeMaxWidth.get(id1) || width) / 2;
+                    const hw2 = Math.min(width * 1.45, nodeMaxWidth.get(id2) || width) / 2;
+                    const pushSmoothWidthTransition = (ax, ay, az, bx, by, bz, startHW, endHW, steps = 8) => {
+                        for (let s = 0; s < steps; s++) {
+                            const u0 = s / steps, u1 = (s + 1) / steps;
+                            const s0 = u0 * u0 * (3 - 2 * u0);
+                            const s1 = u1 * u1 * (3 - 2 * u1);
+                            const seg = createSlopedTaperQuadGeo(
+                                ax + (bx - ax) * u0, ay + (by - ay) * u0, az + (bz - az) * u0,
+                                ax + (bx - ax) * u1, ay + (by - ay) * u1, az + (bz - az) * u1,
+                                startHW + (endHW - startHW) * s0,
+                                startHW + (endHW - startHW) * s1
+                            );
+                            if (seg) roadBuckets.asphalt.push(seg);
+                        }
+                    };
+                    if (Math.abs(hw1 - hw2) > 0.15) {
+                        if (len > 18) {
+                            const taperDist = 18;
+                            if (Math.abs(hw1 - halfBase) > 0.15 && Math.abs(hw2 - halfBase) <= 0.15) {
+                                const t = taperDist / len;
+                                const mx = p1.x + dx * t, mz = p1.z + dz * t, my = y1 + (y2 - y1) * t;
+                                pushSmoothWidthTransition(p1.x, y1, p1.z, mx, my, mz, hw1, halfBase);
+                                const g2 = createSlopedQuadGeo(mx, my, mz, p2.x, y2, p2.z, halfBase, 0);
+                                if (g2) roadBuckets.asphalt.push(g2);
+                            } else if (Math.abs(hw2 - halfBase) > 0.15 && Math.abs(hw1 - halfBase) <= 0.15) {
+                                const t = (len - taperDist) / len;
+                                const mx = p1.x + dx * t, mz = p1.z + dz * t, my = y1 + (y2 - y1) * t;
+                                const g1 = createSlopedQuadGeo(p1.x, y1, p1.z, mx, my, mz, halfBase, 0);
+                                if (g1) roadBuckets.asphalt.push(g1);
+                                pushSmoothWidthTransition(mx, my, mz, p2.x, y2, p2.z, halfBase, hw2);
+                            } else {
+                                const t1 = Math.min(taperDist, len * 0.45) / len;
+                                const t2 = Math.max(1 - taperDist / len, 0.55);
+                                const m1x = p1.x + dx * t1, m1z = p1.z + dz * t1, m1y = y1 + (y2 - y1) * t1;
+                                const m2x = p1.x + dx * t2, m2z = p1.z + dz * t2, m2y = y1 + (y2 - y1) * t2;
+                                pushSmoothWidthTransition(p1.x, y1, p1.z, m1x, m1y, m1z, hw1, halfBase);
+                                const g2 = createSlopedQuadGeo(m1x, m1y, m1z, m2x, m2y, m2z, halfBase, 0);
+                                if (g2) roadBuckets.asphalt.push(g2);
+                                pushSmoothWidthTransition(m2x, m2y, m2z, p2.x, y2, p2.z, halfBase, hw2);
+                            }
+                        } else {
+                            pushSmoothWidthTransition(p1.x, y1, p1.z, p2.x, y2, p2.z, hw1, hw2);
+                        }
+                    } else {
+                        const rg = createSlopedQuadGeo(p1.x, y1, p1.z, p2.x, y2, p2.z, halfBase, 0);
+                        if (rg) roadBuckets.asphalt.push(rg);
+                    }
+                } else if (bucketKey !== 'cycleway') {
+                    const rg = createSlopedQuadGeo(p1.x, y1, p1.z, p2.x, y2, p2.z, width * 0.5, 0);
+                    if (rg) roadBuckets[bucketKey].push(rg);
+                    if (!isSlopedOrElevated) {
+                        const jg = new THREE.CircleGeometry(width / 2, 8);
+                        jg.rotateX(-Math.PI / 2); jg.translate(p1.x, y1, p1.z);
+                        roadBuckets[bucketKey].push(jg);
+                    }
+                }
+
+                if (hasAuxRightLane && bucketKey === 'asphalt') {
+                    const auxLane = createSlopedQuadGeo(p1.x, y1, p1.z, p2.x, y2, p2.z, 1.6, (width * 0.5) + 1.6);
+                    if (auxLane) roadBuckets.asphalt.push(auxLane);
+
+                    const markOffset = RENDER_LAYERS.MARKINGS - RENDER_LAYERS.ASPHALT;
+                    for (let d = 0; d + 3.0 <= len; d += 6.0) {
+                        const t0 = d / len, t1 = (d + 3.0) / len;
+                        const separator = createSlopedQuadGeo(
+                            p1.x + dx * t0, y1 + (y2 - y1) * t0 + markOffset, p1.z + dz * t0,
+                            p1.x + dx * t1, y1 + (y2 - y1) * t1 + markOffset, p1.z + dz * t1,
+                            0.14, width * 0.5
+                        );
+                        if (separator) roadMarkingGeos.push(separator);
+                    }
+                    const outerLine = createSlopedQuadGeo(
+                        p1.x, y1 + markOffset, p1.z,
+                        p2.x, y2 + markOffset, p2.z,
+                        0.07, (width * 0.5) + 3.2
+                    );
+                    if (outerLine) roadMarkingGeos.push(outerLine);
+                }
+
+                if (isDrivable && (isBridge || e1 > 0.8 || e2 > 0.8)) {
+                    const rightX = -dz / len, rightZ = dx / len;
+                    const edgeOff = width * 0.5 + 0.25;
+                    const slabThick = 0.6;
+                    const railH = 0.90;
+                    bridgeBarrierCandidates.push({
+                        x1: p1.x, z1: p1.z, y1, id1,
+                        x2: p2.x, z2: p2.z, y2, id2,
+                        edgeOff, slabThick, railH, wayId: el.id, name: streetName,
+                        isLowBridge: isBridge && e1 <= 0.05 && e2 <= 0.05,
+                        highway: type, width, totalLanes, isOneway,
+                        hasCycleRight: drawCycleRight, hasCycleLeft: drawCycleLeft
+                    });
+                    const deckTop = createSlopedQuadGeo(
+                        p1.x, y1 - 0.15, p1.z,
+                        p2.x, y2 - 0.15, p2.z,
+                        Math.max(0.1, width * 0.5 - 0.2), 0
+                    );
+                    if (deckTop) bridgeConcreteGeos.push(deckTop);
+                }
+                if (isDrivable && (isBridge || e1 > 0.12 || e2 > 0.12)) {
+                    const cycExtra = (drawCycleRight || drawCycleLeft) ? 1.45 : 0;
+                    elevatedBridgeFootprints.push({
+                        x1: p1.x, z1: p1.z, x2: p2.x, z2: p2.z,
+                        outerHalfW: width * 0.5 + cycExtra + 0.55
+                    });
+                }
+
+                if (isDrivable && isMajorRoad && len >= 4.0) {
+                    const dirX = dx / len, dirZ = dz / len;
+                    const my1 = RENDER_LAYERS.MARKINGS + e1, my2 = RENDER_LAYERS.MARKINGS + e2;
+                    const addDashedLaneDivider = (latOff, dashLength = 2.8, stride = 6.0, halfWidth = 0.07, trimNearSplit = true) => {
+                        const trimStart = trimNearSplit && laneTransitionNodes?.has(id1) ? 12 : 0;
+                        const trimEnd = trimNearSplit && laneTransitionNodes?.has(id2) ? 12 : 0;
+                        const startDist = Math.max(1.5, trimStart);
+                        const endDist = len - trimEnd;
+                        for (let d = startDist; d + dashLength <= endDist; d += stride) {
+                            const t0 = d / len, t1 = (d + dashLength) / len;
+                            const dash = createSlopedQuadGeo(
+                                p1.x + dirX * d, my1 + (my2 - my1) * t0, p1.z + dirZ * d,
+                                p1.x + dirX * (d + dashLength), my1 + (my2 - my1) * t1, p1.z + dirZ * (d + dashLength),
+                                halfWidth, latOff
+                            );
+                            if (dash) roadMarkingGeos.push(dash);
+                        }
+                    };
+                    if (!isOneway && width >= 7.0) {
+                        if (width >= 10.5) {
+                            const cl = createSlopedQuadGeo(p1.x, my1, p1.z, p2.x, my2, p2.z, 0.09, 0);
+                            if (cl) roadMarkingGeos.push(cl);
+                        } else {
+                            addDashedLaneDivider(0, 2.8, 6.0, 0.07, false);
+                        }
+                        if (totalLanes >= 4) {
+                            const laneW = width / totalLanes;
+                            const fwdOwnLanes = fwdCount || Math.ceil(totalLanes / 2);
+                            const bwdOwnLanes = bwdCount || (totalLanes - fwdOwnLanes);
+                            for (let lane = 1; lane < fwdOwnLanes; lane++) {
+                                addDashedLaneDivider(laneW * lane);
+                            }
+                            for (let lane = 1; lane < bwdOwnLanes; lane++) {
+                                addDashedLaneDivider(-laneW * lane);
+                            }
+                        }
+                    } else if (isOneway && totalLanes >= 2 && width >= 6.5) {
+                        const laneW = width / totalLanes;
+                        for (let l = 1; l < totalLanes; l++) {
+                            const latOff = -width * 0.5 + laneW * l;
+                            addDashedLaneDivider(latOff, 3.0, 7.0, 0.065);
+                        }
+                    }
+                }
+
+                if (isDrivable) {
+                    if (type === 'service' && isInsideAnyBuilding(midSegX, midSegZ, 0.8)) continue;
+
+                    const legalSegAngle = isReverseOnly ? segAngle + Math.PI : segAngle;
+                    addSegmentToGrid({ x1: p1.x, z1: p1.z, x2: p2.x, z2: p2.z, y1, y2, halfW: width / 2, name: streetName, highway: type, isOneway, heading: legalSegAngle, isBridge: isBridge || e1 > 1.0 || e2 > 1.0, wayId: el.id });
+
+                    if (!isSlopedOrElevated && limit >= 50 && limit <= 60 && len > 36 && pendingBaustelles.length < 3 && (el.id % 7 === 0)) {
+                        pendingBaustelles.push({ x1: p1.x, z1: p1.z, x2: p2.x, z2: p2.z, midX: midSegX, midZ: midSegZ, legalSegAngle, halfW: width / 2 });
+                    }
+                    if (!isSlopedOrElevated && ['primary', 'secondary', 'tertiary'].includes(type) && len > 28 && fallbackBusCandidates.length < 6 && (el.id % 5 === 0)) {
+                        fallbackBusCandidates.push({ x: midSegX, z: midSegZ, heading: legalSegAngle, halfW: width / 2 });
+                    }
+
+                    const n1 = getOrCreateNode(id1, p1.x, p1.z), n2 = getOrCreateNode(id2, p2.x, p2.z);
+                    n1.allWays.add(type); n2.allWays.add(type);
+                    if (isRoundaboutWay) {
+                        if (!n1.isRoundabout) { n1.isRoundabout = true; window.roundaboutNodes.push(n1); }
+                        if (!n2.isRoundabout) { n2.isRoundabout = true; window.roundaboutNodes.push(n2); }
+                    }
+                    const hasSolidCenterLine = !isOneway && width >= 10.5;
+                    const fwdOwnLanes = isOneway ? Math.max(1, totalLanes) : Math.max(1, fwdCount || (totalLanes >= 4 ? Math.floor(totalLanes / 2) : 1));
+                    const bwdOwnLanes = isOneway ? Math.max(1, totalLanes) : Math.max(1, bwdCount || (totalLanes >= 4 ? Math.floor(totalLanes / 2) : 1));
+                    const baseEdge = { len, name: streetName, highway: type, maxspeed: limit, isZone, isOneway, isTrueEinbahn: false, isRoundabout: isRoundaboutWay, isBridge: isBridge || e1 > 0.8 || e2 > 0.8, width, yOffset: yMid, totalLanes, hasSolidCenterLine, hasAuxRightLane };
+
+                    if (!isReverseOnly) {
+                        n1.neighbors.push({ to: id2, ...baseEdge, y1, y2, ownLanes: fwdOwnLanes, turnMovements: fwdLaneInfo.hasTurnData ? fwdLaneInfo.movements : null, isWayEnd: i === pts.length - 2 });
+                        n2.incoming.push({ from: id1, x: p1.x, z: p1.z, highway: type });
+                    }
+                    if (!isForwardOnly) {
+                        n2.neighbors.push({ to: id1, ...baseEdge, y1: y2, y2: y1, ownLanes: bwdOwnLanes, turnMovements: bwdLaneInfo.hasTurnData ? bwdLaneInfo.movements : null, isWayEnd: i === 0 });
+                        n1.incoming.push({ from: id2, x: p2.x, z: p2.z, highway: type });
+                    }
+                    if (isOneway) {
+                        const a = isReverseOnly ? p2 : p1, b = isReverseOnly ? p1 : p2;
+                        const lh = Math.atan2(b.x - a.x, b.z - a.z);
+                        onewayEdges.push({ name: streetName || `Way#${el.id}`, fromId: isReverseOnly ? id2 : id1, toId: isReverseOnly ? id1 : id2, x1: a.x, z1: a.z, x2: b.x, z2: b.z, legalHeading: lh, forbiddenHeading: normalizeAngle(lh + Math.PI) });
+                    }
+                }
+            }
+        }
+    });
+    pendingStreetPoiLabels.forEach(label => {
+        const roofTopY = getBuildingRoofTopY(label.x, label.z, 2);
+        const worldY = roofTopY === null ? null : roofTopY + 4.2 * 0.5 + 1.2;
+        createStreetLabel(label.text, label.x, label.z, true, 0, worldY);
+    });
+    // Paralel ayrı highway=cycleway yollarını köprü/rampa kotuna yükselt
+    (function elevateParallelCycleways() {
+        const elevatedSegs = drivableSegments.filter(seg =>
+            seg.isBridge ||
+            ((seg.y1 ?? RENDER_LAYERS.ASPHALT) - RENDER_LAYERS.ASPHALT) > 0.05 ||
+            ((seg.y2 ?? RENDER_LAYERS.ASPHALT) - RENDER_LAYERS.ASPHALT) > 0.05
+        );
+        if (elevatedSegs.length === 0) return;
+
+        for (let pIdx = 0; pIdx < pendingCyclewayPaths.length; pIdx++) {
+            const cw = pendingCyclewayPaths[pIdx];
+            if (!cw.isSeparateCycleway || !cw.pts || cw.pts.length < 2) continue;
+
+            for (let i = 0; i < cw.pts.length; i++) {
+                const p = cw.pts[i];
+                const prev = cw.pts[Math.max(0, i - 1)];
+                const next = cw.pts[Math.min(cw.pts.length - 1, i + 1)];
+                const tx = next.x - prev.x, tz = next.z - prev.z;
+                const tLen = Math.hypot(tx, tz);
+                if (tLen < 0.05) continue;
+                const ux = tx / tLen, uz = tz / tLen;
+
+                let bestElev = cw.elevs[i] || 0;
+                for (let sIdx = 0; sIdx < elevatedSegs.length; sIdx++) {
+                    const seg = elevatedSegs[sIdx];
+                    const sx = seg.x2 - seg.x1, sz = seg.z2 - seg.z1;
+                    const sLen = Math.hypot(sx, sz);
+                    if (sLen < 0.1) continue;
+                    const dot = Math.abs(ux * (sx / sLen) + uz * (sz / sLen));
+                    if (dot <= 0.7) continue;
+
+                    const dInfo = distToSegment(p.x, p.z, seg);
+                    if (dInfo.dist >= 12.0) continue;
+
+                    const e1 = (seg.y1 ?? RENDER_LAYERS.ASPHALT) - RENDER_LAYERS.ASPHALT;
+                    const e2 = (seg.y2 ?? RENDER_LAYERS.ASPHALT) - RENDER_LAYERS.ASPHALT;
+                    const segElev = e1 + (e2 - e1) * dInfo.t;
+                    if (segElev > 0.05 && segElev > bestElev) {
+                        bestElev = segElev;
+                    }
+                }
+                cw.elevs[i] = bestElev;
+            }
+
+            if (cw.elevs.some(e => e > 0.12)) {
+                for (let i = 0; i < cw.pts.length - 1; i++) {
+                    if ((cw.elevs[i] || 0) <= 0.12 && (cw.elevs[i + 1] || 0) <= 0.12) continue;
+                    elevatedBridgeFootprints.push({
+                        x1: cw.pts[i].x, z1: cw.pts[i].z,
+                        x2: cw.pts[i + 1].x, z2: cw.pts[i + 1].z,
+                        outerHalfW: cw.halfW + 0.55
+                    });
+                }
+            }
+        }
+    })();
+
+    const bridgeTaperSmoothS = u => {
+        const t = Math.max(0, Math.min(1, u));
+        return t * t * (3 - 2 * t);
+    };
+    const findWiderTaperNeighbor = (candidate, nodeId) => {
+        const dx = candidate.x2 - candidate.x1, dz = candidate.z2 - candidate.z1;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.1) return null;
+        const node = roadGraph.get(nodeId);
+        if (!node) return null;
+        const oppositeId = nodeId === candidate.id1 ? candidate.id2 : candidate.id1;
+        let widest = null;
+        const inspect = (edge, otherNode) => {
+            if (!edge || !otherNode || otherNode.id === oppositeId || edge.width < candidate.width + 0.6) return;
+            const ox = otherNode.x - node.x, oz = otherNode.z - node.z;
+            const otherLen = Math.hypot(ox, oz);
+            if (otherLen < 0.1) return;
+            const alignment = (dx * ox + dz * oz) / (len * otherLen);
+            if (Math.abs(alignment) < 0.9) return;
+            if (!widest || edge.width > widest.width) {
+                widest = {
+                    width: edge.width,
+                    highway: edge.highway,
+                    totalLanes: edge.totalLanes,
+                    isOneway: edge.isOneway
+                };
+            }
+        };
+        (node.neighbors || []).forEach(edge => inspect(edge, roadGraph.get(edge.to)));
+        (node.incoming || []).forEach(inc => {
+            const otherNode = roadGraph.get(inc.from);
+            const edge = otherNode && otherNode.neighbors.find(candidateEdge => candidateEdge.to === nodeId);
+            inspect(edge, otherNode);
+        });
+        return widest;
+    };
+
+    const createContinuousBarrierGeo = (pts, halfThick = 0.175, railH = 0.90, slabThick = 0.60) => {
+        if (!pts || pts.length < 2) return null;
+        const clean = [];
+        for (let i = 0; i < pts.length; i++) {
+            const p = pts[i];
+            if (clean.length === 0 || Math.hypot(p.x - clean[clean.length - 1].x, p.z - clean[clean.length - 1].z) >= 0.25) {
+                clean.push({ ...p });
+            }
+        }
+        const n = clean.length;
+        if (n < 2) return null;
+
+        // Köşe yumuşatma (sivri kırılmaları düzelt)
+        const smoothed = clean.map(p => ({ ...p }));
+        for (let i = 1; i < n - 1; i++) {
+            const p0 = clean[i - 1], p1 = clean[i], p2 = clean[i + 1];
+            const v1x = p1.x - p0.x, v1z = p1.z - p0.z;
+            const v2x = p2.x - p1.x, v2z = p2.z - p1.z;
+            const l1 = Math.hypot(v1x, v1z), l2 = Math.hypot(v2x, v2z);
+            if (l1 > 0.5 && l2 > 0.5) {
+                const dot = (v1x * v2x + v1z * v2z) / (l1 * l2);
+                if (dot > 0.45 && dot < 0.992) {
+                    smoothed[i].x = p1.x * 0.5 + (p0.x + p2.x) * 0.25;
+                    smoothed[i].z = p1.z * 0.5 + (p0.z + p2.z) * 0.25;
+                }
+            }
+        }
+
+        const inPts = [], outPts = [];
+        for (let k = 0; k < n; k++) {
+            let t0x = 0, t0z = 0, has0 = false;
+            let t1x = 0, t1z = 0, has1 = false;
+            if (k > 0) {
+                const dx = smoothed[k].x - smoothed[k - 1].x;
+                const dz = smoothed[k].z - smoothed[k - 1].z;
+                const l = Math.hypot(dx, dz) || 1;
+                t0x = dx / l; t0z = dz / l; has0 = true;
+            }
+            if (k < n - 1) {
+                const dx = smoothed[k + 1].x - smoothed[k].x;
+                const dz = smoothed[k + 1].z - smoothed[k].z;
+                const l = Math.hypot(dx, dz) || 1;
+                t1x = dx / l; t1z = dz / l; has1 = true;
+            }
+            let mx = 0, mz = 0, scale = 1;
+            if (!has0) { mx = -t1z; mz = t1x; }
+            else if (!has1) { mx = -t0z; mz = t0x; }
+            else {
+                const n0x = -t0z, n0z = t0x;
+                const n1x = -t1z, n1z = t1x;
+                const bx = n0x + n1x, bz = n0z + n1z;
+                const bl = Math.hypot(bx, bz);
+                if (bl < 1e-4) { mx = n1x; mz = n1z; scale = 1; }
+                else {
+                    mx = bx / bl; mz = bz / bl;
+                    scale = 1 / Math.max(0.45, mx * n1x + mz * n1z);
+                }
+            }
+            const p = smoothed[k];
+            const off = halfThick * scale;
+            inPts.push({ x: p.x - mx * off, z: p.z - mz * off, yTop: p.y + railH, yBot: p.y - slabThick });
+            outPts.push({ x: p.x + mx * off, z: p.z + mz * off, yTop: p.y + railH, yBot: p.y - slabThick });
+        }
+
+        const pos = [];
+        const pushTri = (ax, ay, az, bx, by, bz, cx, cy, cz) => pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+        const pushQuad = (a, ay, b, by, c, cy, d, dy) => {
+            pushTri(a.x, ay, a.z, b.x, by, b.z, c.x, cy, c.z);
+            pushTri(b.x, by, b.z, d.x, dy, d.z, c.x, cy, c.z);
+        };
+        for (let k = 0; k < n - 1; k++) {
+            const i0 = inPts[k], i1 = inPts[k + 1];
+            const o0 = outPts[k], o1 = outPts[k + 1];
+            // Dış yan yüz
+            pushQuad(o0, o0.yBot, o1, o1.yBot, o0, o0.yTop, o1, o1.yTop);
+            // İç yan yüz
+            pushQuad(i1, i1.yBot, i0, i0.yBot, i1, i1.yTop, i0, i0.yTop);
+            // Üst kapak
+            pushQuad(i0, i0.yTop, o0, o0.yTop, i1, i1.yTop, o1, o1.yTop);
+        }
+
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.computeVertexNormals();
+        return g;
+    };
+
+    const barrierRunsBySide = { '-1': [], '1': [] };
+    bridgeBarrierCandidates.forEach(candidate => {
+        const dx = candidate.x2 - candidate.x1, dz = candidate.z2 - candidate.z1;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.1) return;
+        const startDegree = nodeNeighborIds.get(candidate.id1)?.size || 0;
+        const endDegree = nodeNeighborIds.get(candidate.id2)?.size || 0;
+        const widerAtStart = findWiderTaperNeighbor(candidate, candidate.id1);
+        const widerAtEnd = findWiderTaperNeighbor(candidate, candidate.id2);
+        const startTaperIsLaneDrop = Boolean(
+            widerAtStart &&
+            ['motorway', 'trunk'].includes(candidate.highway) &&
+            candidate.highway === widerAtStart.highway &&
+            candidate.isOneway && widerAtStart.isOneway &&
+            widerAtStart.totalLanes > candidate.totalLanes
+        );
+        const startTaperIsOneSided = startTaperIsLaneDrop ||
+            candidate.highway === 'motorway' || widerAtStart?.highway === 'motorway';
+        const endTaperIsOneSided = candidate.highway === 'motorway' || widerAtEnd?.highway === 'motorway';
+        const startTaperWidth = widerAtStart
+            ? (startTaperIsLaneDrop
+                ? Math.max(3.0, candidate.width / Math.max(1, candidate.totalLanes))
+                : (startTaperIsOneSided ? widerAtStart.width - candidate.width : (widerAtStart.width - candidate.width) * 0.5))
+            : 0;
+        const endTaperWidth = widerAtEnd
+            ? (endTaperIsOneSided ? widerAtEnd.width - candidate.width : (widerAtEnd.width - candidate.width) * 0.5)
+            : 0;
+        const taperLen = Math.min(32, len);
+
+        const rightX = -dz / len, rightZ = dx / len;
+        const roadHalfW = candidate.edgeOff - 0.25;
+        const pairedInnerSide = pairedMedianInnerSideByWay.get(String(candidate.wayId));
+
+        for (const side of [-1, 1]) {
+            if (pairedInnerSide === side) continue;
+            const startTaperApplies = widerAtStart && (!startTaperIsOneSided || side === 1);
+            const endTaperApplies = widerAtEnd && (!endTaperIsOneSided || side === 1);
+            const startDist = Math.max(startDegree >= 3 ? 6 : 0, startTaperApplies ? 6 : 0);
+            const endDist = endDegree >= 3 ? 6 : 0;
+            if (len - startDist - endDist < 0.5) continue;
+
+            const stepLen = 2.0;
+            let activeRun = null;
+            const flushRun = () => {
+                if (activeRun && activeRun.pts.length >= 2) {
+                    barrierRunsBySide[String(side)].push(activeRun);
+                }
+                activeRun = null;
+            };
+
+            for (let d = startDist; d <= len - endDist + 1e-4; d += stepLen) {
+                const curD = Math.min(len - endDist, d);
+                const t = curD / len;
+                const rx = candidate.x1 + dx * t;
+                const rz = candidate.z1 + dz * t;
+                const ry = candidate.y1 + (candidate.y2 - candidate.y1) * t;
+                if (ry <= RENDER_LAYERS.GROUND + 0.15) {
+                    flushRun();
+                    continue;
+                }
+
+                // Bölünmüş yollarda dış normale doğru 2-8 m mesafede paralel yükseltilmiş yol veya aynı cadde şeridi varsa iç refüjdür
+                const outX = rightX * side, outZ = rightZ * side;
+                const isInnerMedianSide = [2.0, 5.0, 8.0].some(probeDist => {
+                    const px = rx + outX * (roadHalfW + probeDist);
+                    const pz = rz + outZ * (roadHalfW + probeDist);
+                    return getNearbySegments(px, pz).some(seg => {
+                        if (seg.wayId === candidate.wayId) return false;
+                        const sdx = seg.x2 - seg.x1, sdz = seg.z2 - seg.z1;
+                        const sLen = Math.hypot(sdx, sdz);
+                        if (sLen < 0.1) return false;
+                        const pDot = Math.abs((dx * sdx + dz * sdz) / (len * sLen));
+                        if (pDot < 0.75) return false;
+                        const nearest = distToSegment(px, pz, seg);
+                        if (nearest.dist > seg.halfW + 1.5) return false;
+                        const segY = seg.y1 + (seg.y2 - seg.y1) * nearest.t;
+                        const sameElevatedDeck = segY > RENDER_LAYERS.GROUND + 0.15 && Math.abs(segY - ry) < 2.0;
+                        const sameNamedParallel = Boolean(candidate.name && seg.name && candidate.name === seg.name);
+                        return sameElevatedDeck || sameNamedParallel;
+                    });
+                });
+                if (isInnerMedianSide) {
+                    flushRun();
+                    continue;
+                }
+
+                const endTaperStart = len - taperLen;
+                let sideEdgeOff = candidate.edgeOff;
+                if (startTaperApplies && curD < taperLen) {
+                    sideEdgeOff += startTaperWidth * (1 - bridgeTaperSmoothS(curD / taperLen));
+                }
+                if (endTaperApplies && curD > endTaperStart) {
+                    sideEdgeOff += endTaperWidth * bridgeTaperSmoothS((curD - endTaperStart) / taperLen);
+                }
+                if ((side === 1 && candidate.hasCycleRight) || (side === -1 && candidate.hasCycleLeft)) {
+                    sideEdgeOff += 1.25;
+                }
+
+                for (const cyc of pendingCyclewayPaths) {
+                    if (cyc.wayId === candidate.wayId || !cyc.pts || cyc.pts.length < 2) continue;
+                    for (let i = 0; i < cyc.pts.length - 1; i++) {
+                        const cycStart = cyc.pts[i], cycEnd = cyc.pts[i + 1];
+                        const cycDx = cycEnd.x - cycStart.x, cycDz = cycEnd.z - cycStart.z;
+                        const cycLen = Math.hypot(cycDx, cycDz);
+                        if (cycLen < 0.1) continue;
+                        const parallelDot = Math.abs((dx * cycDx + dz * cycDz) / (len * cycLen));
+                        if (parallelDot <= 0.7) continue;
+
+                        const nearest = distToSegment(rx, rz, {
+                            x1: cycStart.x, z1: cycStart.z, x2: cycEnd.x, z2: cycEnd.z
+                        });
+                        const cycRightX = -cycDz / cycLen, cycRightZ = cycDx / cycLen;
+                        const cycX = nearest.cx + cycRightX * (cyc.latOff || 0);
+                        const cycZ = nearest.cz + cycRightZ * (cyc.latOff || 0);
+                        const relX = cycX - rx, relZ = cycZ - rz;
+                        const signedSideDist = (relX * rightX + relZ * rightZ) * side;
+                        const distFromRoadEdge = signedSideDist - roadHalfW;
+                        const alongDist = relX * (dx / len) + relZ * (dz / len);
+                        if (distFromRoadEdge < 0 || distFromRoadEdge > 4.5 ||
+                            Math.abs(alongDist) > cyc.halfW + 4.5) continue;
+
+                        const cycY1 = cyc.elevs[i] ?? 0;
+                        const cycY2 = cyc.elevs[i + 1] ?? cycY1;
+                        const cycY = RENDER_LAYERS.ASPHALT + cycY1 + (cycY2 - cycY1) * nearest.t;
+                        if (Math.abs(cycY - ry) >= 2.2) continue;
+                        sideEdgeOff = Math.max(sideEdgeOff, signedSideDist + cyc.halfW + 0.35);
+                    }
+                }
+
+                const bx = rx + rightX * sideEdgeOff * side;
+                const bz = rz + rightZ * sideEdgeOff * side;
+                const overlapsSameLevelRoad = getNearbySegments(bx, bz).some(seg => {
+                    if (seg.wayId === candidate.wayId) return false;
+                    const nearest = distToSegment(bx, bz, seg);
+                    if (nearest.dist >= seg.halfW + 0.4) return false;
+                    const segY = seg.y1 + (seg.y2 - seg.y1) * nearest.t;
+                    return Math.abs(segY - ry) < 2.2;
+                });
+                if (overlapsSameLevelRoad) {
+                    flushRun();
+                    continue;
+                }
+
+                if (!activeRun) {
+                    activeRun = { pts: [], deckInfos: [], wayId: candidate.wayId, dirX: dx / len, dirZ: dz / len };
+                }
+                activeRun.pts.push({ x: bx, y: ry, z: bz });
+                if (sideEdgeOff > candidate.edgeOff) {
+                    activeRun.deckInfos.push({ rx, ry, rz, deckHalfW: (sideEdgeOff - roadHalfW) * 0.5, deckLatOff: side * (roadHalfW + (sideEdgeOff - roadHalfW) * 0.5) });
+                }
+                if (curD >= len - endDist - 1e-4) break;
+            }
+            flushRun();
+        }
+    });
+
+    for (const sideKey of ['-1', '1']) {
+        const runs = barrierRunsBySide[sideKey];
+        if (!runs.length) continue;
+        // Birleşen uçları tek sürekli poligon zincirine ekle
+        const mergedRuns = [];
+        for (let r = 0; r < runs.length; r++) {
+            const run = runs[r];
+            for (let k = 0; k < run.deckInfos.length - 1; k++) {
+                const a = run.deckInfos[k], b = run.deckInfos[k + 1];
+                const deckTop = createSlopedQuadGeo(
+                    a.rx, a.ry - 0.12, a.rz,
+                    b.rx, b.ry - 0.12, b.rz,
+                    (a.deckHalfW + b.deckHalfW) * 0.5,
+                    (a.deckLatOff + b.deckLatOff) * 0.5
+                );
+                if (deckTop) bridgeConcreteGeos.push(deckTop);
+            }
+            const first = run.pts[0];
+            let attached = false;
+            for (let m = mergedRuns.length - 1; m >= 0; m--) {
+                const prev = mergedRuns[m];
+                const prevLast = prev.pts[prev.pts.length - 1];
+                const gap = Math.hypot(first.x - prevLast.x, first.z - prevLast.z);
+                const dy = Math.abs(first.y - prevLast.y);
+                const dot = run.dirX * prev.dirX + run.dirZ * prev.dirZ;
+                if (gap < 1.2 && dy < 0.6 && dot > 0.7) {
+                    for (let p = 1; p < run.pts.length; p++) prev.pts.push(run.pts[p]);
+                    prev.dirX = run.dirX; prev.dirZ = run.dirZ;
+                    attached = true;
+                    break;
+                }
+            }
+            if (!attached) {
+                mergedRuns.push({ pts: [...run.pts], dirX: run.dirX, dirZ: run.dirZ });
+            }
+        }
+        for (let m = 0; m < mergedRuns.length; m++) {
+            const barrierGeo = createContinuousBarrierGeo(mergedRuns[m].pts, 0.175, 0.90, 0.60);
+            if (barrierGeo) bridgeConcreteGeos.push(barrierGeo);
+        }
+    }
+    console.log('🏪 Haritadaki toplam shop/brand sayısı:', shopCount, 'Örnekler:', sampleNames.slice(0, 10));
+
+    (function buildRadfahrerfurtMarkings() {
+        if (pendingCyclewayPaths.length === 0) return;
+        const DASH_LEN = 0.5;
+        const DASH_GAP = 0.5;
+        const STRIDE = DASH_LEN + DASH_GAP;
+        const DASH_HALF_W = 0.125; // 0.25 m genişlik
+        const placedFurtCells = new Set();
+
+        const isCrossingRoadAsphalt = (mx, mz, me, ux, uz, excludeWayId) => {
+            const list = getNearbySegments(mx, mz);
+            for (let k = 0; k < list.length; k++) {
+                const seg = list[k];
+                if (excludeWayId !== undefined && seg.wayId === excludeWayId) continue;
+                if (['motorway', 'motorway_link', 'trunk'].includes(seg.highway)) continue;
+                const dInfo = distToSegment(mx, mz, seg);
+                if (dInfo.dist >= seg.halfW) continue;
+                const segY = (seg.y1 !== undefined && seg.y2 !== undefined)
+                    ? (seg.y1 + (seg.y2 - seg.y1) * dInfo.t)
+                    : RENDER_LAYERS.ASPHALT;
+                const segElev = segY - RENDER_LAYERS.ASPHALT;
+                if (Math.abs(segElev - me) > 1.2) continue;
+                const sx = seg.x2 - seg.x1, sz = seg.z2 - seg.z1;
+                const sl = Math.hypot(sx, sz) || 1;
+                const dot = Math.abs(ux * (sx / sl) + uz * (sz / sl));
+                if (dot <= 0.65) return true;
+            }
+            return false;
+        };
+
+        const isParallelCyclewaySpill = (mx, mz, me, ux, uz, halfW) => {
+            const list = getNearbySegments(mx, mz);
+            for (let k = 0; k < list.length; k++) {
+                const seg = list[k];
+                const nearest = distToSegment(mx, mz, seg);
+                if (nearest.dist >= seg.halfW + halfW) continue;
+                const segY = (seg.y1 !== undefined && seg.y2 !== undefined)
+                    ? (seg.y1 + (seg.y2 - seg.y1) * nearest.t)
+                    : RENDER_LAYERS.ASPHALT;
+                if (Math.abs((segY - RENDER_LAYERS.ASPHALT) - me) > 1.2) continue;
+                const sx = seg.x2 - seg.x1, sz = seg.z2 - seg.z1;
+                const sl = Math.hypot(sx, sz) || 1;
+                const dot = Math.abs(ux * (sx / sl) + uz * (sz / sl));
+                if (dot > 0.65) return true;
+            }
+            return false;
+        };
+
+        const overlapsSameLevelRoad = (mx, mz, me, halfW) => getNearbySegments(mx, mz).some(seg => {
+            const nearest = distToSegment(mx, mz, seg);
+            if (nearest.dist >= seg.halfW + halfW) return false;
+            const segY = (seg.y1 !== undefined && seg.y2 !== undefined)
+                ? (seg.y1 + (seg.y2 - seg.y1) * nearest.t)
+                : RENDER_LAYERS.ASPHALT;
+            return Math.abs((segY - RENDER_LAYERS.ASPHALT) - me) <= 1.2;
+        });
+
+        const sampleAtCumDist = (pts, elevs, cumDist, targetS) => {
+            for (let i = 0; i < cumDist.length - 1; i++) {
+                if (targetS <= cumDist[i + 1] + 1e-6 || i === cumDist.length - 2) {
+                    const segLen = Math.max(1e-4, cumDist[i + 1] - cumDist[i]);
+                    const t = Math.max(0, Math.min(1, (targetS - cumDist[i]) / segLen));
+                    const dx = pts[i + 1].x - pts[i].x, dz = pts[i + 1].z - pts[i].z;
+                    const l = Math.hypot(dx, dz) || 1;
+                    return {
+                        x: pts[i].x + dx * t,
+                        z: pts[i].z + dz * t,
+                        elev: (elevs[i] || 0) + ((elevs[i + 1] || 0) - (elevs[i] || 0)) * t,
+                        ux: dx / l,
+                        uz: dz / l
+                    };
+                }
+            }
+            return null;
+        };
+
+        for (let pIdx = 0; pIdx < pendingCyclewayPaths.length; pIdx++) {
+            const cw = pendingCyclewayPaths[pIdx];
+            const cl = buildCyclewayCenterline(cw.pts, cw.elevs, cw.latOff);
+            if (!cl || cl.pts.length < 2) continue;
+
+            const cumDist = [0];
+            for (let i = 0; i < cl.pts.length - 1; i++) {
+                const segLen = Math.hypot(cl.pts[i + 1].x - cl.pts[i].x, cl.pts[i + 1].z - cl.pts[i].z);
+                cumDist.push(cumDist[i] + segLen);
+            }
+            const totalLen = cumDist[cumDist.length - 1];
+            if (totalLen < 0.3) continue;
+
+            const ribbonSampleStep = 0.75;
+            const ribbonSamples = [];
+            for (let d = 0; d < totalLen; d += ribbonSampleStep) {
+                const pt = sampleAtCumDist(cl.pts, cl.elevs, cumDist, d);
+                if (pt) ribbonSamples.push(pt);
+            }
+            const lastRibbonSample = sampleAtCumDist(cl.pts, cl.elevs, cumDist, totalLen);
+            if (lastRibbonSample) ribbonSamples.push(lastRibbonSample);
+            const parallelSpills = [];
+            for (let i = 0; i < ribbonSamples.length - 1; i++) {
+                const start = ribbonSamples[i], end = ribbonSamples[i + 1];
+                const dx = end.x - start.x, dz = end.z - start.z;
+                const len = Math.hypot(dx, dz) || 1;
+                const midX = (start.x + end.x) * 0.5, midZ = (start.z + end.z) * 0.5;
+                const midElev = (start.elev + end.elev) * 0.5;
+                parallelSpills.push(
+                    isInsideNarrowMedian(midX, midZ, dx / len, dz / len) ||
+                    isParallelCyclewaySpill(midX, midZ, midElev, dx / len, dz / len, cw.halfW)
+                );
+            }
+
+            const addCyclewayRibbon = points => {
+                if (points.length < 2) return;
+                const ys = points.map(pt => pt.elev > 0.05
+                    ? (RENDER_LAYERS.ASPHALT + pt.elev + 0.005)
+                    : (RENDER_LAYERS.CYCLEWAY + pt.elev));
+                const ribbon = createCyclewayRibbonGeo(points, ys, cw.halfW, 0);
+                if (ribbon) roadBuckets.cycleway.push(ribbon);
+            };
+            const addEndCap = pt => {
+                if (!cw.addEndCaps || overlapsSameLevelRoad(pt.x, pt.z, pt.elev, cw.halfW)) return;
+                const cap = new THREE.CircleGeometry(cw.halfW, 8);
+                cap.rotateX(-Math.PI / 2);
+                const capY = pt.elev > 0.05
+                    ? (RENDER_LAYERS.ASPHALT + pt.elev + 0.005)
+                    : (RENDER_LAYERS.CYCLEWAY + pt.elev);
+                cap.translate(pt.x, capY, pt.z);
+                roadBuckets.cycleway.push(cap);
+            };
+
+            if (!parallelSpills.some(Boolean)) {
+                addCyclewayRibbon(cl.pts.map((pt, i) => ({ ...pt, elev: cl.elevs[i] || 0 })));
+            } else {
+                let chunk = [];
+                const flushChunk = () => {
+                    addCyclewayRibbon(chunk);
+                    chunk = [];
+                };
+                for (let i = 0; i < parallelSpills.length; i++) {
+                    if (parallelSpills[i]) {
+                        flushChunk();
+                        continue;
+                    }
+                    if (chunk.length === 0) chunk.push(ribbonSamples[i]);
+                    chunk.push(ribbonSamples[i + 1]);
+                }
+                flushChunk();
+            }
+            if (ribbonSamples.length > 1) {
+                if (!parallelSpills[0]) addEndCap(ribbonSamples[0]);
+                if (!parallelSpills[parallelSpills.length - 1]) addEndCap(ribbonSamples[ribbonSamples.length - 1]);
+            }
+
+            const markSampleStep = 0.5;
+            const markSamples = [];
+            for (let d = 0; d < totalLen; d += markSampleStep) {
+                const pt = sampleAtCumDist(cl.pts, cl.elevs, cumDist, d);
+                if (pt) markSamples.push({ ...pt, s: d });
+            }
+            const finalMarkSample = sampleAtCumDist(cl.pts, cl.elevs, cumDist, totalLen);
+            if (finalMarkSample) markSamples.push({ ...finalMarkSample, s: totalLen });
+            const crossingFlags = markSamples.map(pt =>
+                isCrossingRoadAsphalt(pt.x, pt.z, pt.elev, pt.ux, pt.uz, cw.wayId)
+            );
+            const crossingIntervals = [];
+            let runStart = -1;
+            for (let i = 0; i <= crossingFlags.length; i++) {
+                if (i < crossingFlags.length && crossingFlags[i]) {
+                    if (runStart < 0) runStart = i;
+                    continue;
+                }
+                if (runStart >= 0) {
+                    const runEnd = i - 1;
+                    const boundedByRoadEdges = runStart > 0 && runEnd < crossingFlags.length - 1 &&
+                        !overlapsSameLevelRoad(
+                            markSamples[runStart - 1].x, markSamples[runStart - 1].z, markSamples[runStart - 1].elev, 0
+                        ) &&
+                        !overlapsSameLevelRoad(
+                            markSamples[runEnd + 1].x, markSamples[runEnd + 1].z, markSamples[runEnd + 1].elev, 0
+                        );
+                    const runLength = markSamples[runEnd].s - markSamples[runStart].s + markSampleStep;
+                    if (boundedByRoadEdges && runLength >= 2.5) {
+                        crossingIntervals.push([markSamples[runStart].s, markSamples[runEnd].s]);
+                    }
+                    runStart = -1;
+                }
+            }
+
+            for (let s = 0; s + 0.25 <= totalLen; s += STRIDE) {
+                const sEnd = Math.min(totalLen, s + DASH_LEN);
+                if (sEnd - s < 0.22) continue;
+                const sMid = (s + sEnd) * 0.5;
+
+                const ptMid = sampleAtCumDist(cl.pts, cl.elevs, cumDist, sMid);
+                if (!ptMid || !crossingIntervals.some(([start, end]) => sMid >= start && sMid <= end)) continue;
+
+                const cellKey = `${Math.round(ptMid.x * 2)}_${Math.round(ptMid.z * 2)}`;
+                if (placedFurtCells.has(cellKey)) continue;
+                placedFurtCells.add(cellKey);
+
+                const ptStart = sampleAtCumDist(cl.pts, cl.elevs, cumDist, s);
+                const ptEnd = sampleAtCumDist(cl.pts, cl.elevs, cumDist, sEnd);
+                if (!ptStart || !ptEnd) continue;
+
+                const yStart = RENDER_LAYERS.MARKINGS + ptStart.elev;
+                const yEnd = RENDER_LAYERS.MARKINGS + ptEnd.elev;
+                const leftDash = createSlopedQuadGeo(ptStart.x, yStart, ptStart.z, ptEnd.x, yEnd, ptEnd.z, DASH_HALF_W, -cw.halfW);
+                const rightDash = createSlopedQuadGeo(ptStart.x, yStart, ptStart.z, ptEnd.x, yEnd, ptEnd.z, DASH_HALF_W, cw.halfW);
+                if (leftDash) radfahrerfurtGeos.push(leftDash);
+                if (rightDash) radfahrerfurtGeos.push(rightDash);
+            }
+        }
+    })();
+
+    nodeAsphaltMeta.forEach((meta) => {
+        const nSet = nodeNeighborIds.get(meta.id);
+        const degree = nSet ? nSet.size : meta.count;
+        if (degree < 2 && meta.count < 2) return;
+        if (meta.hasSlope || meta.y > 0.25) return;
+        const radius = degree >= 3 ? (meta.maxW * 0.56) : (meta.maxW * 0.5);
+        const segs = degree >= 3 ? 20 : 16;
+        const yHub = meta.y - (degree >= 3 ? 0.001 : 0.0015);
+        const jg = new THREE.CircleGeometry(radius, segs);
+        jg.rotateX(-Math.PI / 2);
+        jg.translate(meta.x, yHub, meta.z);
+        roadBuckets.asphalt.push(jg);
+    });
+
+    // Kavşak köşelerine (degree >= 3, 25° < iç açı < 155°) düz kuadratik Bezier köşe kavisi (fillet) ekle
+    junctionBranches.forEach((branches, nodeId) => {
+        if (!branches || branches.length < 3) return;
+        const meta = nodeAsphaltMeta.get(nodeId);
+        if (!meta) return;
+        if (meta.y > 0.25 || meta.hasSlope) return;
+        const sorted = [...branches].sort((a, b) => a.ang - b.ang);
+        const minRad = (15 * Math.PI) / 180;
+        const maxRad = (165 * Math.PI) / 180;
+
+        for (let i = 0; i < sorted.length; i++) {
+            const bA = sorted[i];
+            const bB = sorted[(i + 1) % sorted.length];
+            const dot = Math.max(-1, Math.min(1, bA.ux * bB.ux + bA.uz * bB.uz));
+            const alpha = Math.acos(dot);
+            if (alpha <= minRad || alpha >= maxRad) continue;
+
+            const midLen = Math.hypot(bA.ux + bB.ux, bA.uz + bB.uz);
+            if (midLen < 1e-4) continue;
+            const midX = (bA.ux + bB.ux) / midLen;
+            const midZ = (bA.uz + bB.uz) / midLen;
+
+            let nAx = -bA.uz, nAz = bA.ux;
+            if (nAx * midX + nAz * midZ < 0) { nAx = -nAx; nAz = -nAz; }
+            let nBx = -bB.uz, nBz = bB.ux;
+            if (nBx * midX + nBz * midZ < 0) { nBx = -nBx; nBz = -nBz; }
+
+            const det = bA.uz * bB.ux - bA.ux * bB.uz;
+            if (Math.abs(det) < 0.2) continue;
+
+            const rhsX = nBx * bB.halfW - nAx * bA.halfW;
+            const rhsZ = nBz * bB.halfW - nAz * bA.halfW;
+            const tA = (rhsX * (-bB.uz) - rhsZ * (-bB.ux)) / det;
+            const cx = meta.x + nAx * bA.halfW + tA * bA.ux;
+            const cz = meta.z + nAz * bA.halfW + tA * bA.uz;
+
+            const fillet = Math.max(2.0, Math.min(6.0, Math.min(bA.len, bB.len) * 0.45, 3.5 + ((Math.PI - alpha) / Math.PI) * 2.0));
+            const sx = cx + bA.ux * fillet, sz = cz + bA.uz * fillet;
+            const ex = cx + bB.ux * fillet, ez = cz + bB.uz * fillet;
+            const yFillet = Math.min(bA.y, bB.y) - 0.001;
+
+            const positions = [];
+            const normals = [];
+            const uvs = [];
+            const steps = 10;
+            let prevX = sx, prevZ = sz;
+            for (let k = 1; k <= steps; k++) {
+                const t = k / steps, it = 1 - t;
+                const bx = it * it * sx + 2 * it * t * cx + t * t * ex;
+                const bz = it * it * sz + 2 * it * t * cz + t * t * ez;
+                const crossY = (prevZ - cz) * (bx - cx) - (prevX - cx) * (bz - cz);
+                if (crossY >= 0) {
+                    positions.push(cx, yFillet, cz, prevX, yFillet, prevZ, bx, yFillet, bz);
+                } else {
+                    positions.push(cx, yFillet, cz, bx, yFillet, bz, prevX, yFillet, prevZ);
+                }
+                normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+                uvs.push(0.5, 0.5, 0, 0, 1, 1);
+                prevX = bx; prevZ = bz;
+            }
+            const fg = new THREE.BufferGeometry();
+            fg.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            fg.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+            fg.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+            roadBuckets.asphalt.push(fg);
+        }
+    });
+
+    if (useBuildingDetail) {
+        ['brick_res', 'plaster_res', 'retail', 'office'].forEach(kind => {
+            const mw = mergeBufferGeometries(detailWallBuckets[kind]);
+            if (mw) scene.add(new THREE.Mesh(mw, window.BuildingDetail.getFacadeMaterial(kind)));
+            const mr = mergeBufferGeometries(detailRoofBuckets[kind]);
+            if (mr) scene.add(new THREE.Mesh(mr, window.BuildingDetail.getRoofMaterial(kind)));
+        });
+        window.BuildingDetail.buildRoofDetails(scene, roofEntries);
+    } else {
+        for (let p = 0; p < hamburgPalettes.length; p++) {
+            const mw = mergeBufferGeometries(wallBuckets[p]); if (mw) scene.add(new THREE.Mesh(mw, hamburgPalettes[p].wallMat));
+            const mr = mergeBufferGeometries(roofBuckets[p]); if (mr) scene.add(new THREE.Mesh(mr, hamburgPalettes[p].roofMat));
+        }
+        const mMall = mergeBufferGeometries(mallWallGeos); if (mMall) scene.add(new THREE.Mesh(mMall, new THREE.MeshLambertMaterial({ color: 0xcbd5e1 })));
+        const mSchool = mergeBufferGeometries(schoolWallGeos); if (mSchool) scene.add(new THREE.Mesh(mSchool, new THREE.MeshLambertMaterial({ color: 0xfef3c7 })));
+    }
+    const mWater = mergeBufferGeometries(waterGeos);
+    if (mWater) {
+        const waterMesh = new THREE.Mesh(mWater, new THREE.MeshLambertMaterial({
+            color: 0x3f8dad,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.78,
+            depthTest: true,
+            depthWrite: false
+        }));
+        waterMesh.renderOrder = 1;
+        scene.add(waterMesh);
+    }
+    const mAsph = mergeBufferGeometries(roadBuckets.asphalt);
+    if (mAsph) {
+        const asphMesh = new THREE.Mesh(mAsph, asphaltMat);
+        asphMesh.renderOrder = 2;
+        scene.add(asphMesh);
+    }
+    const mWalk = mergeBufferGeometries(roadBuckets.walkway);
+    if (mWalk) {
+        const walkMesh = new THREE.Mesh(mWalk, walkwayMat);
+        walkMesh.renderOrder = 0;
+        scene.add(walkMesh);
+    }
+    const mCyc = mergeBufferGeometries(roadBuckets.cycleway);
+    if (mCyc) {
+        const cycMesh = new THREE.Mesh(mCyc, cyclewayMat);
+        cycMesh.renderOrder = 1;
+        scene.add(cycMesh);
+    }
+    const mMark = mergeBufferGeometries(roadMarkingGeos);
+    if (mMark) {
+        const markMesh = new THREE.Mesh(mMark, laneLineMat);
+        markMesh.renderOrder = 3;
+        scene.add(markMesh);
+    }
+    const mFurt = mergeBufferGeometries(radfahrerfurtGeos);
+    if (mFurt) {
+        const furtMat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: true, depthWrite: true });
+        radfahrerfurtMesh = new THREE.Mesh(mFurt, furtMat);
+        radfahrerfurtMesh.renderOrder = 3;
+        scene.add(radfahrerfurtMesh);
+    }
+
+    const mBridge = mergeBufferGeometries(bridgeConcreteGeos);
+    if (mBridge) scene.add(new THREE.Mesh(mBridge, new THREE.MeshLambertMaterial({ color: 0x64748b, side: THREE.DoubleSide })));
+
+    resolvePOIsToFrontingStreets();
+    markTrueEinbahnStreets();
+    populateIntersectionLaneArrows();
+    populateAutobahnSigns();
+
+    (function buildSperrflaechen() {
+        const sperrTex = typeof getSperrflaecheTexture === 'function' ? getSperrflaecheTexture() : null;
+        if (!sperrTex) return;
+        const sperrMat = new THREE.MeshBasicMaterial({
+            map: sperrTex,
+            transparent: true,
+            depthWrite: false
+        });
+        const grp = new THREE.Group();
+        const placedSpots = [];
+
+        roadGraph.forEach((fromNode) => {
+            fromNode.neighbors.forEach((edge) => {
+                if (!edge || edge.highway === 'service' || (edge.width || 0) < 7 || edge.len < 13) return;
+                const specs = edge.resolvedTurnLanes;
+                if (!specs || specs.length === 0) return;
+                const leftIdx = specs.findIndex(s => s.split(';').includes('left'));
+                if (leftIdx < 0) return;
+
+                const toNode = roadGraph.get(edge.to);
+                if (!toNode) return;
+                const totalBranches = (toNode.neighbors ? toNode.neighbors.length : 0) + (toNode.incoming ? toNode.incoming.length : 0);
+                if (!edge.isWayEnd && totalBranches < 3) return;
+
+                const heading = Math.atan2(toNode.x - fromNode.x, toNode.z - fromNode.z);
+                const backDist = Math.min(16.5, Math.max(11.0, edge.len * 0.55));
+                const tSperr = Math.max(0, Math.min(1, 1 - backDist / edge.len));
+
+                const halfW = (edge.width || 7.0) * 0.5;
+                const { minR, maxR } = getApproachBand(edge);
+                const safeMinR = Math.max(-halfW + 0.35, minR);
+                const safeMaxR = Math.min(halfW - 0.35, maxR);
+                const count = specs.length;
+                const laneW = Math.max(0.8, (safeMaxR - safeMinR) / count);
+
+                let sOff;
+                if (count >= 2 && leftIdx < count - 1) sOff = safeMinR + laneW * (leftIdx + 1);
+                else if (count >= 2 && leftIdx > 0) sOff = safeMinR + laneW * leftIdx;
+                else sOff = safeMinR - 0.35;
+
+                const rightX = -Math.cos(heading), rightZ = Math.sin(heading);
+                const cx = fromNode.x + (toNode.x - fromNode.x) * tSperr + rightX * sOff;
+                const cz = fromNode.z + (toNode.z - fromNode.z) * tSperr + rightZ * sOff;
+
+                if (placedSpots.some(s => Math.hypot(s.x - cx, s.z - cz) < 12 && Math.abs(normalizeAngle(s.h - heading)) < 0.6)) return;
+                placedSpots.push({ x: cx, z: cz, h: heading });
+
+                const y1 = edge.y1 !== undefined ? edge.y1 : (edge.yOffset || RENDER_LAYERS.ASPHALT);
+                const y2 = edge.y2 !== undefined ? edge.y2 : (edge.yOffset || RENDER_LAYERS.ASPHALT);
+                const yPos = y1 + (y2 - y1) * tSperr + (RENDER_LAYERS.MARKINGS - RENDER_LAYERS.ASPHALT);
+                const pitch = -Math.atan2(y2 - y1, edge.len);
+
+                const boxW = Math.max(0.9, Math.min(1.4, laneW * 0.42));
+                const boxL = Math.min(6.0, Math.max(3.6, edge.len * 0.25));
+                const geo = new THREE.PlaneGeometry(boxW, boxL);
+                geo.rotateX(-Math.PI / 2);
+
+                const mesh = new THREE.Mesh(geo, sperrMat);
+                mesh.rotation.order = 'YXZ';
+                mesh.position.set(cx, yPos, cz);
+                mesh.rotation.set(pitch, heading, 0);
+                mesh.renderOrder = 3;
+                grp.add(mesh);
+
+                window.sperrflaechen.push({
+                    x: cx,
+                    z: cz,
+                    heading,
+                    halfW: boxW * 0.5,
+                    halfL: boxL * 0.5,
+                    width: boxW,
+                    length: boxL,
+                    toNodeId: edge.to
+                });
+            });
+        });
+
+        if (grp.children.length > 0) {
+            sperrflaechenGroup = grp;
+            scene.add(sperrflaechenGroup);
+        } else {
+            sperrMat.dispose();
+        }
+    })();
+
+    const placedLandmarks = [];
+    const isDupLandmark = (x, z, key, minDist = 40) =>
+        placedLandmarks.some(l => l.key === key && Math.hypot(l.x - x, l.z - z) < minDist);
+
+    pendingRoofSigns.forEach(s => {
+        const key = `sign_${s.label.toLowerCase()}`;
+        if (isDupLandmark(s.x, s.z, key, 55)) return;
+
+        // Bina poligonu varsa yola en yakın 2 farklı dış duvara cephe tabelası koy
+        if (s.wayPts && s.wayPts.length >= 3) {
+            const walls = [];
+            for (let i = 0; i < s.wayPts.length - 1; i++) {
+                const a = s.wayPts[i], b = s.wayPts[i + 1];
+                const dx = b.x - a.x, dz = b.z - a.z;
+                const len = Math.hypot(dx, dz);
+                if (len < 7.0) continue;
+
+                const mx = (a.x + b.x) * 0.5, mz = (a.z + b.z) * 0.5;
+                let nx = -dz / len, nz = dx / len;
+                if ((mx - s.x) * nx + (mz - s.z) * nz < 0) { nx = -nx; nz = -nz; }
+
+                const road = findNearestRoadInfo(mx + nx * 2.5, mz + nz * 2.5);
+                const roadDist = road ? road.dist : 999;
+                walls.push({ mx, mz, nx, nz, len, roadDist });
+            }
+
+            if (walls.length > 0) {
+                // Yola en yakın ve uzun duvarları öne çıkar
+                walls.sort((a, b) => (a.roadDist - Math.min(a.len, 40) * 0.15) - (b.roadDist - Math.min(b.len, 40) * 0.15));
+                const picked = [];
+                for (let i = 0; i < walls.length && picked.length < 2; i++) {
+                    const w = walls[i];
+                    if (picked.some(p => (p.nx * w.nx + p.nz * w.nz) > 0.65)) continue;
+                    picked.push(w);
+                }
+
+                const wallH = s.wallH || 7.0;
+                const signY = Math.max(3.2, Math.min(wallH - 1.6, 5.6));
+                picked.forEach(w => {
+                    const normalAngle = Math.atan2(w.nx, w.nz);
+                    createLandmarkWallSign(s.label, w.mx + w.nx * 0.35, signY, w.mz + w.nz * 0.35, normalAngle, w.len, s.bg, s.fg, s.border);
+                });
+                placedLandmarks.push({ x: s.x, z: s.z, key });
+                return;
+            }
+        }
+
+        const roofTopY = getBuildingRoofTopY(s.x, s.z, 2);
+        const labelWorldHeight = 2.8;
+        const signY = roofTopY === null ? 4.4 : roofTopY + labelWorldHeight * 0.5 + 1.2;
+        const r = findNearestRoadInfo(s.x, s.z);
+        const heading = r ? (r.angle + Math.PI / 2) : 0;
+        createLandmarkWallSign(s.label, s.x, signY, s.z, heading, 10, s.bg, s.fg, s.border);
+        placedLandmarks.push({ x: s.x, z: s.z, key });
+    });
+
+    const placedBrandSigns = [];
+    const seenBrandKeys = [];
+    const findBrandRoad = (px, pz) => {
+        const r = findNearestRoadInfo(px, pz);
+        if (r && Number.isFinite(r.x) && Number.isFinite(r.z)) return r;
+        let best = null, bestD = Infinity;
+        for (let i = 0; i < drivableSegments.length; i++) {
+            const seg = drivableSegments[i];
+            const d = distToSegment(px, pz, seg);
+            if (Number.isFinite(d.cx) && Number.isFinite(d.cz) && d.dist < bestD) {
+                bestD = d.dist;
+                best = { x: d.cx, z: d.cz, width: Number.isFinite(seg.halfW) ? seg.halfW * 2 : 7.0, angle: seg.heading || 0 };
+            }
+        }
+        return best;
+    };
+
+    pendingBrandFacadeSigns.sort((a, b) => (a.isNode === b.isNode ? 0 : (a.isNode ? 1 : -1)));
+    pendingBrandFacadeSigns.forEach(bs => {
+        if (!Number.isFinite(bs.cx) || !Number.isFinite(bs.cz)) return;
+        const bKey = BRAND_SIGN_KEYWORDS.find(k => bs.label.toLowerCase().includes(k)) || bs.label.toLowerCase();
+        if (seenBrandKeys.some(p => p.key === bKey && Math.hypot(p.x - bs.cx, p.z - bs.cz) < 35)) return;
+
+        const nearestRoad = findBrandRoad(bs.cx, bs.cz);
+        const hasRoad = !!(nearestRoad && Number.isFinite(nearestRoad.x) && Number.isFinite(nearestRoad.z));
+        const rx = hasRoad ? nearestRoad.x : bs.cx;
+        const rz = hasRoad ? nearestRoad.z : bs.cz;
+
+        let signX = bs.cx, signZ = bs.cz, rotY = 0;
+        let maxWallLen = 14;
+        if (bs.pts && bs.pts.length >= 3) {
+            let bestWall = null;
+            for (let i = 0; i < bs.pts.length - 1; i++) {
+                const a = bs.pts[i], b = bs.pts[i + 1];
+                const dx = b.x - a.x, dz = b.z - a.z;
+                const len = Math.hypot(dx, dz);
+                if (len < 7) continue;
+                const mx = (a.x + b.x) * 0.5, mz = (a.z + b.z) * 0.5;
+                let nx = -dz / len, nz = dx / len;
+                if ((mx - bs.cx) * nx + (mz - bs.cz) * nz < 0) { nx = -nx; nz = -nz; }
+                const road = findNearestRoadInfo(mx + nx * 2.5, mz + nz * 2.5);
+                const roadDist = road ? road.dist : 999;
+                const score = roadDist - Math.min(len, 40) * 0.15;
+                if (!bestWall || score < bestWall.score) bestWall = { mx, mz, nx, nz, len, score };
+            }
+            if (bestWall) {
+                signX = bestWall.mx + bestWall.nx * 0.35;
+                signZ = bestWall.mz + bestWall.nz * 0.35;
+                rotY = Math.atan2(bestWall.nx, bestWall.nz);
+                maxWallLen = bestWall.len;
+            }
+        } else if (hasRoad) {
+            const dx = bs.cx - rx, dz = bs.cz - rz;
+            const dist = Math.hypot(dx, dz);
+            const roadW = Number.isFinite(nearestRoad.width) ? nearestRoad.width : 7.0;
+            const edgeDist = (roadW / 2) + 1.8;
+            if (dist > 0.1) {
+                const candX = rx + (dx / dist) * edgeDist;
+                const candZ = rz + (dz / dist) * edgeDist;
+                const candRot = Math.atan2(-dx, -dz) + Math.PI / 2;
+                if (Number.isFinite(candX) && Number.isFinite(candZ) && Number.isFinite(candRot)) {
+                    signX = candX; signZ = candZ; rotY = candRot;
+                }
+            } else if (Number.isFinite(nearestRoad.angle)) {
+                rotY = nearestRoad.angle;
+            }
+        }
+        createBrandLabel(bs.label, signX, 4.6, signZ, rotY, maxWallLen);
+        seenBrandKeys.push({ key: bKey, x: bs.cx, z: bs.cz });
+        placedBrandSigns.push({ name: bs.label, x: +signX.toFixed(2), y: 4.6, z: +signZ.toFixed(2) });
+    });
+    console.log('🏪 Çizilen marka tabelası:', placedBrandSigns.length, placedBrandSigns.slice(0, 5));
+    console.log('🏪 Bulunan tüm market/markalar:', placedBrandSigns.map(s => s.name));
+
+    pendingGasStations.forEach(g => {
+        const key = `fuel_${g.label.toLowerCase()}`;
+        const onMainRoad = getNearbySegments(g.x, g.z).some(
+            seg => !seg.isBridge && seg.highway !== 'service' && distToSegment(g.x, g.z, seg).dist < seg.halfW + 1.5
+        );
+        if (isDupLandmark(g.x, g.z, key, 45) || onMainRoad) return;
+        placedLandmarks.push({ x: g.x, z: g.z, key });
+        const r = findNearestRoadInfo(g.x, g.z);
+        createGasStationProp(g.x, g.z, r ? r.angle : 0, g.label, g.bg, g.fg);
+    });
+
+    pendingTransit.forEach(t => {
+        const key = `tr_${t.transitType}_${(t.label || '').toLowerCase()}`;
+        if (isDupLandmark(t.x, t.z, key, 55)) return;
+        placedLandmarks.push({ x: t.x, z: t.z, key });
+        const pos = isOnAnyRoad(t.x, t.z, 0.8) ? getStrictCurbPos(t.x, t.z, 0, 3.5, 1.8) : { x: t.x, z: t.z };
+        createTransitStationSign(pos.x, pos.z, t.transitType, t.label);
+    });
+
+    const genericNavNames = new Set([
+        'supermarkt', 'tankstelle', 'einkaufszentrum', 'schule', 'kita',
+        'krankenhaus', 'kirche', 'market', 'shop', 'station', 'u', 's'
+    ]);
+    const addNavLandmark = (rawName, icon, x, z) => {
+        const name = String(rawName || '').trim();
+        if (!name || name.length < 2) return;
+        const low = name.toLowerCase();
+        if (genericNavNames.has(low)) return;
+        if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+        const dist = Math.hypot(x, z);
+        if (dist < 120 || dist > 2200) return;
+        if (window.navLandmarks.some(l => l.name.toLowerCase() === low && Math.hypot(l.x - x, l.z - z) < 100)) return;
+        window.navLandmarks.push({ name, icon, x, z, dist });
+    };
+    const pickRoofIcon = (label) => {
+        const low = String(label || '').toLowerCase();
+        if (/krankenhaus|klinik|hospital/.test(low)) return '🏥';
+        if (/schule|gymnasium|grundschule|gesamtschule/.test(low)) return '🏫';
+        if (/kita|kindergarten/.test(low)) return '🧸';
+        if (/tüv|tuev|tuv/.test(low)) return '🔧';
+        if (/center|mall|quarree|galerie|einkauf/.test(low)) return '🏬';
+        return '🏪';
+    };
+    pendingRoofSigns.forEach(s => addNavLandmark(s.label, pickRoofIcon(s.label), s.x, s.z));
+    placedBrandSigns.forEach(bs => addNavLandmark(bs.name, '🏪', bs.x, bs.z));
+    pendingGasStations.forEach(g => addNavLandmark(g.label, '⛽', g.x, g.z));
+    pendingTransit.forEach(t => {
+        const raw = String(t.label || '').trim();
+        if (!raw) return;
+        const prefix = t.transitType === 'S' ? 'S ' : 'U ';
+        const full = /^[US]\s+/i.test(raw) ? raw : `${prefix}${raw}`;
+        addNavLandmark(full, t.transitType === 'S' ? '🚆' : '🚇', t.x, t.z);
+    });
+
+    pendingBaustelles.forEach(bz => {
+        baustelleZones.push({ x1: bz.x1, z1: bz.z1, x2: bz.x2, z2: bz.z2, speedLimit: 30 });
+        const rightX = -Math.cos(bz.legalSegAngle), rightZ = Math.sin(bz.legalSegAngle);
+        const fwdX = Math.sin(bz.legalSegAngle), fwdZ = Math.cos(bz.legalSegAngle);
+        const curb = getStrictCurbPos(bz.midX - fwdX * 5, bz.midZ - fwdZ * 5, bz.legalSegAngle, bz.halfW, 1.5);
+        const az = ((180 - (bz.legalSegAngle * 180) / Math.PI) % 360 + 360) % 360;
+        addSign3DToScene(curb.x, curb.z, 'baustelle', '', az);
+        addSign3DToScene(curb.x + fwdX * 2.2, curb.z + fwdZ * 2.2, 'speed', '30', az);
+        createPhysicalBaustelleProp(bz.midX + rightX * (bz.halfW + 1.8), bz.midZ + rightZ * (bz.halfW + 1.8), bz.legalSegAngle);
+        hamburgPrioritySigns.push({ x: curb.x, z: curb.z, type: 'baustelle', nr: 'BAUSTELLE', azimut: az });
+        createStreetLabel('🚧 Baustelle (30 km/h)', bz.midX, bz.midZ, true);
+    });
+
+    const busModes = ['hazard', 'departing', 'normal'];
+    if (osmBusStopNodes.length > 0) {
+        osmBusStopNodes.forEach((bn, idx) => { const r = findNearestRoadInfo(bn.x, bn.z); if (r) createBusStopAt(r.x, r.z, r.angle, r.width / 2, idx % 2 === 0, busModes[Math.floor(idx / 2) % 3], r.y || 0); });
+    } else {
+        fallbackBusCandidates.slice(0, 4).forEach((c, idx) => createBusStopAt(c.x, c.z, c.heading, c.halfW, idx % 2 === 0, busModes[Math.floor(idx / 2) % 3]));
+    }
+
+    const crossCandidates = drivableSegments.filter(seg =>
+        !seg.isBridge &&
+        (seg.highway === 'residential' || seg.highway === 'tertiary' || seg.highway === 'service') &&
+        Math.hypot(seg.x2 - seg.x1, seg.z2 - seg.z1) >= 12
+    );
+    for (let i = crossCandidates.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [crossCandidates[i], crossCandidates[j]] = [crossCandidates[j], crossCandidates[i]];
+    }
+    let crossCatCount = 0;
+    for (let i = 0; i < crossCandidates.length && crossCatCount < 6; i++) {
+        const seg = crossCandidates[i];
+        const mx = (seg.x1 + seg.x2) * 0.5, mz = (seg.z1 + seg.z2) * 0.5;
+        const prevLen = crossingCats.length;
+        spawnCrossingCat(mx, mz, seg.heading, seg.halfW * 2, crossCatCount);
+        if (crossingCats.length > prevLen) crossCatCount++;
+    }
+
+    const treePositions = [];
+    let tIdx = 0;
+    for (let gx = -320; gx <= 320; gx += 28) {
+        for (let gz = -320; gz <= 320; gz += 28) {
+            const jx = gx + (((tIdx * 13) % 9) - 4), jz = gz + (((tIdx * 29) % 9) - 4);
+            if (tIdx % 3 === 0 && !isOnAnyRoad(jx, jz, 3.2) && !isNearElevatedBridgeOrRamp(jx, jz, 2.5) && !isInsideAnyBuilding(jx, jz, 2.0)) {
+                treePositions.push({ x: jx, z: jz, s: 0.82 + ((tIdx * 17) % 35) / 100 });
+            }
+            tIdx++;
+        }
+    }
+    if (treePositions.length > 0) {
+        const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.34, 2.4, 5), new THREE.MeshLambertMaterial({ color: 0x5c3a21 }), treePositions.length);
+        const crownInst = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.85, 0), new THREE.MeshLambertMaterial({ color: 0x3b7d3b }), treePositions.length);
+        const dummy = new THREE.Object3D();
+        treePositions.forEach((tp, i) => {
+            dummy.position.set(tp.x, 1.2 * tp.s, tp.z); dummy.scale.setScalar(tp.s); dummy.updateMatrix(); trunkInst.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(tp.x, 3.5 * tp.s, tp.z); dummy.updateMatrix(); crownInst.setMatrixAt(i, dummy.matrix);
+        });
+        scene.add(trunkInst, crownInst);
+        proceduralTreeMeshes.push(trunkInst, crownInst);
+    }
+
+    specialNodes.forEach((node, idx) => {
+        const tags = node.tags || {}, pos = latLonToXZ(node.lat, node.lon);
+        const nid = String(node.id);
+        if (tags.highway === 'traffic_signals') {
+            const rInfo = findNearestRoadInfo(pos.x, pos.z);
+            const curb = getStrictCurbPos(pos.x, pos.z, rInfo ? rInfo.angle : 0, rInfo ? rInfo.width * 0.5 : 3.5, 1.4);
+            const isEW = rInfo ? (Math.abs(Math.sin(rInfo.angle)) > Math.abs(Math.cos(rInfo.angle))) : (idx % 2 === 1);
+            const phaseGroup = isEW ? 'EW' : 'NS';
+            const phaseOffset = isEW ? 8 : 0;
+            const hasPed = tags.crossing === 'traffic_signals' || tags['crossing:signals'] === 'yes' ||
+                crossingNodes.some(cn => Math.hypot(cn.x - pos.x, cn.z - pos.z) < 28) ||
+                footwayPts.some(fp => Math.hypot(fp.x - pos.x, fp.z - pos.z) < 28);
+            const hasBike = tags.bicycle === 'yes' || tags.cycleway !== undefined ||
+                cyclewayPts.some(cp => Math.hypot(cp.x - pos.x, cp.z - pos.z) < 28);
+            const isBlinking = idx % 13 === 0;
+            const arrows = (!isBlinking && idx % 7 === 0) ? [idx % 14 === 0 ? 'left' : 'right'] : [];
+            const grunpfeil = !isBlinking && (idx % 5 === 0) && !arrows.includes('right');
+            createTrafficLight(curb.x, curb.z, {
+                heading: rInfo ? rInfo.angle : 0,
+                phaseOffset,
+                phaseGroup,
+                arrows,
+                grunpfeil,
+                pedestrian: hasPed,
+                bike: hasBike,
+                blinking: isBlinking ? 'yellow' : 'off'
+            });
+            nodeSigns.set(nid, 'signal');
+        }
+        else if (tags.highway === 'stop' || (tags.traffic_sign && tags.traffic_sign.includes('206'))) nodeSigns.set(nid, 'stop');
+        else if (tags.highway === 'give_way' || (tags.traffic_sign && tags.traffic_sign.includes('205'))) nodeSigns.set(nid, 'give_way');
+    });
+
+    (function buildIntersectionTurnCrosses() {
+        const crossGeos = [];
+        const candidates = [];
+
+        roadGraph.forEach(node => {
+            const connected = [];
+            if (node.neighbors) {
+                for (let i = 0; i < node.neighbors.length; i++) {
+                    const e = node.neighbors[i];
+                    const other = roadGraph.get(e.to);
+                    if (other) connected.push({ edge: e, other, isInc: false });
+                }
+            }
+            if (node.incoming) {
+                for (let i = 0; i < node.incoming.length; i++) {
+                    const inc = node.incoming[i];
+                    const other = roadGraph.get(inc.from);
+                    if (other) connected.push({ edge: inc.edge, other, isInc: true });
+                }
+            }
+            if (connected.length < 3) return;
+
+            let hasWideRoad = false;
+            const dirAngles = [];
+            let maxY = -Infinity;
+
+            for (let i = 0; i < connected.length; i++) {
+                const { edge, other, isInc } = connected[i];
+                if (!edge) continue;
+                if (edge.highway !== 'service' && (edge.width || 0) >= 7) {
+                    hasWideRoad = true;
+                }
+                const ey = isInc
+                    ? (edge.y2 !== undefined ? edge.y2 : (edge.yOffset !== undefined ? edge.yOffset : 0.1))
+                    : (edge.y1 !== undefined ? edge.y1 : (edge.yOffset !== undefined ? edge.yOffset : 0.1));
+                if (ey > maxY) maxY = ey;
+
+                const dx = other.x - node.x;
+                const dz = other.z - node.z;
+                if (Math.hypot(dx, dz) < 0.5) continue;
+                const ang = Math.atan2(dx, dz);
+                const exists = dirAngles.some(a => Math.abs(normalizeAngle(a - ang)) < 0.45);
+                if (!exists) dirAngles.push(ang);
+            }
+
+            if (!hasWideRoad) return;
+            const distinctDirs = dirAngles.length;
+            const nearSignal = typeof trafficLights !== 'undefined' && trafficLights.some(
+                tl => tl.x !== undefined && tl.z !== undefined && Math.hypot(tl.x - node.x, tl.z - node.z) <= 25
+            );
+            if (!(distinctDirs >= 4 || (distinctDirs >= 3 && nearSignal))) return;
+
+            const elevY = Number.isFinite(maxY) && maxY > -Infinity ? maxY : (0.1 + (nodeElev.get(node.id) || 0));
+            candidates.push({ x: node.x, z: node.z, y: elevY });
+        });
+
+        const visited = new Array(candidates.length).fill(false);
+        const placedCrossCoords = [];
+
+        for (let i = 0; i < candidates.length; i++) {
+            if (visited[i]) continue;
+            visited[i] = true;
+            const cluster = [candidates[i]];
+            for (let q = 0; q < cluster.length; q++) {
+                const cur = cluster[q];
+                for (let j = 0; j < candidates.length; j++) {
+                    if (!visited[j] && Math.hypot(candidates[j].x - cur.x, candidates[j].z - cur.z) <= 28) {
+                        visited[j] = true;
+                        cluster.push(candidates[j]);
+                    }
+                }
+            }
+
+            let sumX = 0, sumZ = 0, sumY = 0;
+            for (let k = 0; k < cluster.length; k++) {
+                sumX += cluster[k].x;
+                sumZ += cluster[k].z;
+                sumY += cluster[k].y;
+            }
+            const avgX = sumX / cluster.length;
+            const avgZ = sumZ / cluster.length;
+            const avgY = sumY / cluster.length;
+
+            if (placedCrossCoords.some(p => Math.hypot(p.x - avgX, p.z - avgZ) < 14)) continue;
+            placedCrossCoords.push({ x: avgX, z: avgZ });
+
+            const y = avgY + (RENDER_LAYERS.MARKINGS - RENDER_LAYERS.ASPHALT);
+            for (const rotY of [Math.PI / 4, -Math.PI / 4]) {
+                const strip = new THREE.PlaneGeometry(2.2, 0.24);
+                strip.rotateX(-Math.PI / 2);
+                strip.rotateY(rotY);
+                strip.translate(avgX, y, avgZ);
+                crossGeos.push(strip);
+            }
+        }
+
+        const mergedCross = mergeBufferGeometries(crossGeos);
+        if (mergedCross) {
+            const crossMat = new THREE.MeshBasicMaterial({
+                color: 0xf1f5f9,
+                transparent: true,
+                opacity: 0.85,
+                depthWrite: false
+            });
+            intersectionCrossMesh = new THREE.Mesh(mergedCross, crossMat);
+            intersectionCrossMesh.renderOrder = 3;
+            scene.add(intersectionCrossMesh);
+        }
+    })();
+
+    function canReachMainNetwork(startId, minNodes = 10) {
+        const visited = new Set([startId]), q = [startId];
+        while (q.length > 0 && visited.size < minNodes) {
+            const curr = roadGraph.get(q.shift());
+            if (!curr) continue;
+            for (let i = 0; i < curr.neighbors.length; i++) {
+                const nxt = curr.neighbors[i].to;
+                if (!visited.has(nxt)) { visited.add(nxt); q.push(nxt); }
+            }
+        }
+        return visited.size >= minNodes;
+    }
+
+    let targetX = 0, targetZ = 0;
+    if (window.preferredSpawnCoords && Number.isFinite(window.preferredSpawnCoords.lat) && Number.isFinite(window.preferredSpawnCoords.lon)) {
+        const prefXZ = latLonToXZ(window.preferredSpawnCoords.lat, window.preferredSpawnCoords.lon);
+        targetX = prefXZ.x;
+        targetZ = prefXZ.z;
+    }
+
+    const PUBLIC_GATE_ROADS = new Set([
+        'motorway', 'motorway_link', 'trunk', 'trunk_link',
+        'primary', 'primary_link', 'secondary', 'secondary_link',
+        'tertiary', 'tertiary_link', 'unclassified', 'residential', 'living_street', 'road'
+    ]);
+
+    const CUSTOM_ADDRESS_ROADS = new Set(['residential', 'tertiary', 'secondary', 'primary', 'unclassified']);
+    let bestCustomAddressSpawn = null;
+    let bestCustomAddressDist = Infinity;
+    if (window.preferredSpawnCoords && window.preferredSpawnCoords.isCustomAddress) {
+        roadGraph.forEach(fromNode => {
+            if (!fromNode.neighbors || fromNode.neighbors.length === 0) return;
+            for (let i = 0; i < fromNode.neighbors.length; i++) {
+                const edge = fromNode.neighbors[i];
+                const toNode = roadGraph.get(edge.to);
+                if (!toNode || edge.len < 1.5) continue;
+                if (!CUSTOM_ADDRESS_ROADS.has(edge.highway) && !PUBLIC_GATE_ROADS.has(edge.highway)) continue;
+                if (!canReachMainNetwork(toNode.id, 10)) continue;
+                const dx = toNode.x - fromNode.x, dz = toNode.z - fromNode.z;
+                const lenSq = dx * dx + dz * dz;
+                if (lenSq < 0.01) continue;
+                const t = Math.max(0, Math.min(1, ((targetX - fromNode.x) * dx + (targetZ - fromNode.z) * dz) / lenSq));
+                const px = fromNode.x + t * dx, pz = fromNode.z + t * dz;
+                const dist = Math.hypot(targetX - px, targetZ - pz);
+                const priorityPenalty = CUSTOM_ADDRESS_ROADS.has(edge.highway) ? 0 : 12;
+                const score = dist + priorityPenalty;
+                if (score < bestCustomAddressDist) {
+                    bestCustomAddressDist = score;
+                    bestCustomAddressSpawn = {
+                        fromId: fromNode.id,
+                        toId: toNode.id,
+                        edge,
+                        edgeDist: t * edge.len
+                    };
+                }
+            }
+        });
+    }
+
+    let bestGateSpawn = null;
+    let bestGateScore = Infinity;
+    let bestPublicSpawn = null;
+    let bestPublicDist = Infinity;
+
+    if (!bestCustomAddressSpawn) roadGraph.forEach(fromNode => {
+        if (!fromNode.neighbors || fromNode.neighbors.length === 0) return;
+        for (let i = 0; i < fromNode.neighbors.length; i++) {
+            const edge = fromNode.neighbors[i];
+            const toNode = roadGraph.get(edge.to);
+            if (!toNode || edge.len < 2.5) continue;
+
+            if (edge.highway === 'service') {
+                const publicExits = (toNode.neighbors || []).filter(ne =>
+                    ne.to !== fromNode.id &&
+                    PUBLIC_GATE_ROADS.has(ne.highway) &&
+                    canReachMainNetwork(ne.to, 10)
+                );
+                if (publicExits.length > 0 && !isInsideAnyBuilding(fromNode.x, fromNode.z, 0.4)) {
+                    const distToTarget = Math.hypot(toNode.x - targetX, toNode.z - targetZ);
+                    if (distToTarget <= 260) {
+                        const hasNamedMain = publicExits.some(pe => pe.name && ['primary', 'secondary', 'tertiary', 'residential'].includes(pe.highway));
+                        const score = distToTarget - (hasNamedMain ? 45 : 0) - (edge.len >= 6 ? 12 : 0);
+                        if (score < bestGateScore) {
+                            bestGateScore = score;
+                            bestGateSpawn = {
+                                fromId: fromNode.id,
+                                toId: toNode.id,
+                                edge,
+                                edgeDist: Math.max(0, edge.len - 10.0)
+                            };
+                        }
+                    }
+                }
+            } else if (PUBLIC_GATE_ROADS.has(edge.highway) && canReachMainNetwork(toNode.id, 10)) {
+                const d = Math.hypot(fromNode.x - targetX, fromNode.z - targetZ);
+                if (d < bestPublicDist) {
+                    bestPublicDist = d;
+                    bestPublicSpawn = {
+                        fromId: fromNode.id,
+                        toId: toNode.id,
+                        edge,
+                        edgeDist: 0
+                    };
+                }
+            }
+        }
+    });
+
+    if (bestCustomAddressSpawn) {
+        initialSpawn = bestCustomAddressSpawn;
+        resetCar();
+    } else if (bestGateSpawn) {
+        initialSpawn = bestGateSpawn;
+        resetCar();
+    } else if (bestPublicSpawn) {
+        initialSpawn = bestPublicSpawn;
+        resetCar();
+    } else {
+        let bestNode = null, bestDist = Infinity;
+        roadGraph.forEach(node => {
+            if (node.neighbors.length > 0) {
+                const d = Math.hypot(node.x - targetX, node.z - targetZ);
+                if (d < bestDist && canReachMainNetwork(node.id, 10)) { bestDist = d; bestNode = node; }
+            }
+        });
+        if (!bestNode) roadGraph.forEach(node => {
+            if (node.neighbors.length > 0) {
+                const d = Math.hypot(node.x - targetX, node.z - targetZ);
+                if (d < bestDist) { bestDist = d; bestNode = node; }
+            }
+        });
+        if (bestNode) {
+            const exitEdge = pickBestExitEdge(bestNode);
+            initialSpawn = { fromId: bestNode.id, toId: exitEdge.to, edge: exitEdge, edgeDist: 0 };
+            resetCar();
+        }
+    }
+
+    // 14 kedi: ilk 3'ü başlangıca 18-55 m yol kenarlarına, kalan 11'i 60-320 m arası roadGraph düğümlerine (>=20 m aralıklı)
+    (function spawnRandomCats() {
+        const originX = (typeof car !== 'undefined' && car) ? car.position.x : 0;
+        const originZ = (typeof car !== 'undefined' && car) ? car.position.z : 0;
+        const placedCats = [];
+
+        const shuffleArr = (arr) => {
+            for (let i = arr.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [arr[i], arr[j]] = [arr[j], arr[i]];
+            }
+            return arr;
+        };
+
+        const spawnCatAt = (cx, cz, idx) => {
+            const yaw = Math.random() * Math.PI * 2;
+            if (idx % 3 === 1) placeTrashBinWithCat(cx, cz, yaw, idx);
+            else placeSittingCat(cx, 0.04, cz, yaw, idx);
+            placedCats.push({ x: cx, z: cz });
+        };
+
+        // İlk 3 kedi: 18 m - 55 m mesafedeki rastgele yol kenarları (kaldırım hizası)
+        const nearSegPool = shuffleArr(drivableSegments.filter(seg => {
+            if (seg.isBridge || seg.highway === 'motorway' || seg.highway === 'motorway_link') return false;
+            const d = Math.hypot((seg.x1 + seg.x2) * 0.5 - originX, (seg.z1 + seg.z2) * 0.5 - originZ);
+            return d >= 18 && d <= 55;
+        }));
+        for (let i = 0; i < nearSegPool.length && placedCats.length < 3; i++) {
+            const seg = nearSegPool[i];
+            const t = 0.2 + Math.random() * 0.6;
+            const px = seg.x1 + (seg.x2 - seg.x1) * t;
+            const pz = seg.z1 + (seg.z2 - seg.z1) * t;
+            const side = Math.random() < 0.5 ? 1 : -1;
+            const cx = px - Math.cos(seg.heading) * side * (seg.halfW + 1.35);
+            const cz = pz + Math.sin(seg.heading) * side * (seg.halfW + 1.35);
+            if (!isOnAnyRoad(cx, cz, 0.4) && !isInsideAnyBuilding(cx, cz, 0.9) &&
+                placedCats.every(p => Math.hypot(p.x - cx, p.z - cz) >= 12)) {
+                spawnCatAt(cx, cz, placedCats.length);
+            }
+        }
+
+        // Kalan 11 kedi (toplam 14): roadGraph düğümlerinden 60 m - 320 m mesafede, birbirine >= 20 m uzaklıkta
+        const nodePool = shuffleArr([...roadGraph.values()].filter(nd => {
+            if (!nd.neighbors || nd.neighbors.length === 0) return false;
+            if (nd.neighbors.every(e => e.highway === 'motorway' || e.highway === 'motorway_link')) return false;
+            const d = Math.hypot(nd.x - originX, nd.z - originZ);
+            return d >= 60 && d <= 320;
+        }));
+
+        // Eğer ilk 3'te eksik kaldıysa 18-55 m arası roadGraph düğümleriyle tamamla
+        if (placedCats.length < 3) {
+            const nearNodes = shuffleArr([...roadGraph.values()].filter(nd => {
+                if (!nd.neighbors || nd.neighbors.length === 0) return false;
+                const d = Math.hypot(nd.x - originX, nd.z - originZ);
+                return d >= 18 && d <= 55;
+            }));
+            for (let i = 0; i < nearNodes.length && placedCats.length < 3; i++) {
+                const nd = nearNodes[i];
+                const e = nd.neighbors[0];
+                const tn = roadGraph.get(e.to);
+                const h = tn ? Math.atan2(tn.x - nd.x, tn.z - nd.z) : 0;
+                const curb = getStrictCurbPos(nd.x, nd.z, h, (e.width || 7) * 0.5, 1.35);
+                if (!isOnAnyRoad(curb.x, curb.z, 0.4) && !isInsideAnyBuilding(curb.x, curb.z, 0.9) &&
+                    placedCats.every(p => Math.hypot(p.x - curb.x, p.z - curb.z) >= 12)) {
+                    spawnCatAt(curb.x, curb.z, placedCats.length);
+                }
+            }
+        }
+
+        for (let i = 0; i < nodePool.length && placedCats.length < 14; i++) {
+            const nd = nodePool[i];
+            const e = nd.neighbors[Math.floor(Math.random() * nd.neighbors.length)];
+            const tn = roadGraph.get(e.to);
+            const h = tn ? Math.atan2(tn.x - nd.x, tn.z - nd.z) : 0;
+            const halfW = (e.width || 7) * 0.5;
+            const side = Math.random() < 0.5 ? 1 : -1;
+            let cx = nd.x - Math.cos(h) * side * (halfW + 1.35);
+            let cz = nd.z + Math.sin(h) * side * (halfW + 1.35);
+            if (isOnAnyRoad(cx, cz, 0.4) || isInsideAnyBuilding(cx, cz, 0.9)) {
+                const curb = getStrictCurbPos(nd.x, nd.z, h, halfW, 1.35);
+                cx = curb.x; cz = curb.z;
+            }
+            if (!isOnAnyRoad(cx, cz, 0.4) && !isInsideAnyBuilding(cx, cz, 0.9) &&
+                placedCats.every(p => Math.hypot(p.x - cx, p.z - cz) >= 20)) {
+                spawnCatAt(cx, cz, placedCats.length);
+            }
+        }
+    })();
+
+    loadSavedCustomData();
+    if (window.HumanNPCs) window.HumanNPCs.spawnOnMap(scene, roadGraph);
+    if (window.Cyclists && (!window.SIM_CONFIG || window.SIM_CONFIG.enableFreeTraffic !== false)) {
+        window.Cyclists.spawnOnMap(scene, roadGraph);
+    }
+    if (typeof window.populateNavStreets === 'function') window.populateNavStreets();
+}
+
+async function fetchOSMData() {
+    const regionId = (typeof getActiveRegionId === 'function') ? getActiveRegionId() : null;
+    try {
+        let res = regionId ? await fetch(`./regions/${regionId}_osm.json`, { cache: 'no-store' }) : null;
+        if (!res || !res.ok) res = await fetch('./hamburg_osm.json', { cache: 'no-store' });
+        if (res.ok) {
+            const data = await res.json();
+            window.preferredSpawnCoords = null;
+            let customAddrInfo = null;
+            try {
+                const rawCustom = sessionStorage.getItem('hamburg_sim_custom_address');
+                if (rawCustom) customAddrInfo = JSON.parse(rawCustom);
+            } catch (e) {}
+
+            if (data.center && data.center.lat && data.center.lon) {
+                centerLat = data.center.lat; centerLon = data.center.lon;
+                const latEl = document.getElementById('coord-lat');
+                const lonEl = document.getElementById('coord-lon');
+                if (latEl) latEl.value = centerLat.toFixed(6);
+                if (lonEl) lonEl.value = centerLon.toFixed(6);
+                const presetEl = document.getElementById('region-preset');
+                const prevPresetVal = presetEl ? presetEl.value : '';
+                syncRegionPresetDropdown(centerLat, centerLon, data.center.radiusKm);
+                if (customAddrInfo && Number.isFinite(customAddrInfo.lat) && Number.isFinite(customAddrInfo.lon)) {
+                    const cOff = latLonToXZ(customAddrInfo.lat, customAddrInfo.lon);
+                    if (Math.hypot(cOff.x, cOff.z) < 250) {
+                        window.preferredSpawnCoords = {
+                            lat: customAddrInfo.lat,
+                            lon: customAddrInfo.lon,
+                            isCustomAddress: true,
+                            label: customAddrInfo.label || ''
+                        };
+                        const addrEl = document.getElementById('addressInput');
+                        if (addrEl && customAddrInfo.label) addrEl.value = customAddrInfo.label;
+                        const rowEl = document.getElementById('addressInputRow');
+                        if (rowEl) rowEl.style.display = 'flex';
+                        if (presetEl) presetEl.value = 'custom_address';
+                    }
+                }
+                const curPresetVal = presetEl ? presetEl.value : '';
+                const candidateVal = (curPresetVal && curPresetVal !== 'custom_address' && curPresetVal !== 'custom') ? curPresetVal : prevPresetVal;
+                if (!window.preferredSpawnCoords && candidateVal && candidateVal !== 'custom_address' && candidateVal !== 'custom' && candidateVal.includes(',')) {
+                    const [pLat, pLon] = candidateVal.split(',').map(s => Number(s.trim()));
+                    if (Number.isFinite(pLat) && Number.isFinite(pLon)) {
+                        const off = latLonToXZ(pLat, pLon);
+                        if (Math.hypot(off.x, off.z) < 400) {
+                            window.preferredSpawnCoords = { lat: pLat, lon: pLon };
+                        }
+                    }
+                }
+            }
+            const elems = Array.isArray(data) ? data : (data.elements || []);
+            if (elems.length > 0) {
+                renderMap(elems);
+                if (window.preferredSpawnCoords && window.preferredSpawnCoords.isCustomAddress && window.preferredSpawnCoords.label) {
+                    setReadyInfo(`📍 ${window.preferredSpawnCoords.label}`);
+                } else {
+                    setReadyInfo(regionId ? `Bölge: ${regionId}` : "Lokal: hamburg_osm.json");
+                }
+                return;
+            }
+        }
+    } catch (e) { console.error(e); }
+    document.getElementById('info-text').innerText = "Harita verisi bulunamadı!";
+}
+
+async function fetchHamburgSigns() {
+    const regionId = (typeof getActiveRegionId === 'function') ? getActiveRegionId() : null;
+    const official350Coords = [];
+    const official215Coords = [];
+    try {
+        let res = regionId ? await fetch(`./regions/${regionId}_signs.json`, { cache: 'no-store' }) : null;
+        if (!res || !res.ok) res = await fetch('./hamburg_signs.json', { cache: 'no-store' });
+        if (res.ok) {
+            const data = await res.json();
+            let count = 0;
+            const poleUsedCount = new Map(), seenSignOnPole = new Set(), poleMatrices = [];
+            const placedNoEntryCoords = [];
+            const busModes = ['hazard', 'departing', 'normal'];
+
+            (data.features || []).forEach(feat => {
+                if (!feat.geometry || feat.geometry.type !== 'Point') return;
+                const p = feat.properties || {};
+                const nr = String(p.vz_nr || '').trim();
+                const varText = String(p.variabler_text || '').trim();
+                const combined = `${nr} ${varText} ${String(p.vz || '')}`.toLowerCase();
+                const [lon, lat] = feat.geometry.coordinates;
+                const rawPos = latLonToXZ(lat, lon);
+
+                if (nr.startsWith('224')) {
+                    const r = findNearestRoadInfo(rawPos.x, rawPos.z);
+                    if (r) createBusStopAt(r.x, r.z, r.angle, r.width / 2, busStops.length % 2 === 0, busModes[Math.floor(busStops.length / 2) % 3], r.y || 0);
+                    return;
+                }
+
+                let signType = null, signVal = '';
+                const explicitSignType = String(p.sign_type || '').trim();
+                if ([
+                    'mandatory_left', 'mandatory_right', 'mandatory_straight',
+                    'mandatory_straight_left', 'mandatory_straight_right', 'mandatory_left_right',
+                    'zebra_crossing', 'roundabout'
+                ].includes(explicitSignType)) {
+                    signType = explicitSignType;
+                }
+                else if (nr.startsWith('209-10') || nr.startsWith('211-10')) signType = 'mandatory_left';
+                else if (nr.startsWith('209-20') || nr.startsWith('211-20')) signType = 'mandatory_right';
+                else if (nr.startsWith('209-30')) signType = 'mandatory_straight';
+                else if (nr.startsWith('214-10') || nr.startsWith('214-11')) signType = 'mandatory_straight_left';
+                else if (nr.startsWith('214-20') || nr.startsWith('214-21')) signType = 'mandatory_straight_right';
+                else if (nr.startsWith('214-30')) signType = 'mandatory_left_right';
+                else if (nr === '209' || nr === '211') signType = 'mandatory_right';
+                else if (nr === '214') signType = 'mandatory_straight_right';
+                else if (nr.startsWith('215')) signType = 'roundabout';
+                else if (nr === '350' || nr.startsWith('350-10') || nr.startsWith('350-20')) signType = 'zebra_crossing';
+                else if (nr.startsWith('206')) signType = 'stop';
+                else if (nr.startsWith('205')) signType = 'give_way';
+                else if (nr.startsWith('267')) signType = 'no_entry';
+                else if (nr.startsWith('306') || nr.startsWith('301')) signType = 'priority';
+                else if (nr.startsWith('102')) signType = 'rvl';
+                else if (nr.startsWith('220-20')) signType = 'einbahn_right';
+                else if (nr.startsWith('220')) signType = 'einbahn_left';
+                else if (nr.startsWith('123')) signType = 'baustelle';
+                else if (nr.startsWith('330.2')) signType = 'autobahn_end';
+                else if (nr.startsWith('330')) signType = 'autobahn';
+                else if (nr.startsWith('331.2')) signType = 'kraftfahrstrasse_end';
+                else if (nr.startsWith('331')) signType = 'kraftfahrstrasse';
+                else if (nr.startsWith('332') || nr.startsWith('333')) signType = 'ausfahrt';
+                else if (nr.startsWith('450')) {
+                    if (nr.includes('50') || combined.includes('100')) signType = 'ausfahrt_100';
+                    else if (nr.includes('51') || combined.includes('200')) signType = 'ausfahrt_200';
+                    else signType = 'ausfahrt_300';
+                }
+                else if (nr.startsWith('282')) signType = 'speed_end';
+                else if (nr.startsWith('274.1')) { signType = 'zone'; signVal = varText.includes('20') ? '20' : '30'; }
+                else if (nr.startsWith('274') && !nr.startsWith('274.2')) {
+                    const m = nr.match(/274-(\d+)/) || varText.match(/(\d+)/);
+                    signVal = m ? m[1] : '30';
+                    const nk = signVal === '30' ? detectSensitiveKindNear(rawPos.x, rawPos.z) : null;
+                    if (combined.includes('kindergarten') || combined.includes('kita') || nk === 'kita') signType = 'speed30_kita';
+                    else if (combined.includes('schule') || combined.includes('school') || nk === 'schule') signType = 'speed30_schule';
+                    else if (combined.includes('krankenhaus') || combined.includes('hospital') || combined.includes('klinik') || nk === 'krankenhaus') signType = 'speed30_krankenhaus';
+                    else if (combined.includes('lärm') || combined.includes('22-6') || combined.includes('22 - 6')) signType = 'speed30_laerm';
+                    else signType = 'speed';
+                }
+                if (!signType) return;
+
+                if (signType === 'zebra_crossing') {
+                    official350Coords.push({ x: rawPos.x, z: rawPos.z });
+                    registerZebraCrossingAt(rawPos.x, rawPos.z);
+                }
+                if (signType === 'roundabout') {
+                    official215Coords.push({ x: rawPos.x, z: rawPos.z });
+                    if (typeof roadGraph !== 'undefined') {
+                        roadGraph.forEach(nd => {
+                            if (Math.hypot(nd.x - rawPos.x, nd.z - rawPos.z) <= 18.0 && !nd.isRoundabout) {
+                                nd.isRoundabout = true;
+                                window.roundaboutNodes.push(nd);
+                            }
+                        });
+                    }
+                }
+
+                const pos = isOnAnyRoad(rawPos.x, rawPos.z, 0.35) ? getStrictCurbPos(rawPos.x, rawPos.z, 0, 3.5, 1.4) : { x: rawPos.x, z: rawPos.z };
+                const nearestR = findNearestRoadInfo(pos.x, pos.z);
+                if (nearestR && nearestR.dist > (nearestR.width / 2) + 2.2 && nearestR.dist < 16) {
+                    const targetDist = (nearestR.width / 2) + 1.15;
+                    const dxR = pos.x - nearestR.x;
+                    const dzR = pos.z - nearestR.z;
+                    const dR = Math.hypot(dxR, dzR) || 1;
+                    const candX = nearestR.x + (dxR / dR) * targetDist;
+                    const candZ = nearestR.z + (dzR / dR) * targetDist;
+                    if (!isOnAnyRoad(candX, candZ, 0.55) && !isInsideAnyBuilding(candX, candZ, 0.4)) {
+                        pos.x = candX;
+                        pos.z = candZ;
+                    }
+                }
+                if (isOnAnyRoad(pos.x, pos.z, 0.35)) return;
+                const rawAz = p.azimut !== undefined && p.azimut !== null ? Number(p.azimut) : Number(p.style_azimut);
+                const azimut = isNaN(rawAz) ? null : rawAz;
+                let overrideRotY = null;
+                if (isEinbahnType(signType)) {
+                    const align = computeEinbahnAlignment(pos.x, pos.z);
+                    if (align) { signType = align.signType; overrideRotY = align.rotY; }
+                }
+                if (signType === 'no_entry') {
+                    if (placedNoEntryCoords.some(ne => Math.hypot(ne.x - pos.x, ne.z - pos.z) < 12)) return;
+                    placedNoEntryCoords.push({ x: pos.x, z: pos.z });
+                }
+                if ([
+                    'stop', 'give_way', 'priority', 'rvl', 'baustelle',
+                    'autobahn', 'autobahn_end', 'kraftfahrstrasse', 'kraftfahrstrasse_end',
+                    'ausfahrt', 'ausfahrt_300', 'ausfahrt_200', 'ausfahrt_100',
+                    'richt_130', 'speed_end', 'speed30_kita', 'speed30_schule', 'speed30_krankenhaus', 'speed30_laerm'
+                ].includes(signType)) {
+                    hamburgPrioritySigns.push({ x: pos.x, z: pos.z, type: signType, nr, azimut });
+                }
+
+                const poleId = p.aufstell_id || `${Math.round(pos.x)}_${Math.round(pos.z)}`;
+                const dedupKey = `${poleId}_${signType}_${signVal}`;
+                if (seenSignOnPole.has(dedupKey)) return;
+                seenSignOnPole.add(dedupKey);
+                if (signType.startsWith('mandatory_')) {
+                    window.mandatorySigns.push({
+                        x: pos.x,
+                        z: pos.z,
+                        type: signType,
+                        azimut,
+                        heading: azimut !== null ? (azimut * Math.PI / 180) : null
+                    });
+                }
+                const stackIdx = poleUsedCount.get(poleId) || 0;
+                poleUsedCount.set(poleId, stackIdx + 1);
+
+                if (stackIdx === 0) {
+                    poleMatrices.push({ x: pos.x, y: 1.225, z: pos.z });
+                    officialSignCoords.push({ x: pos.x, z: pos.z });
+                }
+                const plate = createOrientedSignPlate(signType, signVal, azimut, overrideRotY);
+                plate.position.set(pos.x, 3.18 + stackIdx * 1.62, pos.z);
+                scene.add(plate);
+
+                if (stackIdx === 0 && (signType === 'zone' || isEinbahnType(signType)) && count % 12 === 2) {
+                    placeSittingCat(pos.x, isEinbahnType(signType) ? 3.72 : 3.96, pos.z, azimut !== null ? -(azimut * Math.PI / 180) : 0, count);
+                }
+                count++;
+            });
+
+            if (poleMatrices.length > 0) {
+                const poleInst = new THREE.InstancedMesh(signPoleGeo, signPoleMat, poleMatrices.length);
+                const dummy = new THREE.Object3D();
+                poleMatrices.forEach((pm, i) => { dummy.position.set(pm.x, pm.y, pm.z); dummy.updateMatrix(); poleInst.setMatrixAt(i, dummy.matrix); });
+                scene.add(poleInst);
+            }
+            if (count > 0) showWarning(`✅ ${count} resmi Hamburg tabelası yüklendi`);
+        }
+    } catch (err) { console.error(err); }
+
+    rebuildZebraCrossingsMesh();
+
+    if (typeof roadGraph !== 'undefined' && typeof addSign3DToScene === 'function') {
+        const auto215Placed = [];
+        roadGraph.forEach(node => {
+            if (!node.isRoundabout || !node.incoming) return;
+            for (let i = 0; i < node.incoming.length; i++) {
+                const inc = node.incoming[i];
+                const edge = inc.edge;
+                if (!edge || edge.isRoundabout || edge.highway === 'service') continue;
+                const fn = roadGraph.get(inc.from);
+                if (!fn) continue;
+
+                const inH = Math.atan2(node.x - fn.x, node.z - fn.z);
+                const nearOfficial = official215Coords.some(p => Math.hypot(p.x - node.x, p.z - node.z) <= 18.0);
+                const nearAuto = auto215Placed.some(p => Math.hypot(p.x - node.x, p.z - node.z) <= 14.0);
+                if (nearOfficial || nearAuto) continue;
+
+                const curb = getStrictCurbPos(node.x, node.z, inH, (edge.width || 7.0) * 0.5, 1.35);
+                const mesh = addSign3DToScene(curb.x, curb.z, 'roundabout', '', null, inH + Math.PI);
+                roundaboutSignMeshes.push(mesh);
+                officialSignCoords.push({ x: curb.x, z: curb.z });
+                auto215Placed.push({ x: node.x, z: node.z });
+            }
+        });
+    }
+
+    await fetchHamburgLights();
+    await fetchHamburgTrees();
+    await fetchHamburgPois();
+}
+
+function registerZebraCrossingAt(rawX, rawZ) {
+    const r = findNearestRoadInfo(rawX, rawZ);
+    if (!r) return false;
+    if (window.zebraCrossings.some(zc => Math.hypot(zc.x - r.x, zc.z - r.z) < 15)) return false;
+
+    const roadW = Math.max(4.5, r.width || 7.0);
+    const dirX = Math.sin(r.angle);
+    const dirZ = Math.cos(r.angle);
+    window.zebraCrossings.push({
+        x: r.x,
+        z: r.z,
+        dirX,
+        dirZ,
+        width: roadW,
+        angle: r.angle,
+        y: r.y || 0.1
+    });
+
+    if (typeof zebraLocations !== 'undefined' && !zebraLocations.some(z => Math.hypot(z.x - r.x, z.z - r.z) < 15)) {
+        zebraLocations.push({ x: r.x, z: r.z });
+    }
+    if (typeof spawnPedestrianForZebra === 'function' && (!window.SIM_CONFIG || window.SIM_CONFIG.enableFreeTraffic !== false)) {
+        spawnPedestrianForZebra(r.x, r.z, r.angle, roadW, window.zebraCrossings.length - 1);
+    }
+    return true;
+}
+
+function rebuildZebraCrossingsMesh() {
+    if (zebraCrossingsMesh) {
+        scene.remove(zebraCrossingsMesh);
+        if (zebraCrossingsMesh.geometry) zebraCrossingsMesh.geometry.dispose();
+        if (zebraCrossingsMesh.material) zebraCrossingsMesh.material.dispose();
+        zebraCrossingsMesh = null;
+    }
+    if (!window.zebraCrossings.length) return;
+
+    const geos = [];
+    for (let k = 0; k < window.zebraCrossings.length; k++) {
+        const zc = window.zebraCrossings[k];
+        const span = Math.max(4.5, zc.width - 0.5);
+        const step = 1.0;
+        const count = Math.max(4, Math.floor(span / step));
+        const startOff = -((count - 1) * step) * 0.5;
+        const rightX = -zc.dirZ;
+        const rightZ = zc.dirX;
+        const yPos = (zc.y !== undefined ? zc.y : RENDER_LAYERS.ASPHALT) + (RENDER_LAYERS.MARKINGS - RENDER_LAYERS.ASPHALT);
+
+        for (let i = 0; i < count; i++) {
+            const off = startOff + i * step;
+            const sg = new THREE.PlaneGeometry(0.5, 3.0);
+            sg.rotateX(-Math.PI / 2);
+            sg.rotateY(zc.angle);
+            sg.translate(zc.x + rightX * off, yPos, zc.z + rightZ * off);
+            geos.push(sg);
+        }
+    }
+
+    const merged = mergeBufferGeometries(geos);
+    if (merged) {
+        const mat = new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.94,
+            depthWrite: false
+        });
+        zebraCrossingsMesh = new THREE.Mesh(merged, mat);
+        zebraCrossingsMesh.renderOrder = 3;
+        scene.add(zebraCrossingsMesh);
+    }
+}
+
+async function fetchHamburgLights() {
+    const regionId = (typeof getActiveRegionId === 'function') ? getActiveRegionId() : null;
+    try {
+        let res = regionId ? await fetch(`./regions/${regionId}_lights.json`, { cache: 'no-store' }) : null;
+        if (!res || !res.ok) res = await fetch('./hamburg_lights.json', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        let added = 0;
+
+        (data.features || []).forEach((feat, idx) => {
+            const geom = feat && feat.geometry;
+            if (!geom || !geom.coordinates) return;
+            let pt = null;
+            if (geom.type === 'Point' && geom.coordinates.length >= 2) pt = geom.coordinates;
+            else if (geom.type === 'MultiPoint' && geom.coordinates.length > 0 && geom.coordinates[0].length >= 2) pt = geom.coordinates[0];
+            if (!pt) return;
+
+            const [lon, lat] = pt;
+            const pos = latLonToXZ(lat, lon);
+            if (!Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return;
+
+            if (typeof trafficLights !== 'undefined' && trafficLights.some(tl => tl.x !== undefined && tl.z !== undefined && Math.hypot(tl.x - pos.x, tl.z - pos.z) < 18)) {
+                return;
+            }
+
+            const rInfo = findNearestRoadInfo(pos.x, pos.z);
+            const curb = getStrictCurbPos(pos.x, pos.z, rInfo ? rInfo.angle : 0, rInfo ? rInfo.width * 0.5 : 3.5, 1.4);
+            const isEW = rInfo ? (Math.abs(Math.sin(rInfo.angle)) > Math.abs(Math.cos(rInfo.angle))) : (idx % 2 === 1);
+            const phaseGroup = isEW ? 'EW' : 'NS';
+            const phaseOffset = isEW ? 8 : 0;
+
+            createTrafficLight(curb.x, curb.z, {
+                heading: rInfo ? rInfo.angle : 0,
+                phaseOffset,
+                phaseGroup,
+                arrows: [],
+                grunpfeil: false,
+                pedestrian: true,
+                bike: false,
+                blinking: 'off'
+            });
+
+            if (typeof roadGraph !== 'undefined' && typeof nodeSigns !== 'undefined') {
+                let bestNode = null, bestD = 16;
+                roadGraph.forEach(nd => {
+                    if (!nd.neighbors || nd.neighbors.length < 2) return;
+                    const d = Math.hypot(nd.x - pos.x, nd.z - pos.z);
+                    if (d < bestD) { bestD = d; bestNode = nd; }
+                });
+                if (bestNode && !nodeSigns.has(String(bestNode.id))) {
+                    nodeSigns.set(String(bestNode.id), 'signal');
+                }
+            }
+            added++;
+        });
+        if (added > 0) console.log(`🚦 ${added} resmi Hamburg trafik ışığı eklendi`);
+    } catch (err) { console.error(err); }
+}
+
+async function fetchHamburgTrees() {
+    const regionId = (typeof getActiveRegionId === 'function') ? getActiveRegionId() : null;
+    try {
+        let res = regionId ? await fetch(`./regions/${regionId}_trees.json`, { cache: 'no-store' }) : null;
+        if (!res || !res.ok) res = await fetch('./hamburg_trees.json', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const validTrees = [];
+
+        const junctionNodes = [];
+        if (typeof roadGraph !== 'undefined' && roadGraph.size > 0) {
+            roadGraph.forEach(nd => {
+                const connectedIds = new Set();
+                if (nd.neighbors) nd.neighbors.forEach(e => connectedIds.add(e.to));
+                if (nd.incoming) nd.incoming.forEach(inc => connectedIds.add(inc.from));
+                if (connectedIds.size >= 3) {
+                    junctionNodes.push({ x: nd.x, z: nd.z });
+                }
+            });
+        }
+
+        const allSignPoints = [];
+        for (let i = 0; i < officialSignCoords.length; i++) allSignPoints.push(officialSignCoords[i]);
+        if (typeof hamburgPrioritySigns !== 'undefined') {
+            for (let i = 0; i < hamburgPrioritySigns.length; i++) {
+                allSignPoints.push({ x: hamburgPrioritySigns[i].x, z: hamburgPrioritySigns[i].z });
+            }
+        }
+        if (Array.isArray(window.mandatorySigns)) {
+            for (let i = 0; i < window.mandatorySigns.length; i++) {
+                allSignPoints.push({ x: window.mandatorySigns[i].x, z: window.mandatorySigns[i].z });
+            }
+        }
+
+        (data.features || []).forEach(feat => {
+            const geom = feat && feat.geometry;
+            if (!geom || !geom.coordinates) return;
+            let pt = null;
+            if (geom.type === 'Point' && geom.coordinates.length >= 2) pt = geom.coordinates;
+            else if (geom.type === 'MultiPoint' && geom.coordinates.length > 0 && geom.coordinates[0].length >= 2) pt = geom.coordinates[0];
+            if (!pt) return;
+
+            const [lon, lat] = pt;
+            const pos = latLonToXZ(lat, lon);
+            if (!Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return;
+
+            const rInfo = findNearestRoadInfo(pos.x, pos.z);
+            if (rInfo && rInfo.dist < 4.0) return;
+            if (isOnAnyRoad(pos.x, pos.z, 0.5) || isNearElevatedBridgeOrRamp(pos.x, pos.z, 2.5) || isInsideAnyBuilding(pos.x, pos.z, 0.3)) return;
+
+            if (junctionNodes.some(jn => Math.hypot(jn.x - pos.x, jn.z - pos.z) < 12.0)) return;
+            if (typeof trafficLights !== 'undefined' && trafficLights.some(tl => tl && tl.x !== undefined && Math.hypot(tl.x - pos.x, tl.z - pos.z) < 5.0)) return;
+            if (allSignPoints.some(sp => Math.hypot(sp.x - pos.x, sp.z - pos.z) < 5.0)) return;
+
+            const p = feat.properties || {};
+            const kd = Number(p.kronendurchmesser);
+            let s = 0.9;
+            if (Number.isFinite(kd) && kd > 0) {
+                s = Math.max(0.65, Math.min(1.15, 0.58 + (kd / 16) * 0.55));
+            }
+            validTrees.push({ x: pos.x, z: pos.z, s });
+        });
+
+        if (validTrees.length === 0) return;
+
+        clearTreeMeshes(proceduralTreeMeshes);
+        clearTreeMeshes(officialTreeMeshes);
+
+        const trunkInst = new THREE.InstancedMesh(
+            new THREE.CylinderGeometry(0.18, 0.24, 4.5, 6),
+            new THREE.MeshLambertMaterial({ color: 0x5c3a21 }),
+            validTrees.length
+        );
+        const crownInst = new THREE.InstancedMesh(
+            new THREE.DodecahedronGeometry(1.2, 0),
+            new THREE.MeshLambertMaterial({ color: 0x3b7d3b }),
+            validTrees.length
+        );
+        const dummy = new THREE.Object3D();
+        validTrees.forEach((tp, i) => {
+            dummy.position.set(tp.x, 2.25, tp.z);
+            dummy.scale.set(1, 1, 1);
+            dummy.updateMatrix();
+            trunkInst.setMatrixAt(i, dummy.matrix);
+
+            dummy.position.set(tp.x, 5.2, tp.z);
+            dummy.scale.setScalar(tp.s);
+            dummy.updateMatrix();
+            crownInst.setMatrixAt(i, dummy.matrix);
+        });
+        trunkInst.instanceMatrix.needsUpdate = true;
+        crownInst.instanceMatrix.needsUpdate = true;
+        scene.add(trunkInst, crownInst);
+        officialTreeMeshes.push(trunkInst, crownInst);
+        console.log(`🌳 ${validTrees.length} resmi Hamburg sokak ağacı yüklendi`);
+    } catch (err) { console.error(err); }
+}
+
+function clearPoiSprites() {
+    while (window.hamburgPoiSprites.length > 0) {
+        const item = window.hamburgPoiSprites.pop();
+        if (item && item.sprite) {
+            scene.remove(item.sprite);
+            if (item.sprite.material) {
+                if (item.sprite.material.map) item.sprite.material.map.dispose();
+                item.sprite.material.dispose();
+            }
+        }
+    }
+}
+
+function createPoiSpriteTexture(category, name, religion = '') {
+    const rawName = String(name || '').trim();
+    let icon = '📍';
+    let bg = '#334155';
+    let border = '#94a3b8';
+    let fg = '#ffffff';
+    let label = rawName;
+
+    if (category === 'market') {
+        icon = '🛒';
+        bg = '#1b7a3d';
+        border = '#86efac';
+    } else if (category === 'doner') {
+        icon = '🥙';
+        bg = '#d95f02';
+        border = '#fed7aa';
+        label = /^döner\s*:/i.test(rawName) ? rawName : `Döner: ${rawName}`;
+    } else if (category === 'bakery') {
+        icon = '🥐';
+        bg = '#b45309';
+        border = '#fde68a';
+    } else if (category === 'school') {
+        icon = '🏫';
+        bg = '#eab308';
+        border = '#1e3a8a';
+        fg = '#0f172a';
+    } else if (category === 'worship') {
+        const isMosque = religion === 'muslim' || religion === 'islam' || /cami|moschee|mosque|islam|eyüp|fatih|merkez/i.test(rawName);
+        icon = isMosque ? '🕌' : '⛪';
+        bg = '#6b21a8';
+        border = '#e9d5ff';
+    } else if (category === 'pharmacy') {
+        icon = '💊';
+        bg = '#dc2626';
+        border = '#fecaca';
+    } else if (category === 'station') {
+        icon = '🚇';
+        bg = '#1d4ed8';
+        border = '#93c5fd';
+    }
+
+    const c = document.createElement('canvas');
+    c.height = 192;
+    const ctx = c.getContext('2d');
+    const fullText = `${icon} ${label}`.replace(/\s+/g, ' ').trim();
+    const paddingX = 32;
+    let fontSize = 36;
+    ctx.font = `800 ${fontSize}px system-ui, -apple-system, sans-serif`;
+    let textWidth = ctx.measureText(fullText).width;
+    const maxCanvasWidth = c.height * 22 / 3.6;
+    const maxTextWidth = maxCanvasWidth - paddingX * 2;
+    if (textWidth > maxTextWidth) {
+        fontSize *= maxTextWidth / textWidth;
+        ctx.font = `800 ${fontSize}px system-ui, -apple-system, sans-serif`;
+        textWidth = ctx.measureText(fullText).width;
+    }
+    c.width = Math.ceil(textWidth + paddingX * 2);
+    const W = c.width, H = c.height;
+    const cardX = 10, cardY = 12, cardW = W - 20, cardH = H - 24, r = 24;
+    ctx.fillStyle = bg;
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(cardX + r, cardY);
+    ctx.lineTo(cardX + cardW - r, cardY);
+    ctx.quadraticCurveTo(cardX + cardW, cardY, cardX + cardW, cardY + r);
+    ctx.lineTo(cardX + cardW, cardY + cardH - r);
+    ctx.quadraticCurveTo(cardX + cardW, cardY + cardH, cardX + cardW - r, cardY + cardH);
+    ctx.lineTo(cardX + r, cardY + cardH);
+    ctx.quadraticCurveTo(cardX, cardY + cardH, cardX, cardY + cardH - r);
+    ctx.lineTo(cardX, cardY + r);
+    ctx.quadraticCurveTo(cardX, cardY, cardX + r, cardY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = fg;
+    ctx.font = `800 ${fontSize}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(fullText, W * 0.5, H * 0.5);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = 4;
+    return tex;
+}
+
+async function fetchHamburgPois() {
+    const regionId = (typeof getActiveRegionId === 'function') ? getActiveRegionId() : null;
+    try {
+        let res = regionId ? await fetch(`./regions/${regionId}_pois.json`, { cache: 'no-store' }) : null;
+        if (!res || !res.ok) res = await fetch('./hamburg_pois.json', { cache: 'no-store' });
+        if (!res || !res.ok) return;
+        const data = await res.json();
+        const pois = Array.isArray(data) ? data : (data.pois || []);
+        clearPoiSprites();
+
+        pois.forEach(poi => {
+            if (!poi || !poi.name || poi.lat === undefined || poi.lon === undefined) return;
+            const pos = latLonToXZ(poi.lat, poi.lon);
+            if (!Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return;
+
+            const tex = createPoiSpriteTexture(poi.category, poi.name, poi.religion || '');
+            const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+            const sprite = new THREE.Sprite(mat);
+            const labelWorldHeight = 3.6;
+            const roofTopY = getBuildingRoofTopY(pos.x, pos.z, 2);
+            const labelY = roofTopY === null ? 6.5 : roofTopY + labelWorldHeight * 0.5 + 1.2;
+            sprite.position.set(pos.x, labelY, pos.z);
+            sprite.scale.set(labelWorldHeight * (tex.image.width / tex.image.height), labelWorldHeight, 1);
+            sprite.visible = Math.hypot(pos.x, pos.z) < 180;
+            scene.add(sprite);
+            window.hamburgPoiSprites.push({ sprite, x: pos.x, z: pos.z, category: poi.category, name: poi.name });
+        });
+        if (window.hamburgPoiSprites.length > 0) {
+            console.log(`🏷️ ${window.hamburgPoiSprites.length} Hamburg POI 3D tabelası yerleştirildi`);
+        }
+    } catch (err) { console.error(err); }
+}
+
+window.updateHamburgPoiVisibility = function updateHamburgPoiVisibility(refX, refZ) {
+    if (!window.hamburgPoiSprites.length) return;
+    for (let i = 0; i < window.hamburgPoiSprites.length; i++) {
+        const item = window.hamburgPoiSprites[i];
+        if (!item || !item.sprite) continue;
+        item.sprite.visible = Math.hypot(item.x - refX, item.z - refZ) < 180;
+    }
+};
