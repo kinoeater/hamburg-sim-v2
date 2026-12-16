@@ -318,25 +318,45 @@ class HamburgFilter(osmium.SimpleHandler):
         am = tags.get("amenity", "")
         hc = tags.get("healthcare", "")
         pt = tags.get("public_transport", "")
+        shop = tags.get("shop", "")
+        rw = tags.get("railway", "")
+        st = tags.get("station", "")
+        leis = tags.get("leisure", "")
 
-        if (
+        is_traffic_node = (
             hw in {"traffic_signals", "stop", "give_way", "crossing", "bus_stop"}
             or "crossing" in tags
             or "traffic_sign" in tags
             or pt in {"platform", "stop_position"}
-            or am in {"school", "kindergarten", "hospital", "clinic", "place_of_worship"}
+        )
+        is_poi_node = (
+            am in {
+                "school", "kindergarten", "hospital", "clinic",
+                "place_of_worship", "fuel", "vehicle_inspection",
+                "pharmacy", "bank",
+            }
             or hc in {"hospital", "clinic"}
-            or am in {"fuel", "vehicle_inspection"}
-            or tags.get("shop") in {"supermarket", "mall", "department_store", "wholesale", "doityourself"}
-            or tags.get("railway") in {"station", "subway_entrance", "halt"}
-            or tags.get("station") in {"subway", "light_rail"}
-        ):
+            or shop in {
+                "supermarket", "convenience", "chemist", "drugstore", "bakery",
+                "mall", "department_store", "wholesale", "doityourself",
+            }
+            or rw in {"station", "subway_entrance", "halt"}
+            or st in {"subway", "light_rail"}
+            or leis in {"playground", "park"}
+        )
+
+        if is_traffic_node or is_poi_node:
+            if is_traffic_node:
+                node_tags = tags
+            else:
+                poi_tag_keys = ("name", "brand", "shop", "amenity", "railway", "station", "leisure", "religion", "operator")
+                node_tags = {k: tags[k] for k in poi_tag_keys if k in tags}
             self.elements.append({
                 "type": "node",
                 "id": n.id,
                 "lat": round(lat, 6),
                 "lon": round(lon, 6),
-                "tags": tags,
+                "tags": node_tags,
             })
 
     def way(self, w):

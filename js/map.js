@@ -622,8 +622,8 @@ function classifyLandmark(tags) {
         return { kind: 'mall', label: name || 'Einkaufszentrum', bg: '#1e3a8a', fg: '#ffffff', border: '#facc15' };
     }
 
-    if (shop === 'supermarket' || shop === 'wholesale' || shop === 'doityourself' ||
-        /selgros|edeka|rewe|lidl|aldi|penny|kaufland|netto|bauhaus|obi|ikea|budni/.test(low)) {
+    if (shop === 'supermarket' || shop === 'wholesale' || shop === 'doityourself' || shop === 'convenience' || shop === 'chemist' || shop === 'drugstore' ||
+        /selgros|edeka|rewe|lidl|aldi|penny|kaufland|netto|markant|bauhaus|obi|ikea|budni|rossmann|\bdm\b/.test(low)) {
         let bg = '#0f766e', fg = '#ffffff', border = '#ffffff';
         if (low.includes('selgros')) { bg = '#b91c1c'; fg = '#ffffff'; border = '#facc15'; }
         else if (low.includes('edeka')) { bg = '#facc15'; fg = '#004b93'; border = '#004b93'; }
@@ -2086,7 +2086,7 @@ function computeNodeElevations(elements) {
     return elev;
 }
 
-const BRAND_SIGN_KEYWORDS = ['edeka', 'penny', 'lidl', 'rewe', 'aldi', 'selgros', 'netto', 'budni', 'rossmann', 'tüv', 'tuev', 'tuv'];
+const BRAND_SIGN_KEYWORDS = ['edeka', 'penny', 'lidl', 'rewe', 'aldi', 'selgros', 'netto', 'markant', 'budni', 'rossmann', 'dm', 'tüv', 'tuev', 'tuv'];
 const _brandSpriteMatCache = new Map();
 
 function getBrandLabelMat(text, maxWallLen = 14) {
@@ -2160,6 +2160,12 @@ function getBrandLabelMat(text, maxWallLen = 14) {
             ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 18; ctx.strokeRect(16, 16, 480, 480);
             ctx.fillStyle = '#FFFFFF'; ctx.font = '900 84px sans-serif';
             ctx.fillText('ROSSMANN', 256, 262);
+        } else if (/\bdm\b/.test(low)) {
+            ctx.fillStyle = '#002D72'; ctx.fillRect(0, 0, 512, 512);
+            ctx.fillStyle = '#FFD500'; ctx.fillRect(0, 380, 512, 56);
+            ctx.fillStyle = '#E30613'; ctx.fillRect(0, 436, 512, 56);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 180px sans-serif';
+            ctx.fillText('dm', 256, 220);
         } else {
             c.height = 256;
             let fontSize = display.length > 10 ? 58 : 86;
@@ -2224,6 +2230,11 @@ function renderMap(elements) {
     elements = Array.isArray(elements) ? elements : (Array.isArray(elements?.elements) ? elements.elements : []);
     buildingGrid.clear();
     clearPoiSprites();
+    window.mapElementPoiObjects = window.mapElementPoiObjects || [];
+    while (window.mapElementPoiObjects.length > 0) {
+        const obj = window.mapElementPoiObjects.pop();
+        if (obj && obj.group) scene.remove(obj.group);
+    }
     window.navLandmarks.length = 0;
     window.sperrflaechen.length = 0;
     window.mandatorySigns.length = 0;
@@ -2312,7 +2323,7 @@ function renderMap(elements) {
     const footwayPts = [], cyclewayPts = [];
     const labeledStreets = new Set(), labeledPOIs = new Set();
     const pendingBaustelles = [], fallbackBusCandidates = [];
-    const pendingRoofSigns = [], pendingGasStations = [], pendingTransit = [], pendingBrandFacadeSigns = [];
+    const pendingRoofSigns = [], pendingGasStations = [], pendingTransit = [], pendingBrandFacadeSigns = [], pendingElementPois3D = [];
     const pendingStreetPoiLabels = [];
     const mallWallGeos = [], schoolWallGeos = [];
     const nodeElev = computeNodeElevations(elements);
@@ -2964,13 +2975,18 @@ function renderMap(elements) {
                 }
                 if (poiKind === 'kirche') addChurchTower(pos.x, pos.z, 0);
             }
-            const lm = classifyLandmark(tags);
-            const brandLabel = inspectBrandPoi(tags);
-            if (lm && lm.kind === 'fuel') pendingGasStations.push({ x: pos.x, z: pos.z, label: lm.label, bg: lm.bg, fg: lm.fg });
-            else if (lm && lm.kind === 'transit') pendingTransit.push({ x: pos.x, z: pos.z, transitType: lm.transitType, label: lm.label });
-            else if (lm && (lm.kind === 'tuv' || lm.kind === 'mall' || lm.kind === 'market') && !brandLabel) pendingRoofSigns.push({ x: pos.x, z: pos.z, isNode: true, label: lm.label, bg: lm.bg, fg: lm.fg, border: lm.border });
-            if (brandLabel) {
-                pendingBrandFacadeSigns.push({ isNode: true, label: brandLabel, cx: pos.x, cz: pos.z });
+            const nodePoi3D = extractPoi3DFromTags(tags);
+            if (nodePoi3D) {
+                pendingElementPois3D.push({ isNode: true, poi: nodePoi3D, x: pos.x, z: pos.z });
+            } else {
+                const lm = classifyLandmark(tags);
+                const brandLabel = inspectBrandPoi(tags);
+                if (lm && lm.kind === 'fuel') pendingGasStations.push({ x: pos.x, z: pos.z, label: lm.label, bg: lm.bg, fg: lm.fg });
+                else if (lm && lm.kind === 'transit') pendingTransit.push({ x: pos.x, z: pos.z, transitType: lm.transitType, label: lm.label });
+                else if (lm && (lm.kind === 'tuv' || lm.kind === 'mall' || lm.kind === 'market') && !brandLabel) pendingRoofSigns.push({ x: pos.x, z: pos.z, isNode: true, label: lm.label, bg: lm.bg, fg: lm.fg, border: lm.border });
+                if (brandLabel) {
+                    pendingBrandFacadeSigns.push({ isNode: true, label: brandLabel, cx: pos.x, cz: pos.z });
+                }
             }
             if (tags.highway === 'bus_stop' || tags.public_transport === 'platform' || tags.public_transport === 'stop_position') osmBusStopNodes.push({ x: pos.x, z: pos.z });
             if (tags.highway === 'crossing') {
@@ -3074,7 +3090,8 @@ function renderMap(elements) {
             ['supermarket', 'warehouse', 'industrial', 'commercial'].includes(String(tags.shop || '').toLowerCase()) ||
             Boolean(wayLm && wayLm.kind === 'market');
 
-        const isFuelWay = wayLm && wayLm.kind === 'fuel';
+        const wayPoi3D = extractPoi3DFromTags(tags);
+        const isFuelWay = !wayPoi3D && wayLm && wayLm.kind === 'fuel';
         if (isFuelWay) {
             pendingGasStations.push({ x: midPt.x, z: midPt.z, label: wayLm.label, bg: wayLm.bg, fg: wayLm.fg });
         }
@@ -3251,13 +3268,23 @@ function renderMap(elements) {
                 roofBuckets[pIdx].push(rg);
             }
 
-            if (wayLm && (wayLm.kind === 'mall' || wayLm.kind === 'market' || wayLm.kind === 'tuv') && !wayBrandLabel) {
+            if (!wayPoi3D && wayLm && (wayLm.kind === 'mall' || wayLm.kind === 'market' || wayLm.kind === 'tuv') && !wayBrandLabel) {
                 pendingRoofSigns.push({ x: midPt.x, z: midPt.z, wayPts, wallH, label: wayLm.label, bg: wayLm.bg, fg: wayLm.fg, border: wayLm.border });
             } else if (wayPoi && (wayPoi === 'schule' || wayPoi === 'kita' || wayPoi === 'krankenhaus')) {
                 pendingRoofSigns.push({ x: midPt.x, z: midPt.z, wayPts, wallH, label: (el.tags.name || wayPoi.toUpperCase()), bg: wayPoi === 'krankenhaus' ? '#dc2626' : '#0369a1', fg: '#ffffff', border: '#ffffff' });
             }
         }
-        if (wayBrandLabel && !buildingSuppressed) {
+        if (wayPoi3D) {
+            pendingElementPois3D.push({
+                isNode: false,
+                poi: wayPoi3D,
+                x: midPt.x,
+                z: midPt.z,
+                pts: wayPts,
+                isBuilding: Boolean(buildingTag),
+                bHeight: bHeight || 0
+            });
+        } else if (wayBrandLabel && !buildingSuppressed) {
             pendingBrandFacadeSigns.push({ isNode: false, label: wayBrandLabel, cx: midPt.x, cz: midPt.z, bHeight, pts: wayPts });
         }
 
@@ -4624,6 +4651,25 @@ function renderMap(elements) {
         createTransitStationSign(pos.x, pos.z, t.transitType, t.label);
     });
 
+    pendingElementPois3D.sort((a, b) => (a.isNode === b.isNode ? 0 : (a.isNode ? 1 : -1)));
+    pendingElementPois3D.forEach(item => {
+        if (!item.isNode && Array.isArray(item.pts) && item.pts.length >= 2) {
+            const edgePos = findRoadFacingEdgePos(item.pts, item.x, item.z);
+            if (item.poi.category === 'fuel') {
+                const allowCanopy = !item.isBuilding || (item.bHeight <= 5.5);
+                tryPlaceHamburgPoi3D(item.poi, { x: item.x, z: item.z }, {
+                    targetList: window.mapElementPoiObjects,
+                    allowCanopy,
+                    totemPos: edgePos
+                });
+            } else {
+                tryPlaceHamburgPoi3D(item.poi, edgePos, { targetList: window.mapElementPoiObjects });
+            }
+        } else {
+            tryPlaceHamburgPoi3D(item.poi, { x: item.x, z: item.z }, { targetList: window.mapElementPoiObjects });
+        }
+    });
+
     const genericNavNames = new Set([
         'supermarkt', 'tankstelle', 'einkaufszentrum', 'schule', 'kita',
         'krankenhaus', 'kirche', 'market', 'shop', 'station', 'u', 's'
@@ -5704,6 +5750,375 @@ async function fetchHamburgTrees() {
     } catch (err) { console.error(err); }
 }
 
+window.hamburgPoiObjects = window.hamburgPoiObjects || [];
+const _poiBrandTexCache = new Map();
+const _poiPoleMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+const _poiPylonPoleGeo = new THREE.CylinderGeometry(0.11, 0.13, 6.0, 8);
+const _poiTransitPoleGeo = new THREE.CylinderGeometry(0.10, 0.12, 5.5, 8);
+const _poiPylonBoxGeo = new THREE.BoxGeometry(2.4, 1.4, 0.22);
+const _poiTransitBoxGeo = new THREE.BoxGeometry(1.5, 2.0, 0.20);
+const _poiCanopyPillarGeo = new THREE.CylinderGeometry(0.14, 0.14, 4.5, 8);
+const _poiCanopyRoofGeo = new THREE.BoxGeometry(10.0, 0.65, 6.0);
+const _poiFuelTotemGeo = new THREE.BoxGeometry(1.4, 5.6, 0.28);
+
+function getCachedPoiBrandTexture(cacheKey, drawFn, width = 512, height = 320) {
+    if (_poiBrandTexCache.has(cacheKey)) return _poiBrandTexCache.get(cacheKey);
+    const c = document.createElement('canvas');
+    c.width = width;
+    c.height = height;
+    const ctx = c.getContext('2d');
+    if (ctx) drawFn(ctx, width, height);
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = 4;
+    _poiBrandTexCache.set(cacheKey, tex);
+    return tex;
+}
+
+function getPoiGroundY(x, z) {
+    if (typeof getNearbySegments !== 'function') return 0;
+    const segs = getNearbySegments(x, z);
+    let bestD = 12, bestY = 0;
+    for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        const d = distToSegment(x, z, s).dist;
+        if (d < bestD) {
+            bestD = d;
+            bestY = Math.max(0, ((s.y1 || 0) + (s.y2 || 0)) * 0.5);
+        }
+    }
+    return bestY;
+}
+
+function createSupermarketTotemTex(brandKey) {
+    return getCachedPoiBrandTexture(`market_${brandKey}`, (ctx, W, H) => {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        if (brandKey === 'edeka') {
+            ctx.fillStyle = '#FFD500'; ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#004B93'; ctx.lineWidth = 18; ctx.strokeRect(9, 9, W - 18, H - 18);
+            ctx.fillStyle = '#004B93'; ctx.font = '900 108px sans-serif';
+            ctx.fillText('EDEKA', W * 0.5, H * 0.52);
+        } else if (brandKey === 'rewe') {
+            ctx.fillStyle = '#CC071E'; ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 14; ctx.strokeRect(7, 7, W - 14, H - 14);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 118px sans-serif';
+            ctx.fillText('REWE', W * 0.5, H * 0.52);
+        } else if (brandKey === 'lidl') {
+            ctx.fillStyle = '#0050AA'; ctx.fillRect(0, 0, W, H);
+            ctx.beginPath(); ctx.arc(W * 0.5, H * 0.5, H * 0.41, 0, Math.PI * 2);
+            ctx.fillStyle = '#FFF000'; ctx.fill();
+            ctx.lineWidth = 14; ctx.strokeStyle = '#E60A14'; ctx.stroke();
+            ctx.fillStyle = '#0050AA'; ctx.font = '900 84px sans-serif';
+            ctx.fillText('LIDL', W * 0.5, H * 0.52);
+        } else if (brandKey === 'aldi') {
+            ctx.fillStyle = '#00205B'; ctx.fillRect(0, 0, W, H);
+            ctx.fillStyle = '#F97316'; ctx.fillRect(0, H - 54, W, 27);
+            ctx.fillStyle = '#38BDF8'; ctx.fillRect(0, H - 27, W, 27);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 112px sans-serif';
+            ctx.fillText('ALDI', W * 0.5, H * 0.44);
+        } else if (brandKey === 'penny') {
+            ctx.fillStyle = '#CD1414'; ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#FFED00'; ctx.lineWidth = 16; ctx.strokeRect(8, 8, W - 16, H - 16);
+            ctx.fillStyle = '#FFED00'; ctx.font = '900 104px sans-serif';
+            ctx.fillText('PENNY', W * 0.5, H * 0.52);
+        } else if (brandKey === 'netto') {
+            ctx.fillStyle = '#FFE600'; ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#D6001C'; ctx.lineWidth = 16; ctx.strokeRect(8, 8, W - 16, H - 16);
+            ctx.fillStyle = '#D6001C'; ctx.font = '900 104px sans-serif';
+            ctx.fillText('Netto', W * 0.5, H * 0.52);
+        } else if (brandKey === 'budni') {
+            ctx.fillStyle = '#0066B3'; ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 14; ctx.strokeRect(7, 7, W - 14, H - 14);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 100px sans-serif';
+            ctx.fillText('BUDNI', W * 0.5, H * 0.52);
+        } else if (brandKey === 'rossmann') {
+            ctx.fillStyle = '#D50C2F'; ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 14; ctx.strokeRect(7, 7, W - 14, H - 14);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 76px sans-serif';
+            ctx.fillText('ROSSMANN', W * 0.5, H * 0.52);
+        } else if (brandKey === 'dm') {
+            ctx.fillStyle = '#002D72'; ctx.fillRect(0, 0, W, H);
+            ctx.fillStyle = '#FFD500'; ctx.fillRect(0, H - 54, W, 27);
+            ctx.fillStyle = '#E30613'; ctx.fillRect(0, H - 27, W, 27);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 132px sans-serif';
+            ctx.fillText('dm', W * 0.5, H * 0.44);
+        } else if (brandKey === 'markant') {
+            ctx.fillStyle = '#0055A5'; ctx.fillRect(0, 0, W, H);
+            ctx.fillStyle = '#E30613'; ctx.fillRect(0, H - 36, W, 36);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 12; ctx.strokeRect(6, 6, W - 12, H - 12);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 84px sans-serif';
+            ctx.fillText('MARKANT', W * 0.5, H * 0.46);
+        } else {
+            ctx.fillStyle = '#15803D'; ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 14; ctx.strokeRect(7, 7, W - 14, H - 14);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 96px sans-serif';
+            ctx.fillText('MARKT', W * 0.5, H * 0.52);
+        }
+    });
+}
+
+function createTransitTotemTex(transitType, stationName) {
+    const cleanName = String(stationName || (transitType === 'S' ? 'S-Bahn' : 'U-Bahn')).trim();
+    return getCachedPoiBrandTexture(`transit_${transitType}_${cleanName.toLowerCase()}`, (ctx, W, H) => {
+        ctx.fillStyle = '#0F172A';
+        ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 8;
+        ctx.strokeRect(4, 4, W - 8, H - 8);
+
+        if (transitType === 'S') {
+            ctx.beginPath();
+            ctx.arc(W * 0.5, H * 0.40, W * 0.32, 0, Math.PI * 2);
+            ctx.fillStyle = '#008D4F';
+            ctx.fill();
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = '900 140px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('S', W * 0.5, H * 0.41);
+        } else {
+            const sq = W * 0.62;
+            ctx.fillStyle = '#003D82';
+            ctx.fillRect((W - sq) * 0.5, H * 0.14, sq, sq);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = '900 142px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('U', W * 0.5, H * 0.14 + sq * 0.52);
+        }
+
+        ctx.fillStyle = '#1E293B';
+        ctx.fillRect(10, H * 0.77, W - 20, H * 0.19);
+        ctx.fillStyle = '#F8FAFC';
+        let fs = 34;
+        ctx.font = `700 ${fs}px sans-serif`;
+        const maxW = W - 36;
+        const tw = ctx.measureText(cleanName).width;
+        if (tw > maxW) {
+            fs = Math.max(18, fs * (maxW / tw));
+            ctx.font = `700 ${fs}px sans-serif`;
+        }
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(cleanName, W * 0.5, H * 0.865);
+    }, 320, 420);
+}
+
+function createFuelTotemTex(brandKey, bg, accent, label) {
+    return getCachedPoiBrandTexture(`fuel_${brandKey}`, (ctx, W, H) => {
+        ctx.fillStyle = '#0F172A';
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H * 0.36);
+        ctx.fillStyle = accent;
+        ctx.font = '900 68px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, W * 0.5, H * 0.18);
+
+        ctx.fillStyle = '#1E293B';
+        ctx.fillRect(18, H * 0.42, W - 36, H * 0.52);
+        ctx.fillStyle = '#4ADE80';
+        ctx.font = '800 44px monospace';
+        ctx.fillText('E10  1.74', W * 0.5, H * 0.55);
+        ctx.fillStyle = '#FACC15';
+        ctx.fillText('DSL  1.66', W * 0.5, H * 0.77);
+    }, 256, 512);
+}
+
+function extractPoi3DFromTags(tags) {
+    if (!tags) return null;
+    const rawName = String(tags.name || tags.brand || tags.operator || '').trim();
+    const low = `${rawName} ${tags.brand || ''} ${tags.operator || ''}`.toLowerCase();
+    const shop = String(tags.shop || '').toLowerCase();
+    const am = String(tags.amenity || '').toLowerCase();
+    const rw = String(tags.railway || '').toLowerCase();
+    const st = String(tags.station || '').toLowerCase();
+
+    const isFuel = am === 'fuel' || /\b(shell|aral|jet|hem|esso)\b/.test(low);
+    const isTransit = st === 'subway' || st === 'light_rail' || rw === 'station' || rw === 'subway_entrance' || rw === 'halt' ||
+        /u-bahnhof|u-bahn|s-bahn|\bsubway\b|^u\s+|^s\s+/.test(low);
+    const isMarket = ['supermarket', 'convenience', 'chemist', 'drugstore'].includes(shop) ||
+        /edeka|rewe|lidl|aldi|penny|netto|markant|budni|rossmann|\bdm\b/.test(low);
+
+    if (!isFuel && !isTransit && !isMarket) return null;
+    return {
+        name: rawName || (isFuel ? 'Tankstelle' : (isTransit ? 'Station' : 'Markt')),
+        brand: String(tags.brand || tags.operator || ''),
+        shop,
+        amenity: am,
+        railway: rw,
+        station: st,
+        category: isFuel ? 'fuel' : (isTransit ? 'station' : 'market')
+    };
+}
+
+function resolveSafeTotemPos(x, z, centerX, centerZ) {
+    if (typeof isOnAnyRoad !== 'function' || !isOnAnyRoad(x, z, 0.8)) {
+        return { x, z };
+    }
+    let rx = centerX, rz = centerZ;
+    if ((rx === x && rz === z) && typeof findNearestRoadInfo === 'function') {
+        const nr = findNearestRoadInfo(x, z);
+        if (nr) {
+            const dx = x - nr.x, dz = z - nr.z;
+            const d = Math.hypot(dx, dz) || 1;
+            return { x: x + (dx / d) * 1.5, z: z + (dz / d) * 1.5 };
+        }
+    }
+    const dx = rx - x, dz = rz - z;
+    const d = Math.hypot(dx, dz);
+    if (d > 0.1) {
+        return { x: x + (dx / d) * 1.5, z: z + (dz / d) * 1.5 };
+    }
+    return { x, z };
+}
+
+function findRoadFacingEdgePos(pts, fallbackX, fallbackZ) {
+    if (!Array.isArray(pts) || pts.length < 2 || typeof findNearestRoadInfo !== 'function') {
+        return { x: fallbackX, z: fallbackZ };
+    }
+    let bestPt = null, bestRoad = null, bestDist = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const r = findNearestRoadInfo(p.x, p.z);
+        if (r && r.dist < bestDist) {
+            bestDist = r.dist;
+            bestPt = p;
+            bestRoad = r;
+        }
+        if (i < pts.length - 1) {
+            const n = pts[i + 1];
+            const mx = (p.x + n.x) * 0.5, mz = (p.z + n.z) * 0.5;
+            const rm = findNearestRoadInfo(mx, mz);
+            if (rm && rm.dist < bestDist) {
+                bestDist = rm.dist;
+                bestPt = { x: mx, z: mz };
+                bestRoad = rm;
+            }
+        }
+    }
+    if (!bestPt || !bestRoad) return { x: fallbackX, z: fallbackZ };
+    const dx = bestRoad.x - bestPt.x;
+    const dz = bestRoad.z - bestPt.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 0.25) {
+        const step = Math.min(2.0, Math.max(0.5, d - 1.0));
+        const cx = bestPt.x + (dx / d) * step;
+        const cz = bestPt.z + (dz / d) * step;
+        return resolveSafeTotemPos(cx, cz, fallbackX, fallbackZ);
+    }
+    return resolveSafeTotemPos(bestPt.x, bestPt.z, fallbackX, fallbackZ);
+}
+
+function tryPlaceHamburgPoi3D(poi, pos, opts = {}) {
+    const t = poi.tags || {};
+    const rawName = String(poi.name || t.name || poi.brand || t.brand || t.operator || '').trim();
+    const normName = rawName.toLowerCase();
+    const low = `${rawName} ${poi.brand || t.brand || ''} ${t.operator || ''} ${poi.category || ''}`.toLowerCase();
+    const shop = String(poi.shop || t.shop || '').toLowerCase();
+    const cat = String(poi.category || '').toLowerCase();
+    const rw = String(poi.railway || t.railway || '').toLowerCase();
+    const st = String(poi.station || t.station || '').toLowerCase();
+    const am = String(poi.amenity || t.amenity || '').toLowerCase();
+    const targetList = Array.isArray(opts.targetList) ? opts.targetList : window.hamburgPoiObjects;
+    const rawCheckPos = opts.totemPos || pos;
+    const checkPos = resolveSafeTotemPos(rawCheckPos.x, rawCheckPos.z, pos.x, pos.z);
+
+    const baseY = getPoiGroundY(checkPos.x, checkPos.z);
+    const isDuplicate = (key) => {
+        const allPlaced = [...(window.mapElementPoiObjects || []), ...(window.hamburgPoiObjects || [])];
+        return allPlaced.some(o =>
+            (o.key === key || (normName.length >= 2 && o.name === normName)) &&
+            Math.hypot(o.x - checkPos.x, o.z - checkPos.z) < 20
+        );
+    };
+
+    // 1. Benzin İstasyonu (Tankstelle)
+    if (cat === 'fuel' || am === 'fuel' || /\b(shell|aral|jet|hem|esso)\b/.test(low)) {
+        let brandKey = 'tankstelle', bg = '#334155', accent = '#38BDF8', label = 'TANKSTELLE';
+        if (low.includes('aral')) { brandKey = 'aral'; bg = '#0066CC'; accent = '#FFFFFF'; label = 'ARAL'; }
+        else if (low.includes('shell')) { brandKey = 'shell'; bg = '#FFCC00'; accent = '#DD1D21'; label = 'SHELL'; }
+        else if (low.includes('jet')) { brandKey = 'jet'; bg = '#FFD200'; accent = '#0055A5'; label = 'JET'; }
+        else if (low.includes('hem')) { brandKey = 'hem'; bg = '#008000'; accent = '#FFFFFF'; label = 'HEM'; }
+        else if (low.includes('esso')) { brandKey = 'esso'; bg = '#D71920'; accent = '#FFFFFF'; label = 'ESSO'; }
+        if (isDuplicate(`fuel_${brandKey}`)) return true;
+
+        const grp = new THREE.Group();
+        const allowCanopy = opts.allowCanopy !== false && !(typeof isOnAnyRoad === 'function' && isOnAnyRoad(pos.x, pos.z, 1.5));
+        if (allowCanopy) {
+            const canopyY = getPoiGroundY(pos.x, pos.z);
+            const canopyGrp = new THREE.Group();
+            canopyGrp.position.set(pos.x, canopyY, pos.z);
+            const roofMat = new THREE.MeshLambertMaterial({ color: bg });
+            const roof = new THREE.Mesh(_poiCanopyRoofGeo, roofMat);
+            roof.position.y = 4.5;
+            canopyGrp.add(roof);
+            [[-4.2, -2.3], [4.2, -2.3], [-4.2, 2.3], [4.2, 2.3]].forEach(([px, pz]) => {
+                const pil = new THREE.Mesh(_poiCanopyPillarGeo, _poiPoleMat);
+                pil.position.set(px, 2.25, pz);
+                canopyGrp.add(pil);
+            });
+            grp.add(canopyGrp);
+        }
+
+        const tPos = opts.totemPos ? checkPos : resolveSafeTotemPos(pos.x + 6.2, pos.z, pos.x, pos.z);
+        const fuelTex = createFuelTotemTex(brandKey, bg, accent, label);
+        const fuelMat = new THREE.MeshBasicMaterial({ map: fuelTex });
+        const totem = new THREE.Mesh(_poiFuelTotemGeo, [_poiPoleMat, _poiPoleMat, _poiPoleMat, _poiPoleMat, fuelMat, fuelMat]);
+        totem.position.set(tPos.x, getPoiGroundY(tPos.x, tPos.z) + 2.8, tPos.z);
+        grp.add(totem);
+
+        scene.add(grp);
+        targetList.push({ group: grp, x: checkPos.x, z: checkPos.z, key: `fuel_${brandKey}`, name: normName });
+        return true;
+    }
+
+    // 2. U-Bahn & S-Bahn Giriş Totemleri
+    const isU = st === 'subway' || rw === 'subway_entrance' || /u-bahnhof|\bu-bahn\b|\bsubway\b|^u\s+/i.test(rawName);
+    const isS = st === 'light_rail' || rw === 'station' || /\bs-bahn\b|^s\s+/i.test(rawName);
+    if (cat === 'station' || isU || isS) {
+        const tType = isU ? 'U' : 'S';
+        const key = `transit_${tType}_${normName}`;
+        if (isDuplicate(key)) return true;
+        const grp = new THREE.Group();
+        grp.position.set(checkPos.x, baseY, checkPos.z);
+        const pole = new THREE.Mesh(_poiTransitPoleGeo, _poiPoleMat);
+        pole.position.y = 2.75;
+        const tex = createTransitTotemTex(tType, rawName);
+        const faceMat = new THREE.MeshBasicMaterial({ map: tex });
+        const box = new THREE.Mesh(_poiTransitBoxGeo, [_poiPoleMat, _poiPoleMat, _poiPoleMat, _poiPoleMat, faceMat, faceMat]);
+        box.position.y = 5.1;
+        grp.add(pole, box);
+        scene.add(grp);
+        targetList.push({ group: grp, x: checkPos.x, z: checkPos.z, key, name: normName });
+        return true;
+    }
+
+    // 3. Süpermarket & Drogerie Marka Totemleri
+    const marketBrands = ['edeka', 'rewe', 'lidl', 'aldi', 'penny', 'netto', 'markant', 'budni', 'rossmann', 'dm'];
+    const matchedBrand = marketBrands.find(b => (b === 'dm' ? /\bdm\b/.test(low) : low.includes(b)));
+    const isMarket = cat === 'market' || ['supermarket', 'convenience', 'chemist', 'drugstore'].includes(shop) || Boolean(matchedBrand);
+    if (isMarket) {
+        const bKey = matchedBrand || 'markt';
+        if (isDuplicate(`market_${bKey}`)) return true;
+        const grp = new THREE.Group();
+        grp.position.set(checkPos.x, baseY, checkPos.z);
+        const pole = new THREE.Mesh(_poiPylonPoleGeo, _poiPoleMat);
+        pole.position.y = 3.0;
+        const tex = createSupermarketTotemTex(bKey);
+        const faceMat = new THREE.MeshBasicMaterial({ map: tex });
+        const box = new THREE.Mesh(_poiPylonBoxGeo, [_poiPoleMat, _poiPoleMat, _poiPoleMat, _poiPoleMat, faceMat, faceMat]);
+        box.position.y = 5.65;
+        grp.add(pole, box);
+        scene.add(grp);
+        targetList.push({ group: grp, x: checkPos.x, z: checkPos.z, key: `market_${bKey}`, name: normName });
+        return true;
+    }
+
+    return false;
+}
+
 function clearPoiSprites() {
     while (window.hamburgPoiSprites.length > 0) {
         const item = window.hamburgPoiSprites.pop();
@@ -5714,6 +6129,10 @@ function clearPoiSprites() {
                 item.sprite.material.dispose();
             }
         }
+    }
+    while (window.hamburgPoiObjects.length > 0) {
+        const obj = window.hamburgPoiObjects.pop();
+        if (obj && obj.group) scene.remove(obj.group);
     }
 }
 
@@ -5818,6 +6237,8 @@ async function fetchHamburgPois() {
             if (!poi || !poi.name || poi.lat === undefined || poi.lon === undefined) return;
             const pos = latLonToXZ(poi.lat, poi.lon);
             if (!Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return;
+
+            if (tryPlaceHamburgPoi3D(poi, pos)) return;
 
             const tex = createPoiSpriteTexture(poi.category, poi.name, poi.religion || '');
             const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
