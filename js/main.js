@@ -521,6 +521,23 @@ function setTurnIntent(intent, reason = 'manual') {
     else { turnHudEl.innerText = "⬆️ Düz Devam"; turnHudEl.style.color = "#ffcc00"; }
 }
 
+function syncSignalButtonsUI() {
+    const qBtn = document.querySelector('#mobile-controls [data-key="q"]');
+    const eBtn = document.querySelector('#mobile-controls [data-key="e"]');
+    if (qBtn) qBtn.classList.toggle('signal-active', turnSignal === 'left');
+    if (eBtn) eBtn.classList.toggle('signal-active', turnSignal === 'right');
+}
+
+function cancelTurnSignal() {
+    turnSignal = null;
+    if (turnIntent !== 'straight') {
+        setTurnIntent('straight', 'cancel');
+    }
+    const sigHud = document.getElementById('signal-hud');
+    if (sigHud) sigHud.style.display = 'none';
+    syncSignalButtonsUI();
+}
+
 function getActiveAutobahnZone(px, pz, carHeading) {
     for (let i = 0; i < autobahnLaneZones.length; i++) {
         const z = autobahnLaneZones[i];
@@ -1555,12 +1572,15 @@ window.addEventListener('keydown', (e) => {
             window.ExamArena.notifyShoulderLook('left');
         }
     }
-    else if ((!e.ctrlKey && !e.metaKey && k === 'x') || (e.shiftKey && k === 'arrowright')) {
+    else if (e.shiftKey && k === 'arrowright') {
         shoulderLookHold = 1;
         shoulderLookMinTimer = Math.max(shoulderLookMinTimer, 0.7);
         if (window.ExamArena && window.ExamArena.active) {
             window.ExamArena.notifyShoulderLook('right');
         }
+    }
+    else if (!e.ctrlKey && !e.metaKey && !e.altKey && k === 'x') {
+        cancelTurnSignal();
     }
     else if (k === 'a' || k === 'arrowleft') {
         if (!(window.ExamArena && window.ExamArena.active)) {
@@ -1627,19 +1647,29 @@ function tryShiftLeftLane() {
 }
 
     if (k === 'q') {
-        turnSignal = (turnSignal === 'left') ? null : 'left';
-        if (window.ExamArena && window.ExamArena.active) {
-            if (turnSignal === 'left') window.ExamArena.notifyLeftSignal();
-        } else if (hasBusNearOrAhead(25)) {
-            tryShiftLeftLane();
-        }
-        if (window.PilotLeftTurnScenario && window.PilotLeftTurnScenario.active) {
-            if (turnSignal === 'left') window.PilotLeftTurnScenario.notifyLeftSignal();
+        if (turnSignal === 'left') {
+            cancelTurnSignal();
+        } else {
+            turnSignal = 'left';
+            syncSignalButtonsUI();
+            if (window.ExamArena && window.ExamArena.active) {
+                window.ExamArena.notifyLeftSignal();
+            } else if (hasBusNearOrAhead(25)) {
+                tryShiftLeftLane();
+            }
+            if (window.PilotLeftTurnScenario && window.PilotLeftTurnScenario.active) {
+                window.PilotLeftTurnScenario.notifyLeftSignal();
+            }
         }
     } else if (k === 'e') {
-        turnSignal = (turnSignal === 'right') ? null : 'right';
-        if (window.ExamArena && window.ExamArena.active && turnSignal === 'right') {
-            window.ExamArena.notifyRightSignal();
+        if (turnSignal === 'right') {
+            cancelTurnSignal();
+        } else {
+            turnSignal = 'right';
+            syncSignalButtonsUI();
+            if (window.ExamArena && window.ExamArena.active) {
+                window.ExamArena.notifyRightSignal();
+            }
         }
     } else if (k === 'u') {
         if (currentIsOneway) {
@@ -1733,6 +1763,10 @@ window.addEventListener('blur', () => {
     const shoulderTimers = new Map();
 
     function fireKey(type, key) {
+        if (key === 'x') {
+            window.dispatchEvent(new KeyboardEvent(type, { key: 'arrowright', shiftKey: true, bubbles: true }));
+            return;
+        }
         window.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
     }
 
@@ -1938,6 +1972,23 @@ function hasIncomingTrafficFromRight(prevId, nextNode) {
         if (rel < -0.35 && rel > -2.4) return true;
     }
     return false;
+}
+
+function updateSequentialBlinkers(list, active, nowMs) {
+    if (!Array.isArray(list) || list.length === 0) return;
+    const tSeq = (nowMs % 750) / 750;
+    const phase = tSeq < 0.22 ? 0 : (tSeq < 0.44 ? 1 : (tSeq < 0.78 ? 2 : 3));
+    for (let i = 0; i < list.length; i++) {
+        const m = list[i];
+        m.visible = !!active;
+        if (active && m.userData && m.userData.chevronFrames) {
+            const tex = m.userData.chevronFrames[phase];
+            if (m.material && m.material.map !== tex) {
+                m.material.map = tex;
+                m.material.needsUpdate = true;
+            }
+        }
+    }
 }
 
 function updateUpcomingPriority() {
@@ -2799,7 +2850,7 @@ window.PilotLeftTurnScenario = (function () {
         }
 
         const cn = state.centerNode;
-        const blinkerOn = Math.floor(state.timer * 2.8) % 2 === 0;
+        const nowMs = performance.now();
         let allCleared = true;
         let oncomingThreat = false;
 
@@ -2807,7 +2858,7 @@ window.PilotLeftTurnScenario = (function () {
             const npc = state.npcs[i];
             if (npc.group.userData?.rightBlinkers) {
                 const showBlink = npc.action === 'right' && !npc.cleared;
-                npc.group.userData.rightBlinkers.forEach(b => { b.visible = showBlink && blinkerOn; });
+                updateSequentialBlinkers(npc.group.userData.rightBlinkers, showBlink, nowMs);
             }
 
             if (state.phase === 'RED') {
@@ -4640,13 +4691,13 @@ function animate() {
             if (latChange > 0.55) activeSignal = 'right';
             else if (latChange < -0.55) activeSignal = 'left';
         }
-        const blinkerOn = Math.floor(performance.now() / 320) % 2 === 0;
+        const nowMs = performance.now();
         const effSignal = hazardLights ? 'hazard' : (turnSignal || activeSignal);
         const leftBlink = effSignal === 'hazard' || effSignal === 'left';
         const rightBlink = effSignal === 'hazard' || effSignal === 'right';
         if (typeof carLeftBlinkers !== 'undefined') {
-            carLeftBlinkers.forEach(m => { m.visible = leftBlink && blinkerOn; });
-            carRightBlinkers.forEach(m => { m.visible = rightBlink && blinkerOn; });
+            updateSequentialBlinkers(carLeftBlinkers, leftBlink, nowMs);
+            updateSequentialBlinkers(carRightBlinkers, rightBlink, nowMs);
         }
 
         if (prevCarX !== null && prevCarZ !== null && prevCarYaw !== null) {
@@ -4670,13 +4721,13 @@ function animate() {
     }
 
     if (window.ExamArena && window.ExamArena.active) {
-        const blinkerOn = Math.floor(performance.now() / 320) % 2 === 0;
+        const nowMs = performance.now();
         const effSig = hazardLights ? 'hazard' : turnSignal;
         const leftBlink = effSig === 'hazard' || effSig === 'left';
         const rightBlink = effSig === 'hazard' || effSig === 'right';
         if (typeof carLeftBlinkers !== 'undefined') {
-            carLeftBlinkers.forEach(m => { m.visible = leftBlink && blinkerOn; });
-            carRightBlinkers.forEach(m => { m.visible = rightBlink && blinkerOn; });
+            updateSequentialBlinkers(carLeftBlinkers, leftBlink, nowMs);
+            updateSequentialBlinkers(carRightBlinkers, rightBlink, nowMs);
         }
     }
 
@@ -4686,20 +4737,26 @@ function animate() {
         if (topHud) {
             sigHud = document.createElement('div');
             sigHud.id = 'signal-hud';
-            sigHud.style.cssText = 'display:none; padding:4px 12px; border-radius:6px; font-weight:800; font-size:13px; background:rgba(15,23,42,0.9); color:#ffa500; border:1px solid #ffa500;';
+            sigHud.style.cssText = 'display:none; padding:4px 12px; border-radius:6px; font-weight:800; font-size:13px; background:rgba(15,23,42,0.9); color:#ffa500; border:1px solid #ffa500; cursor:pointer; pointer-events:auto; user-select:none;';
+            sigHud.title = 'Sinyali iptal et (X)';
+            sigHud.addEventListener('click', (e) => {
+                e.stopPropagation();
+                cancelTurnSignal();
+            });
             topHud.appendChild(sigHud);
         }
     }
+    syncSignalButtonsUI();
     if (sigHud) {
         const blinkerOn = Math.floor(performance.now() / 320) % 2 === 0;
         if (turnSignal === 'left') {
             sigHud.style.display = 'inline-block';
             sigHud.style.opacity = blinkerOn ? '1' : '0.3';
-            sigHud.innerText = '◀ SOL SİNYAL';
+            sigHud.innerText = '◀ SOL SİNYAL ✕';
         } else if (turnSignal === 'right') {
             sigHud.style.display = 'inline-block';
             sigHud.style.opacity = blinkerOn ? '1' : '0.3';
-            sigHud.innerText = 'SAĞ SİNYAL ▶';
+            sigHud.innerText = 'SAĞ SİNYAL ▶ ✕';
         } else {
             sigHud.style.display = 'none';
         }

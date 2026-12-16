@@ -372,52 +372,82 @@ function createContactShadowMesh(w = 2.4, l = 4.8) {
 const carLeftBlinkers = [];
 const carRightBlinkers = [];
 
-function createSignalArrowSprite(dir) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 128;
-    canvas.height = 128;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-        ctx.clearRect(0, 0, 128, 128);
-        ctx.save();
-        ctx.translate(64, 64);
-        if (dir === 'left') ctx.scale(-1, 1);
+const chevronTextureCache = { left: null, right: null };
 
-        // Parlak sarı sağa bakan ok (sol için yatay çevrilir)
-        ctx.beginPath();
-        ctx.moveTo(-44, -18);
-        ctx.lineTo(4, -18);
-        ctx.lineTo(4, -40);
-        ctx.lineTo(48, 0);
-        ctx.lineTo(4, 40);
-        ctx.lineTo(4, 18);
-        ctx.lineTo(-44, 18);
-        ctx.closePath();
+function getSequentialChevronTextures(dir) {
+    if (chevronTextureCache[dir]) return chevronTextureCache[dir];
+    const frames = [];
+    for (let phase = 0; phase < 4; phase++) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+            ctx.clearRect(0, 0, 256, 128);
+            ctx.save();
+            if (dir === 'left') {
+                ctx.translate(256, 0);
+                ctx.scale(-1, 1);
+            }
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
 
-        ctx.shadowColor = 'rgba(250, 204, 21, 0.9)';
-        ctx.shadowBlur = 12;
-        ctx.fillStyle = '#facc15';
-        ctx.fill();
+            const centers = [68, 128, 188];
+            const litCount = phase === 3 ? 0 : phase + 1;
+            for (let i = 0; i < 3; i++) {
+                const cx = centers[i];
+                const isLit = i < litCount;
+                const drawChevron = () => {
+                    ctx.beginPath();
+                    ctx.moveTo(cx - 20, 26);
+                    ctx.lineTo(cx + 16, 64);
+                    ctx.lineTo(cx - 20, 102);
+                };
 
-        ctx.shadowBlur = 0;
-        ctx.lineWidth = 6;
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = '#78350f';
-        ctx.stroke();
-        ctx.restore();
+                if (isLit) {
+                    ctx.shadowColor = 'rgba(255, 149, 0, 0.85)';
+                    ctx.shadowBlur = 14;
+                    ctx.lineWidth = 15;
+                    ctx.strokeStyle = '#FF9500';
+                    drawChevron();
+                    ctx.stroke();
+
+                    ctx.shadowBlur = 0;
+                    ctx.lineWidth = 7;
+                    ctx.strokeStyle = '#FFC400';
+                    drawChevron();
+                    ctx.stroke();
+                } else {
+                    ctx.shadowBlur = 0;
+                    ctx.lineWidth = 11;
+                    ctx.strokeStyle = 'rgba(255, 149, 0, 0.16)';
+                    drawChevron();
+                    ctx.stroke();
+                }
+            }
+            ctx.restore();
+        }
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.needsUpdate = true;
+        frames.push(tex);
     }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.needsUpdate = true;
+    chevronTextureCache[dir] = frames;
+    return frames;
+}
+
+function createSignalArrowSprite(dir) {
+    const frames = getSequentialChevronTextures(dir);
     const mat = new THREE.SpriteMaterial({
-        map: tex,
+        map: frames[0],
         transparent: true,
         depthTest: false,
         depthWrite: false
     });
     const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(1.25, 1.25, 1);
+    sprite.scale.set(1.15, 0.575, 1);
     sprite.renderOrder = 50;
     sprite.visible = false;
+    sprite.userData.chevronFrames = frames;
     return sprite;
 }
 
@@ -466,11 +496,14 @@ function loadCarModel(modelPath) {
         carLeftBlinkers.length = 0;
         carRightBlinkers.length = 0;
         const cBox = new THREE.Box3().setFromObject(model);
-        const arrowY = cBox.max.y + 0.85;
+        const cSize = cBox.getSize(new THREE.Vector3());
+        const arrowY = cBox.max.y + 0.50;
+        const sideX = Math.max(0.55, cSize.x * 0.34);
+        const rearZ = cBox.min.z * 0.55;
         const leftArrow = createSignalArrowSprite('left');
-        leftArrow.position.set(0, arrowY, 0);
+        leftArrow.position.set(sideX, arrowY, rearZ);
         const rightArrow = createSignalArrowSprite('right');
-        rightArrow.position.set(0, arrowY, 0);
+        rightArrow.position.set(-sideX, arrowY, rearZ);
         car.add(leftArrow, rightArrow);
         carLeftBlinkers.push(leftArrow);
         carRightBlinkers.push(rightArrow);
@@ -903,7 +936,7 @@ window.createScenarioNpcMesh = function createScenarioNpcMesh(modelIdx = 0) {
     grp.add(createContactShadowMesh(2.3, 4.6));
 
     const rightArrow = createSignalArrowSprite('right');
-    rightArrow.position.set(0, 2.25, 0);
+    rightArrow.position.set(-0.68, 1.95, -1.1);
     grp.add(rightArrow);
     grp.userData.rightBlinkers = [rightArrow];
 
