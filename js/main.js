@@ -1017,6 +1017,53 @@ function renderAddressSuggestions(results, queryText) {
     });
 })();
 
+const PRESET_REGION_FILES = {
+    '53.589691,10.103539': 'tuv_wandsbek',
+    '53.569763,10.058344': 'wandsbek_edeka',
+    '53.54426680281585,10.14835330432247': 'selgros',
+    '53.573205,9.938789': 'altona',
+    '53.489086,10.202316': 'bergedorf_tuv',
+    '53.53964711896709,10.103325819438158': 'billstedt',
+    '53.545507,10.038933': 'hamburg_mitte'
+};
+
+function findPresetRegionKey(presetVal, lat, lon) {
+    if (presetVal && PRESET_REGION_FILES[presetVal]) return PRESET_REGION_FILES[presetVal];
+    const nLat = Number(lat), nLon = Number(lon);
+    if (!Number.isFinite(nLat) || !Number.isFinite(nLon)) return null;
+    for (const [coords, key] of Object.entries(PRESET_REGION_FILES)) {
+        const [pLat, pLon] = coords.split(',').map(Number);
+        if (Math.abs(pLat - nLat) < 0.0004 && Math.abs(pLon - nLon) < 0.0004) return key;
+    }
+    return null;
+}
+
+function filterOsmElementsByRadius(list, lat, lon, radiusKm) {
+    const tLat = Number(lat), tLon = Number(lon), rKm = Number(radiusKm) || 1.0;
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+        const el = list[i];
+        if (!el) continue;
+        let inRadius = false;
+        if (Array.isArray(el.geometry) && el.geometry.length > 0) {
+            const first = el.geometry[0];
+            const mid = el.geometry[Math.floor(el.geometry.length / 2)];
+            const last = el.geometry[el.geometry.length - 1];
+            if (
+                haversineKm(tLat, tLon, first.lat, first.lon) <= rKm ||
+                haversineKm(tLat, tLon, mid.lat, mid.lon) <= rKm ||
+                haversineKm(tLat, tLon, last.lat, last.lon) <= rKm
+            ) {
+                inRadius = true;
+            }
+        } else if (el.lat !== undefined && el.lon !== undefined) {
+            inRadius = haversineKm(tLat, tLon, el.lat, el.lon) <= rKm;
+        }
+        if (inRadius) out.push(el);
+    }
+    return out;
+}
+
 function syncRegionPresetDropdown(lat, lon, radiusKm) {
     const sel = document.getElementById('region-preset');
     const rowEl = document.getElementById('addressInputRow');
@@ -1142,10 +1189,31 @@ async function loadRegionFromServer() {
         if (infoEl) infoEl.innerText = statusText;
         showLoading(statusText);
 
-        // Önce yerel hamburg_osm.json içinden koordinata göre filtrele; hiç yol bulunamazsa 3 Overpass aynasına düş
-        let mapData = await loadLocalHamburgOsmFiltered(lat, lon, radiusKm);
-        if (!mapData) {
-            mapData = await fetchOverpassWithMirrors(lat, lon, radiusKm);
+        const regionPresetEl = document.getElementById('region-preset');
+        const regionPresetVal = regionPresetEl ? regionPresetEl.value : '';
+        const isPresetMode = !isCustomAddrMode && !addrQuery && regionPresetVal !== 'custom_address';
+        const presetKey = isPresetMode ? findPresetRegionKey(regionPresetVal, lat, lon) : null;
+
+        let mapData = null;
+        if (presetKey) {
+            const regionPath = `./data/regions/${presetKey}.json`;
+            try {
+                mapData = await safeFetchJson(regionPath, { cache: 'no-store' }, 20000);
+            } catch (fileErr) {
+                throw new Error(`Hazır bölge dosyası bulunamadı veya okunamadı (${regionPath})`);
+            }
+            const rawList = Array.isArray(mapData) ? mapData : (Array.isArray(mapData?.elements) ? mapData.elements : []);
+            const rNum = Number(radiusKm) || 1.0;
+            mapData = {
+                center: { lat: Number(lat), lon: Number(lon), radiusKm: rNum },
+                elements: rNum < 1.1 ? filterOsmElementsByRadius(rawList, lat, lon, rNum) : rawList
+            };
+        } else {
+            // Özel konum/adres: önce yerel hamburg_osm.json, yoksa Overpass aynaları
+            mapData = await loadLocalHamburgOsmFiltered(lat, lon, radiusKm);
+            if (!mapData) {
+                mapData = await fetchOverpassWithMirrors(lat, lon, radiusKm);
+            }
         }
 
         if (window.ExamArena && window.ExamArena.active) {
