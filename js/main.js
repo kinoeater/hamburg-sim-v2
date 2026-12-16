@@ -467,6 +467,13 @@ function applySpeedSignHUD(limitKmh, isRicht = false) {
     speedSignEl.style.fontSize = limitKmh >= 100 ? '20px' : '25px';
 }
 
+function shortestAngleDiff(fromAngle, toAngle) {
+    let diff = toAngle - fromAngle;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    return diff;
+}
+
 function updateRoadHUD(edge) {
     currentEdge = edge;
     if (edge.name) streetHudEl.innerText = edge.name;
@@ -4432,11 +4439,19 @@ function animate() {
 
             const dxT = 2 * iu * (activeTurnAnim.ctrlX - activeTurnAnim.fromX) + 2 * u * (activeTurnAnim.toX - activeTurnAnim.ctrlX);
             const dzT = 2 * iu * (activeTurnAnim.ctrlZ - activeTurnAnim.fromZ) + 2 * u * (activeTurnAnim.toZ - activeTurnAnim.ctrlZ);
-            const tangent = Math.hypot(dxT, dzT) > 1e-4
-                ? Math.atan2(dxT, dzT)
-                : (activeTurnAnim.startHeading + normalizeAngle(activeTurnAnim.endHeading - activeTurnAnim.startHeading) * u);
+            const slerpYaw = activeTurnAnim.startHeading + shortestAngleDiff(activeTurnAnim.startHeading, activeTurnAnim.endHeading) * u;
+            let tangent = slerpYaw;
+            if (Math.hypot(dxT, dzT) > 1e-4) {
+                const rawTangent = Math.atan2(dxT, dzT);
+                if (Math.abs(shortestAngleDiff(slerpYaw, rawTangent)) < 1.85) {
+                    tangent = rawTangent;
+                }
+            }
             const desiredYaw = onAuxAccelLane ? sh : (isRampMergeApproach ? targetYaw : tangent);
-            car.rotation.y += normalizeAngle(desiredYaw - car.rotation.y) * Math.min(1, 14 * dt);
+            const yawDiff = shortestAngleDiff(car.rotation.y, desiredYaw);
+            const maxTurnStep = Math.max(1.2, Math.abs(speed) * 1.1 + 1.5) * dt;
+            const turnDelta = yawDiff * Math.min(1, 12 * dt);
+            car.rotation.y = shortestAngleDiff(0, car.rotation.y + Math.sign(turnDelta) * Math.min(Math.abs(turnDelta), maxTurnStep));
 
             if (u >= 1) {
                 logTurnEvent('TURN_END', {
@@ -4464,16 +4479,25 @@ function animate() {
                     ? 5.0
                     : (currentEdge && !onAuxAccelLane && (currentEdge.hasAuxRightLane || currentEdge.hasAccelLane)
                         ? Math.max(3.5, Math.abs(speed) * 0.25)
-                        : 3.2);
-                currentLatOffset += latDiff * (1 - Math.exp(-easeRate * dt));
+                        : 2.6);
+                const maxLatSpeed = isRampMergeApproach
+                    ? 4.0
+                    : Math.max(0.7, Math.min(2.4, Math.abs(speed) * 0.30));
+                const rawLatStep = latDiff * (1 - Math.exp(-easeRate * dt));
+                currentLatOffset += Math.sign(rawLatStep) * Math.min(Math.abs(rawLatStep), maxLatSpeed * dt);
             }
 
             const targetX = fn.x + (tn.x - fn.x) * ratio - Math.cos(sh) * currentLatOffset;
             const targetZ = fn.z + (tn.z - fn.z) * ratio + Math.sin(sh) * currentLatOffset;
-            car.position.x += (targetX - car.position.x) * Math.min(1, 8 * dt);
-            car.position.z += (targetZ - car.position.z) * Math.min(1, 8 * dt);
+            const posBlend = Math.min(1, (edgeLength < 10 ? 5.5 : 8.0) * dt);
+            car.position.x += (targetX - car.position.x) * posBlend;
+            car.position.z += (targetZ - car.position.z) * posBlend;
             const desiredYaw = onAuxAccelLane ? sh : targetYaw;
-            car.rotation.y += normalizeAngle(desiredYaw - car.rotation.y) * Math.min(1, 6 * dt);
+            const yawDiff = shortestAngleDiff(car.rotation.y, desiredYaw);
+            const yawBlend = Math.min(1, (edgeLength < 10 ? 4.5 : 6.0) * dt);
+            const maxYawStep = Math.max(0.8, Math.abs(speed) * 0.95 + 1.2) * dt;
+            const yawStep = yawDiff * yawBlend;
+            car.rotation.y = shortestAngleDiff(0, car.rotation.y + Math.sign(yawStep) * Math.min(Math.abs(yawStep), maxYawStep));
         }
 
         const startY = currentEdge?.y1 ?? currentEdge?.yOffset ?? 0.12;

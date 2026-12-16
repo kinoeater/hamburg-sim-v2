@@ -667,6 +667,64 @@ function computeEinbahnAlignment(sx, sz) {
     return dotRight < 0 ? { signType: 'einbahn_left', rotY: h + Math.PI / 2 } : { signType: 'einbahn_right', rotY: h - Math.PI / 2 };
 }
 
+function computeStandardSignRotY(h, dotRight, isOneway, signType, dirTag = '') {
+    const dir = String(dirTag || '').trim().toLowerCase();
+    if (dir === 'forward') return h + Math.PI;
+    if (dir === 'backward') return h;
+    if (signType === 'no_entry') {
+        if (isOneway) return h;
+        return dotRight >= 0 ? (h + Math.PI) : h;
+    }
+    if (isOneway) return h + Math.PI;
+    return dotRight >= 0 ? (h + Math.PI) : h;
+}
+
+function computeSignRoadAlignment(sx, sz, props, signType = '') {
+    const segs = typeof getNearbySegments === 'function' ? getNearbySegments(sx, sz) : drivableSegments;
+    const signStreet = String((props && (props.strasse || props.name)) || '').trim().toLowerCase();
+    let bestSeg = null, bestInfo = null, bestScore = Infinity, bestDotRight = 0;
+    for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        if (!seg) continue;
+        const d = distToSegment(sx, sz, seg);
+        if (d.dist > 24) continue;
+        const hCand = seg.legalSegAngle !== undefined
+            ? seg.legalSegAngle
+            : Math.atan2(seg.x2 - seg.x1, seg.z2 - seg.z1);
+        const rxCand = -Math.cos(hCand), rzCand = Math.sin(hCand);
+        const dotRightCand = (sx - d.cx) * rxCand + (sz - d.cz) * rzCand;
+
+        let score = d.dist;
+        if (seg.highway === 'service') score += 5.0;
+        else if (seg.highway === 'residential' || seg.highway === 'living_street') score += 2.5;
+        if (signStreet && seg.name && seg.name.trim().toLowerCase() === signStreet) score -= 6.0;
+        if (seg.isOneway) {
+            if (signType === 'no_entry') {
+                // Z. 267 tek yönlü yolun çıkışına/ters giriş ağzına konur; sol/refüj tarafı da olabilir ama çok uzak karşı kola yapışmasın
+                if (d.dist > seg.halfW + 6.5) score += 6.0;
+            } else {
+                score += (dotRightCand >= -0.2) ? -2.0 : 3.5;
+            }
+        }
+        const sLen = Math.hypot(seg.x2 - seg.x1, seg.z2 - seg.z1) || 1;
+        const tProj = ((d.cx - seg.x1) * (seg.x2 - seg.x1) + (d.cz - seg.z1) * (seg.z2 - seg.z1)) / (sLen * sLen);
+        if (tProj >= 0.12 && tProj <= 0.88) score -= 1.0;
+        if (score < bestScore) {
+            bestScore = score;
+            bestSeg = seg;
+            bestInfo = d;
+            bestDotRight = dotRightCand;
+        }
+    }
+    if (!bestSeg || !bestInfo) return null;
+
+    const h = bestSeg.legalSegAngle !== undefined
+        ? bestSeg.legalSegAngle
+        : Math.atan2(bestSeg.x2 - bestSeg.x1, bestSeg.z2 - bestSeg.z1);
+    const dirTag = (props && (props['traffic_sign:direction'] || props.direction)) || '';
+    return computeStandardSignRotY(h, bestDotRight, !!bestSeg.isOneway, signType, dirTag);
+}
+
 function resolvePOIsToFrontingStreets() {
     for (let i = 0; i < sensitivePOIs.length; i++) {
         const p = sensitivePOIs[i];
@@ -2706,6 +2764,68 @@ function renderMap(elements) {
             return distToSegment(x, z, segment).dist <= segment.halfW;
         });
 
+    const idealizeRoadPolyline = (rawPts, rawIds) => {
+        if (!rawPts || rawPts.length < 3) return { pts: rawPts, ids: rawIds };
+        // 1. Mikro düğümleri (< 4 m) birleştir; kavşak düğümlerini (degree >= 3) ve uçları koru
+        const step1Pts = [rawPts[0]];
+        const step1Ids = [rawIds[0]];
+        for (let i = 1; i < rawPts.length; i++) {
+            const cur = rawPts[i];
+            const id = rawIds[i];
+            const prev = step1Pts[step1Pts.length - 1];
+            const deg = (nodeNeighborIds.get(id) && nodeNeighborIds.get(id).size) || 2;
+            const isLast = i === rawPts.length - 1;
+            const dist = Math.hypot(cur.x - prev.x, cur.z - prev.z);
+            if (isLast || deg >= 3 || dist >= 4.0) {
+                step1Pts.push(cur);
+                step1Ids.push(id);
+            } else if (i + 1 < rawPts.length) {
+                const next = rawPts[i + 1];
+                const a1 = Math.atan2(cur.x - prev.x, cur.z - prev.z);
+                const a2 = Math.atan2(next.x - cur.x, next.z - cur.z);
+                if (Math.abs(normalizeAngle(a2 - a1)) > (25 * Math.PI) / 180 && dist >= 1.5) {
+                    step1Pts.push(cur);
+                    step1Ids.push(id);
+                }
+            }
+        }
+        if (step1Pts.length < 3) return { pts: step1Pts, ids: step1Ids };
+
+        // 2. Küçük zig-zag kırılmalarını (< 8° ve < 0.6 m sapma) sadeleştir
+        const step2Pts = [step1Pts[0]];
+        const step2Ids = [step1Ids[0]];
+        const minZigRad = (8 * Math.PI) / 180;
+        for (let i = 1; i < step1Pts.length - 1; i++) {
+            const pPrev = step2Pts[step2Pts.length - 1];
+            const pCurr = step1Pts[i];
+            const pNext = step1Pts[i + 1];
+            const id = step1Ids[i];
+            const deg = (nodeNeighborIds.get(id) && nodeNeighborIds.get(id).size) || 2;
+            if (deg >= 3) {
+                step2Pts.push(pCurr);
+                step2Ids.push(id);
+                continue;
+            }
+            const dx1 = pCurr.x - pPrev.x, dz1 = pCurr.z - pPrev.z;
+            const dx2 = pNext.x - pCurr.x, dz2 = pNext.z - pCurr.z;
+            const l1 = Math.hypot(dx1, dz1), l2 = Math.hypot(dx2, dz2);
+            if (l1 < 0.5 || l2 < 0.5) continue;
+            const dot = Math.max(-1, Math.min(1, (dx1 * dx2 + dz1 * dz2) / (l1 * l2)));
+            const turnRad = Math.acos(dot);
+            const abx = pNext.x - pPrev.x, abz = pNext.z - pPrev.z;
+            const abLen = Math.hypot(abx, abz) || 1;
+            const perpDist = Math.abs((pCurr.x - pPrev.x) * abz - (pCurr.z - pPrev.z) * abx) / abLen;
+            if (turnRad < minZigRad && perpDist < 0.6) {
+                continue;
+            }
+            step2Pts.push(pCurr);
+            step2Ids.push(id);
+        }
+        step2Pts.push(step1Pts[step1Pts.length - 1]);
+        step2Ids.push(step1Ids[step1Ids.length - 1]);
+        return { pts: step2Pts, ids: step2Ids };
+    };
+
     const smoothPolylineCorners = (rawPts, rawIds) => {
         if (!rawPts || rawPts.length < 3) return { pts: rawPts, ids: rawIds };
         const cleanPts = [rawPts[0]];
@@ -3172,9 +3292,12 @@ function renderMap(elements) {
 
             const rawPts = el.geometry.map(pt => latLonToXZ(pt.lat, pt.lon));
             const rawIds = rawPts.map((p, i) => el.nodes ? String(el.nodes[i]) : `${Math.round(p.x * 2)}_${Math.round(p.z * 2)}`);
-            const smoothedWay = (bucketKey === 'asphalt' || bucketKey === 'cycleway')
-                ? smoothPolylineCorners(rawPts, rawIds)
+            const idealizedWay = (bucketKey === 'asphalt' || bucketKey === 'cycleway')
+                ? idealizeRoadPolyline(rawPts, rawIds)
                 : { pts: rawPts, ids: rawIds };
+            const smoothedWay = (bucketKey === 'asphalt' || bucketKey === 'cycleway')
+                ? smoothPolylineCorners(idealizedWay.pts, idealizedWay.ids)
+                : idealizedWay;
             const pts = smoothedWay.pts;
             const ids = smoothedWay.ids;
             if (bucketKey === 'walkway' && pts.length >= 1) {
@@ -3200,12 +3323,12 @@ function renderMap(elements) {
             } else if (bucketKey === 'asphalt' && (drawCycleRight || drawCycleLeft) && pts.length >= 2) {
                 const laneElevs = ids.map(id => nodeElev.get(id) || 0);
                 if (drawCycleRight) {
-                    const rOff = width * 0.5 + 0.6;
-                    pendingCyclewayPaths.push({ pts, elevs: laneElevs, halfW: 0.55, latOff: rOff, wayId: el.id });
+                    const rOff = width * 0.5 + 0.50;
+                    pendingCyclewayPaths.push({ pts, elevs: laneElevs, halfW: 0.65, latOff: rOff, wayId: el.id });
                 }
                 if (drawCycleLeft) {
-                    const lOff = -(width * 0.5 + 0.6);
-                    pendingCyclewayPaths.push({ pts, elevs: laneElevs, halfW: 0.55, latOff: lOff, wayId: el.id });
+                    const lOff = -(width * 0.5 + 0.50);
+                    pendingCyclewayPaths.push({ pts, elevs: laneElevs, halfW: 0.65, latOff: lOff, wayId: el.id });
                 }
             }
 
@@ -4030,9 +4153,8 @@ function renderMap(elements) {
             const bA = branches[0], bB = branches[1];
             const dot = Math.max(-1, Math.min(1, bA.ux * bB.ux + bA.uz * bB.uz));
             const alpha = Math.acos(dot);
-            const deflection = Math.PI - alpha; // 0 = tam düz
+            const deflection = Math.PI - alpha;
             if (deflection < (25 * Math.PI) / 180) {
-                // Düz devam (< 25°): asla yarım daire çizme; hafif açılı devamda miter join ile dış köşeyi kapat
                 if (deflection > (2 * Math.PI) / 180) {
                     const outerSumX = bA.ux + bB.ux, outerSumZ = bA.uz + bB.uz;
                     const oLen = Math.hypot(outerSumX, outerSumZ);
@@ -4060,9 +4182,40 @@ function renderMap(elements) {
             }
         }
 
-        const minBranchHalfW = branches && branches.length > 0
-            ? Math.min(...branches.map(b => b.halfW))
-            : (meta.maxW * 0.5);
+        // Kavşak merkezindeki kollar arası yeşil üçgen/boşlukları kapatmak için kapalı kavşak asfalt tabanı (apron polygon) ör
+        if (branches && branches.length >= 2) {
+            const sorted = [...branches].sort((a, b) => a.ang - b.ang);
+            const ring = [];
+            sorted.forEach(b => {
+                const rx = -b.uz, rz = b.ux;
+                ring.push({ x: meta.x - rx * b.halfW, z: meta.z - rz * b.halfW });
+                ring.push({ x: meta.x + rx * b.halfW, z: meta.z + rz * b.halfW });
+            });
+            if (ring.length >= 3) {
+                const yApron = meta.y - 0.0013;
+                const pos = [], norm = [], uv = [];
+                for (let k = 0; k < ring.length; k++) {
+                    const pA = ring[k];
+                    const pB = ring[(k + 1) % ring.length];
+                    const crossY = (pA.z - meta.z) * (pB.x - meta.x) - (pA.x - meta.x) * (pB.z - meta.z);
+                    if (crossY >= 0) {
+                        pos.push(meta.x, yApron, meta.z, pA.x, yApron, pA.z, pB.x, yApron, pB.z);
+                    } else {
+                        pos.push(meta.x, yApron, meta.z, pB.x, yApron, pB.z, pA.x, yApron, pA.z);
+                    }
+                    norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+                    uv.push(0.5, 0.5, 0, 0, 1, 1);
+                }
+                const ap = new THREE.BufferGeometry();
+                ap.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+                ap.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+                ap.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+                roadBuckets.asphalt.push(ap);
+            }
+            return;
+        }
+
+        const minBranchHalfW = meta.maxW * 0.5;
         const radius = Math.min(meta.maxW * 0.48, minBranchHalfW * 0.96);
         const segs = degree >= 3 ? 16 : 12;
         const yHub = meta.y - 0.0015;
@@ -4110,9 +4263,9 @@ function renderMap(elements) {
                 const cx = meta.x + nAx * bA.halfW + tA * bA.ux;
                 const cz = meta.z + nAz * bA.halfW + tA * bA.uz;
 
-                const maxEdgeFillet = Math.min(bA.len, bB.len) * 0.35;
+                const maxEdgeFillet = Math.min(bA.len, bB.len) * 0.45;
                 if (maxEdgeFillet < 1.2) continue;
-                const R = Math.min(9.0, maxEdgeFillet, Math.max(5.0, 5.0 + ((Math.PI - alpha) / Math.PI) * 3.5));
+                const R = Math.min(12.0, maxEdgeFillet, Math.max(6.0, 6.0 + ((Math.PI - alpha) / Math.PI) * 4.0));
                 const sx = cx + bA.ux * R, sz = cz + bA.uz * R;
                 const ex = cx + bB.ux * R, ez = cz + bB.uz * R;
                 const yFillet = Math.min(bA.y, bB.y) - 0.001;
@@ -4120,19 +4273,23 @@ function renderMap(elements) {
                 const positions = [];
                 const normals = [];
                 const uvs = [];
+                // Kesişim köşesi ile kavşak merkezi arasındaki olası ince boşluğu da kapat
+                const pushTri = (ax, az, bx, bz, cxp, czp) => {
+                    const crossY = (bx - ax) * (czp - az) - (bz - az) * (cxp - ax);
+                    if (crossY >= 0) positions.push(ax, yFillet, az, bx, yFillet, bz, cxp, yFillet, czp);
+                    else positions.push(ax, yFillet, az, cxp, yFillet, czp, bx, yFillet, bz);
+                    normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+                    uvs.push(0.5, 0.5, 0, 0, 1, 1);
+                };
+                pushTri(meta.x, meta.z, cx, cz, sx, sz);
+                pushTri(meta.x, meta.z, ex, ez, cx, cz);
+
                 let prevX = sx, prevZ = sz;
                 for (let k = 1; k <= steps; k++) {
                     const t = k / steps, it = 1 - t;
                     const bx = it * it * sx + 2 * it * t * cx + t * t * ex;
                     const bz = it * it * sz + 2 * it * t * cz + t * t * ez;
-                    const crossY = (prevZ - cz) * (bx - cx) - (prevX - cx) * (bz - cz);
-                    if (crossY >= 0) {
-                        positions.push(cx, yFillet, cz, prevX, yFillet, prevZ, bx, yFillet, bz);
-                    } else {
-                        positions.push(cx, yFillet, cz, bx, yFillet, bz, prevX, yFillet, prevZ);
-                    }
-                    normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
-                    uvs.push(0.5, 0.5, 0, 0, 1, 1);
+                    pushTri(cx, cz, prevX, prevZ, bx, bz);
                     prevX = bx; prevZ = bz;
                 }
                 const fg = new THREE.BufferGeometry();
@@ -5126,19 +5283,31 @@ async function fetchHamburgSigns() {
                     }
                 }
 
-                const pos = isOnAnyRoad(rawPos.x, rawPos.z, 0.35) ? getStrictCurbPos(rawPos.x, rawPos.z, 0, 3.5, 1.4) : { x: rawPos.x, z: rawPos.z };
-                const nearestR = findNearestRoadInfo(pos.x, pos.z);
-                if (nearestR && nearestR.dist > (nearestR.width / 2) + 2.2 && nearestR.dist < 16) {
-                    const targetDist = (nearestR.width / 2) + 1.15;
-                    const dxR = pos.x - nearestR.x;
-                    const dzR = pos.z - nearestR.z;
-                    const dR = Math.hypot(dxR, dzR) || 1;
-                    const candX = nearestR.x + (dxR / dR) * targetDist;
-                    const candZ = nearestR.z + (dzR / dR) * targetDist;
-                    if (!isOnAnyRoad(candX, candZ, 0.55) && !isInsideAnyBuilding(candX, candZ, 0.4)) {
-                        pos.x = candX;
-                        pos.z = candZ;
+                const nearestR = findNearestRoadInfo(rawPos.x, rawPos.z);
+                const pos = { x: rawPos.x, z: rawPos.z };
+                if (nearestR) {
+                    const cycleExtra = nearestR.width >= 6.8 ? 2.1 : 0;
+                    const minOutDist = (nearestR.width * 0.5) + cycleExtra + 0.7;
+                    if (isOnAnyRoad(pos.x, pos.z, 0.45) || (nearestR.dist < minOutDist && nearestR.dist < 16) || (nearestR.dist > (nearestR.width * 0.5) + 2.8 && nearestR.dist < 16)) {
+                        let dxR = pos.x - nearestR.x;
+                        let dzR = pos.z - nearestR.z;
+                        let dR = Math.hypot(dxR, dzR);
+                        if (dR < 0.25) {
+                            dxR = -Math.cos(nearestR.angle);
+                            dzR = Math.sin(nearestR.angle);
+                            dR = 1;
+                        }
+                        const candX = nearestR.x + (dxR / dR) * minOutDist;
+                        const candZ = nearestR.z + (dzR / dR) * minOutDist;
+                        if (!isOnAnyRoad(candX, candZ, 0.5) && !isInsideAnyBuilding(candX, candZ, 0.4)) {
+                            pos.x = candX;
+                            pos.z = candZ;
+                        }
                     }
+                } else if (isOnAnyRoad(pos.x, pos.z, 0.35)) {
+                    const fallbackPos = getStrictCurbPos(rawPos.x, rawPos.z, 0, 3.5, 1.4);
+                    pos.x = fallbackPos.x;
+                    pos.z = fallbackPos.z;
                 }
                 if (isOnAnyRoad(pos.x, pos.z, 0.35)) return;
                 const rawAz = p.azimut !== undefined && p.azimut !== null ? Number(p.azimut) : Number(p.style_azimut);
@@ -5147,6 +5316,9 @@ async function fetchHamburgSigns() {
                 if (isEinbahnType(signType)) {
                     const align = computeEinbahnAlignment(pos.x, pos.z);
                     if (align) { signType = align.signType; overrideRotY = align.rotY; }
+                } else if (azimut === null || signType === 'no_entry' || p['traffic_sign:direction'] || p.direction) {
+                    const roadRotY = computeSignRoadAlignment(pos.x, pos.z, p, signType);
+                    if (roadRotY !== null) overrideRotY = roadRotY;
                 }
                 if (signType === 'no_entry') {
                     if (placedNoEntryCoords.some(ne => Math.hypot(ne.x - pos.x, ne.z - pos.z) < 12)) return;
