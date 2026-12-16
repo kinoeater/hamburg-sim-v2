@@ -292,7 +292,8 @@ const SCENARIO_CONFIGS = {
     },
     left_turn_oststeinbeker: {
         id: 'left_turn_oststeinbeker',
-        title: 'Oststeinbeker Weg → Glinder Straße (StVO § 9 Abs. 3)',
+        title: 'Kavşakta Sola Dönüş (StVO § 9)',
+        arenaMode: 'left_turn',
         lat: 53.542649,
         lon: 10.152261,
         radiusKm: 0.35,
@@ -303,14 +304,12 @@ const SCENARIO_CONFIGS = {
     rechts_vor_links: {
         id: 'rechts_vor_links',
         title: 'Rechts vor Links (Sağ Öncelik Pratiği)',
-        comingSoon: true,
-        message: 'ℹ️ Rechts vor Links senaryosu yakında eklenecek.'
+        arenaMode: 'rvl'
     },
     right_turn_scenario: {
         id: 'right_turn_scenario',
-        title: 'Kavşakta Sağa Dönüş (Bisiklet Yolu & Omuz Bakışı)',
-        comingSoon: true,
-        message: 'ℹ️ Sağa dönüş senaryosu yakında eklenecek.'
+        title: 'Kavşakta Sağa Dönüş (StVO § 9)',
+        arenaMode: 'right_turn'
     }
 };
 window.SCENARIO_CONFIGS = SCENARIO_CONFIGS;
@@ -347,25 +346,6 @@ window.loadSelectedScenario = async function loadSelectedScenario() {
     const cfg = SCENARIO_CONFIGS[scenarioId] || SCENARIO_CONFIGS.free_drive;
     try { sessionStorage.setItem('hamburg_sim_scenario', cfg.id); } catch (e) {}
 
-    if (cfg.comingSoon) {
-        if (window.ExamArena) {
-            window.ExamArena.start({
-                onPlayerPlaced: (h) => {
-                    speed = 0; targetSpeed = 0; camYaw = h;
-                    prevCarX = car.position.x; prevCarZ = car.position.z; prevCarYaw = h;
-                    setTurnIntent('straight');
-                    if (followCamera) {
-                        camera.position.set(car.position.x - Math.sin(h) * 10, car.position.y + 4.5, car.position.z - Math.cos(h) * 10);
-                        camera.lookAt(car.position.x, car.position.y + 1.5, car.position.z);
-                    }
-                }
-            });
-        }
-        showWarning(cfg.message);
-        closeGameMenu();
-        return;
-    }
-
     if (cfg.id === 'free_drive') {
         if (window.ExamArena && window.ExamArena.active) {
             window.ExamArena.stop();
@@ -389,7 +369,7 @@ window.loadSelectedScenario = async function loadSelectedScenario() {
         return;
     }
 
-    if (cfg.id === 'left_turn_oststeinbeker') {
+    if (cfg.arenaMode) {
         if (window.PilotLeftTurnScenario && window.PilotLeftTurnScenario.active) {
             window.PilotLeftTurnScenario.stop();
         }
@@ -398,6 +378,7 @@ window.loadSelectedScenario = async function loadSelectedScenario() {
         try { localStorage.setItem('hamburgSim_activeScenario', cfg.id); } catch (e) {}
         if (window.ExamArena) {
             window.ExamArena.start({
+                mode: cfg.arenaMode,
                 onPlayerPlaced: (h) => {
                     speed = 0;
                     targetSpeed = 0;
@@ -412,8 +393,8 @@ window.loadSelectedScenario = async function loadSelectedScenario() {
                     }
                 }
             });
-            showWarning('🎯 Eğitim Kavşağı Yüklendi — StVO § 9 Abs. 3');
-            closeStartLobby();
+            showWarning(`🎯 ${cfg.title} başlatıldı`);
+            closeGameMenu();
             return;
         }
     }
@@ -1477,6 +1458,9 @@ window.addEventListener('keydown', (e) => {
         }
     } else if (k === 'e') {
         turnSignal = (turnSignal === 'right') ? null : 'right';
+        if (window.ExamArena && window.ExamArena.active && turnSignal === 'right') {
+            window.ExamArena.notifyRightSignal();
+        }
     } else if (k === 'u') {
         if (currentIsOneway) {
             reportExamViolation('critical', 'EINBAHN_UTURN', 'Tek yönlü yolda (Einbahnstraße) U dönüşü denemesi');
@@ -2238,6 +2222,7 @@ if (shouldSkipLobby) {
         }
     } catch (e) {}
     closeGameMenu();
+    if (window.updateLobbyFlowUI) window.updateLobbyFlowUI();
     fetchOSMData().then(() => fetchHamburgSigns()).finally(() => {
         hideLoading();
     });

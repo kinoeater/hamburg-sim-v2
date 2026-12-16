@@ -360,6 +360,21 @@
             border-color: #38bdf8;
             color: #ffffff;
         }
+        .lobby-tab-btn.map-highlight {
+            background: rgba(22, 163, 74, 0.28);
+            border-color: #22c55e;
+            color: #bbf7d0;
+        }
+        .lobby-tab-btn.map-highlight.active {
+            background: rgba(22, 163, 74, 0.52);
+            border-color: #4ade80;
+            color: #ffffff;
+        }
+        .lobby-tab-btn {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
         .lobby-cta-btn {
             width: 100%;
             padding: 11px 14px;
@@ -453,24 +468,25 @@
 
             <div class="lobby-tabs">
                 <button type="button" id="tab-btn-scenario" class="lobby-tab-btn active">🎯 Sınav Senaryoları</button>
-                <button type="button" id="tab-btn-map" class="lobby-tab-btn">🗺️ Hamburg Haritası &amp; Rota</button>
+                <button type="button" id="tab-btn-map" class="lobby-tab-btn map-highlight">🗺️ Harita Seç: TÜV Wandsbek</button>
             </div>
 
             <div id="tab-panel-scenario">
-                <div id="scenario-box">
-                    <select id="scenario-select" onchange="startScenario(this.value); this.blur();" style="width:100%; padding:8px; border-radius:8px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.25); font-size:13px;">
-                        <option value="left_turn_oststeinbeker">↰ Kavşakta Sola Dönüş (StVO § 9(1,3) — Eğitim Kavşağı)</option>
-                        <option value="free_drive">🚗 Serbest Sürüş (Trafiksiz — Levha & Kural)</option>
-                        <option value="rechts_vor_links">⚠️ Rechts vor Links (Sağ Öncelik Pratiği)</option>
-                        <option value="right_turn_scenario">↱ Kavşakta Sağa Dönüş (Bisiklet Yolu & Omuz Bakışı)</option>
+                <div id="scenario-box" style="display:flex; flex-direction:column; gap:6px;">
+                    <label for="scenario-select" style="font-size:12px; font-weight:700; color:#93c5fd;">🎯 Sürüş Modu / Sınav Senaryosu</label>
+                    <select id="scenario-select" onchange="startScenario(this.value); if (window.updateLobbyFlowUI) window.updateLobbyFlowUI(); this.blur();" style="width:100%; padding:8px; border-radius:8px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.25); font-size:13px;">
+                        <option value="free_drive" selected>🚗 Serbest Sürüş (Trafiksiz — Levha & Kural)</option>
+                        <option value="left_turn_oststeinbeker">⬅️ Kavşakta Sola Dönüş</option>
+                        <option value="right_turn_scenario">➡️ Kavşakta Sağa Dönüş</option>
+                        <option value="rechts_vor_links">⚠️ Rechts vor Links</option>
                     </select>
-                    <button id="loadScenarioBtn" class="lobby-cta-btn" onclick="loadSelectedScenario(); this.blur();">▶ Senaryoyu Başlat</button>
                 </div>
+                <button id="loadScenarioBtn" class="lobby-cta-btn" onclick="loadSelectedScenario(); this.blur();">▶ Başlat (TÜV Wandsbek)</button>
             </div>
 
             <div id="tab-panel-map" style="display:none;">
                 <div class="region-box">
-                    <div style="font-size:12px; font-weight:bold; margin-bottom:5px; color:#93c5fd;">📍 Başlangıç Noktası</div>
+                    <div style="font-size:12px; font-weight:bold; margin-bottom:5px; color:#93c5fd;">📍 Hamburg Haritası &amp; Başlangıç Noktası</div>
                     <select id="region-preset" style="display:none;" onchange="applyRegionPreset(this.value); this.blur();">
                         <option value="53.589691,10.103539">📍 TÜV Wandsbek (Çıkış)</option>
                         <option value="53.569763,10.058344">📍 Wandsbek - Edeka Autopark (Çıkış)</option>
@@ -633,49 +649,85 @@
             const tabMap = document.getElementById('tab-btn-map');
             const panelScen = document.getElementById('tab-panel-scenario');
             const panelMap = document.getElementById('tab-panel-map');
-            if (tabScen && tabMap && panelScen && panelMap) {
-                tabScen.addEventListener('click', () => {
-                    tabScen.classList.add('active');
-                    tabMap.classList.remove('active');
-                    panelScen.style.display = 'block';
-                    panelMap.style.display = 'none';
-                });
-                tabMap.addEventListener('click', () => {
-                    tabMap.classList.add('active');
-                    tabScen.classList.remove('active');
-                    panelMap.style.display = 'block';
-                    panelScen.style.display = 'none';
-                });
+
+            function getSelectedRegionLabel() {
+                const activeBtn = document.querySelector('#region-btn-grid .region-grid-btn.active');
+                if (!activeBtn) return 'TÜV Wandsbek';
+                return activeBtn.textContent.replace(/^[^\w\p{L}]+/u, '').trim() || 'TÜV Wandsbek';
             }
+
+            function showScenarioTab() {
+                if (tabScen) tabScen.classList.add('active');
+                if (tabMap) tabMap.classList.remove('active');
+                if (panelScen) panelScen.style.display = 'block';
+                if (panelMap) panelMap.style.display = 'none';
+            }
+
+            function showMapTab() {
+                if (tabMap) tabMap.classList.add('active');
+                if (tabScen) tabScen.classList.remove('active');
+                if (panelMap) panelMap.style.display = 'block';
+                if (panelScen) panelScen.style.display = 'none';
+            }
+
+            if (tabScen) tabScen.addEventListener('click', showScenarioTab);
+            if (tabMap) tabMap.addEventListener('click', showMapTab);
+
+            window.updateLobbyFlowUI = function updateLobbyFlowUI() {
+                const scenSel = document.getElementById('scenario-select');
+                const scenBtn = document.getElementById('loadScenarioBtn');
+                const val = scenSel ? scenSel.value : 'free_drive';
+                const isFreeDrive = val === 'free_drive';
+                const regionLabel = getSelectedRegionLabel();
+
+                if (tabMap) {
+                    tabMap.style.display = isFreeDrive ? 'block' : 'none';
+                    tabMap.textContent = `🗺️ Harita Seç: ${regionLabel}`;
+                }
+                if (tabScen) {
+                    tabScen.style.gridColumn = isFreeDrive ? '' : '1 / -1';
+                }
+                if (!isFreeDrive) {
+                    showScenarioTab();
+                }
+                if (scenBtn) {
+                    scenBtn.style.display = 'block';
+                    scenBtn.textContent = isFreeDrive ? `▶ Başlat (${regionLabel})` : '▶ Senaryoyu Başlat';
+                }
+            };
+
             const grid = document.getElementById('region-btn-grid');
             const presetSel = document.getElementById('region-preset');
             const addrRow = document.getElementById('addressInputRow');
             const addrInput = document.getElementById('addressInput');
             const latEl = document.getElementById('coord-lat');
             const lonEl = document.getElementById('coord-lon');
-            if (!grid || !presetSel) return;
-            grid.addEventListener('click', (e) => {
-                const btn = e.target.closest('.region-grid-btn');
-                if (!btn) return;
-                const coords = btn.getAttribute('data-coords') || '';
-                grid.querySelectorAll('.region-grid-btn').forEach(b => b.classList.remove('active'));
-                btn.classList.add('active');
-                presetSel.value = coords;
-                if (coords === 'custom_address') {
-                    if (addrRow) addrRow.style.display = 'flex';
-                    presetSel.dispatchEvent(new Event('change'));
-                    if (addrInput) addrInput.focus();
-                } else {
-                    if (addrRow) addrRow.style.display = 'none';
-                    const parts = coords.split(',');
-                    if (parts.length === 2) {
-                        if (latEl) latEl.value = parts[0].trim();
-                        if (lonEl) lonEl.value = parts[1].trim();
+            if (grid && presetSel) {
+                grid.addEventListener('click', (e) => {
+                    const btn = e.target.closest('.region-grid-btn');
+                    if (!btn) return;
+                    const coords = btn.getAttribute('data-coords') || '';
+                    grid.querySelectorAll('.region-grid-btn').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    presetSel.value = coords;
+                    if (coords === 'custom_address') {
+                        if (addrRow) addrRow.style.display = 'flex';
+                        presetSel.dispatchEvent(new Event('change'));
+                        if (addrInput) addrInput.focus();
+                    } else {
+                        if (addrRow) addrRow.style.display = 'none';
+                        const parts = coords.split(',');
+                        if (parts.length === 2) {
+                            if (latEl) latEl.value = parts[0].trim();
+                            if (lonEl) lonEl.value = parts[1].trim();
+                        }
+                        presetSel.dispatchEvent(new Event('change'));
                     }
-                    presetSel.dispatchEvent(new Event('change'));
-                }
-                btn.blur();
-            });
+                    window.updateLobbyFlowUI();
+                    btn.blur();
+                });
+            }
+            window.updateLobbyFlowUI();
         })();
     </script>
 

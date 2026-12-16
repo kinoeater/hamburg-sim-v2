@@ -2,16 +2,20 @@
 window.ExamArena = (function () {
     const state = {
         active: false,
+        mode: 'left_turn', // 'left_turn' | 'right_turn' | 'rvl'
         arenaGroup: null,
         hiddenObjects: [],
         phase: 'RED', // RED | GREEN
         timer: 0,
         npcs: [],
         pedestrians: [],
+        cyclists: [],
         lights: { south: null, north: null, west: null, east: null },
         pedLights: [],
         leftSignalUsed: false,
+        rightSignalUsed: false,
         leftShoulderLookDone: false,
+        rightShoulderLookDone: false,
         enteredWaitPos: false,
         redViolationReported: false,
         yieldViolationReported: false,
@@ -33,6 +37,7 @@ window.ExamArena = (function () {
         turnCtrlZ: -2.2,
         targetWestLaneZ: -4.85,
         onWestArm: false,
+        onEastArm: false,
         signalAutoCanceled: false,
         guideText: '',
         guideColor: '#facc15'
@@ -296,6 +301,23 @@ window.ExamArena = (function () {
                 greenMat.color.setHex(col === 'GREEN' ? 0x22c55e : 0x052e16);
             }
         };
+    }
+
+    function createCyclistMesh() {
+        const g = new THREE.Group();
+        const wheelMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
+        const frameMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
+        const jacketMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+        const helmetMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+        const wGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.08, 12);
+        wGeo.rotateZ(Math.PI / 2);
+        const wF = new THREE.Mesh(wGeo, wheelMat); wF.position.set(0, 0.32, 0.55);
+        const wR = new THREE.Mesh(wGeo, wheelMat); wR.position.set(0, 0.32, -0.55);
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.38, 1.1), frameMat); frame.position.set(0, 0.58, 0);
+        const rider = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.65, 0.28), jacketMat); rider.position.set(0, 1.05, -0.05);
+        const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), helmetMat); helmet.position.set(0, 1.52, -0.02);
+        g.add(wF, wR, frame, rider, helmet);
+        return g;
     }
 
     function createPedestrianMesh(coatColor = 0x2563eb) {
@@ -622,7 +644,9 @@ window.ExamArena = (function () {
         state.pedLights = [];
         const pLight1 = buildPedestrianLight(-13.5, -11.2, 0);
         const pLight2 = buildPedestrianLight(-13.5, 11.2, Math.PI);
-        [pLight1, pLight2].forEach((pl) => {
+        const pLight3 = buildPedestrianLight(13.5, -11.2, 0);
+        const pLight4 = buildPedestrianLight(13.5, 11.2, Math.PI);
+        [pLight1, pLight2, pLight3, pLight4].forEach((pl) => {
             pl.setColor('RED');
             grp.add(pl.group);
             state.pedLights.push(pl);
@@ -690,6 +714,37 @@ window.ExamArena = (function () {
             : () => (typeof window.createScenarioNpcMesh === 'function' ? window.createScenarioNpcMesh(0) : new THREE.Group());
 
         state.npcs = [];
+        state.pedestrians = [];
+        state.cyclists = [];
+
+        if (state.mode === 'right_turn') {
+            const cycMesh = createCyclistMesh();
+            cycMesh.position.set(11.4, ASPHALT_Y + 0.02, 22.0);
+            cycMesh.rotation.y = Math.PI;
+            grp.add(cycMesh);
+            state.cyclists.push({ mesh: cycMesh, speed: 5.2, cleared: false });
+
+            [
+                { x: 13.2, z: -10.0, dir: 1, speed: 1.45, color: 0x2563eb },
+                { x: 13.8, z: 9.6, dir: -1, speed: 1.38, color: 0xd97706 }
+            ].forEach((ps, idx) => {
+                const pm = createPedestrianMesh(ps.color);
+                pm.position.set(ps.x, ASPHALT_Y, ps.z);
+                pm.rotation.y = ps.dir > 0 ? 0 : Math.PI;
+                grp.add(pm);
+                state.pedestrians.push({ mesh: pm, dir: ps.dir, speed: ps.speed, phase: idx * 1.4, cleared: false });
+            });
+            return;
+        }
+
+        if (state.mode === 'rvl') {
+            const rvlCar = makeVeh('./models/traffic/2025_volkswagen_golf_r.glb');
+            rvlCar.position.set(28.0, ASPHALT_Y + 0.05, -4.75);
+            rvlCar.rotation.y = -Math.PI / 2;
+            grp.add(rvlCar);
+            state.npcs.push({ mesh: rvlCar, arm: 'east', type: 'rvl_westbound', speed: 7.5, cleared: false });
+            return;
+        }
 
         const northSpecs = [
             { path: './models/traffic/2026_mercedes-benz_cla_sedan_ev.glb', x: -4.75, z: -28, type: 'straight', speed: 8.8 },
@@ -800,6 +855,7 @@ window.ExamArena = (function () {
         state.arenaGroup = null;
         state.npcs = [];
         state.pedestrians = [];
+        state.cyclists = [];
         state.pedLights = [];
     }
 
@@ -828,7 +884,9 @@ window.ExamArena = (function () {
         state.phase = 'RED';
         state.timer = 0;
         state.leftSignalUsed = false;
+        state.rightSignalUsed = false;
         state.leftShoulderLookDone = false;
+        state.rightShoulderLookDone = false;
         state.enteredWaitPos = false;
         state.redViolationReported = false;
         state.yieldViolationReported = false;
@@ -846,7 +904,45 @@ window.ExamArena = (function () {
         state.turnAssistT = 0;
         state.targetWestLaneZ = -4.85;
         state.onWestArm = false;
+        state.onEastArm = false;
         state.signalAutoCanceled = false;
+    }
+
+    function placePlayerForMode(ctx) {
+        if (state.mode === 'right_turn') {
+            car.position.set(8.25, ASPHALT_Y + 0.08, 28.0);
+        } else if (state.mode === 'rvl') {
+            car.position.set(4.75, ASPHALT_Y + 0.08, 28.0);
+        } else {
+            car.position.set(1.25, ASPHALT_Y + 0.08, 28.0);
+        }
+        car.rotation.set(0, Math.PI, 0);
+        if (typeof ctx.onPlayerPlaced === 'function') {
+            ctx.onPlayerPlaced(Math.PI);
+        }
+    }
+
+    function applyInitialModeLightsAndGuide() {
+        if (state.mode === 'rvl') {
+            state.phase = 'GREEN';
+            Object.values(state.lights).forEach((l) => { if (l) l.group.visible = false; });
+            state.pedLights.forEach((pl) => { pl.group.visible = false; });
+            setGuide('Rechts vor Links: Kavşakta sağdan (+X) gelen araca yol ver!', '#facc15');
+        } else if (state.mode === 'right_turn') {
+            setGuide(
+                isCompactMobile()
+                    ? '1/4: Sağ sinyal ver ve kırmızı ışıkta bekle.'
+                    : '1/4: Sağ şeritte sağ sinyal ver (E) ve kırmızı ışıkta dur çizgisinde bekle.',
+                '#facc15'
+            );
+        } else {
+            setGuide(
+                isCompactMobile()
+                    ? '1/4: Sol sinyal ver ve kırmızı ışıkta bekle.'
+                    : '1/4: Sol şeritte sol sinyal ver (Q) ve kırmızı ışıkta dur çizgisinde bekle.',
+                '#facc15'
+            );
+        }
     }
 
     function start(ctx = {}) {
@@ -854,6 +950,7 @@ window.ExamArena = (function () {
         if (typeof scene === 'undefined' || typeof car === 'undefined') return;
 
         state.active = true;
+        state.mode = ctx.mode || 'left_turn';
         resetStateFlags();
 
         const grp = buildArenaScene();
@@ -862,19 +959,8 @@ window.ExamArena = (function () {
         scene.add(grp);
         spawnArenaNpcsAndPeds(grp);
 
-        car.position.set(1.25, ASPHALT_Y + 0.08, 28.0);
-        car.rotation.set(0, Math.PI, 0);
-
-        if (typeof ctx.onPlayerPlaced === 'function') {
-            ctx.onPlayerPlaced(Math.PI);
-        }
-
-        setGuide(
-            isCompactMobile()
-                ? '1/4: Sol sinyal ver ve kırmızı ışıkta bekle.'
-                : '1/4: Sol şeritte sol sinyal ver (Q) ve kırmızı ışıkta dur çizgisinde bekle.',
-            '#facc15'
-        );
+        placePlayerForMode(ctx);
+        applyInitialModeLightsAndGuide();
     }
 
     function reset(ctx = {}) {
@@ -884,25 +970,17 @@ window.ExamArena = (function () {
         if (state.arenaGroup) {
             state.npcs.forEach((n) => state.arenaGroup.remove(n.mesh));
             state.pedestrians.forEach((p) => state.arenaGroup.remove(p.mesh));
+            state.cyclists.forEach((c) => state.arenaGroup.remove(c.mesh));
             spawnArenaNpcsAndPeds(state.arenaGroup);
         }
 
-        Object.values(state.lights).forEach((l) => { if (l) l.setColor('RED'); });
-        state.pedLights.forEach((pl) => pl.setColor('RED'));
+        Object.values(state.lights).forEach((l) => { if (l) { l.group.visible = true; l.setColor('RED'); } });
+        state.pedLights.forEach((pl) => { pl.group.visible = true; pl.setColor('RED'); });
 
         if (typeof car !== 'undefined') {
-            car.position.set(1.25, ASPHALT_Y + 0.08, 28.0);
-            car.rotation.set(0, Math.PI, 0);
+            placePlayerForMode(ctx);
         }
-        if (typeof ctx.onPlayerPlaced === 'function') {
-            ctx.onPlayerPlaced(Math.PI);
-        }
-        setGuide(
-            isCompactMobile()
-                ? '1/4: Sol sinyal ver ve kırmızı ışıkta bekle.'
-                : '1/4: Sol şeritte sol sinyal ver (Q) ve kırmızı ışıkta dur çizgisinde bekle.',
-            '#facc15'
-        );
+        applyInitialModeLightsAndGuide();
     }
 
     function stop() {
@@ -916,9 +994,16 @@ window.ExamArena = (function () {
         if (state.active) state.leftSignalUsed = true;
     }
 
+    function notifyRightSignal() {
+        if (state.active) state.rightSignalUsed = true;
+    }
+
     function notifyShoulderLook(side) {
         if (state.active && side === 'left' && state.phase === 'GREEN' && typeof car !== 'undefined' && car.position.z < 16.5) {
             state.leftShoulderLookDone = true;
+        }
+        if (state.active && side === 'right' && state.phase === 'GREEN' && typeof car !== 'undefined' && car.position.z < 20.0) {
+            state.rightShoulderLookDone = true;
         }
     }
 
@@ -940,6 +1025,7 @@ window.ExamArena = (function () {
             onCancelTurnSignal, onStopImmediate, reportViolation, showWarning
         } = ctx;
         if (turnSignal === 'left' || leftSignal || turnIntent === 'left') state.leftSignalUsed = true;
+        if (turnSignal === 'right' || turnIntent === 'right') state.rightSignalUsed = true;
 
         if (state.shakeTimer > 0) {
             state.shakeTimer = Math.max(0, state.shakeTimer - dt);
@@ -989,12 +1075,21 @@ window.ExamArena = (function () {
             if (state.lights.south) state.lights.south.setColor('GREEN');
             if (state.lights.north) state.lights.north.setColor('GREEN');
             state.pedLights.forEach((pl) => pl.setColor('GREEN'));
-            setGuide(
-                isCompactMobile()
-                    ? '2/4: Yeşil yandı — Kavşak ortasına (X) ilerle.'
-                    : '2/4: Yeşil yandı (oksuz)! Kavşak ortasındaki sarı çarpıya (Warteposition) ilerle ve dur.',
-                '#22c55e'
-            );
+            if (state.mode === 'right_turn') {
+                setGuide(
+                    isCompactMobile()
+                        ? '2/4: Yeşil yandı — Sağdaki bisikletliye ve yayalara yol ver!'
+                        : '2/4: Yeşil yandı — Sağdan gelen bisikletliye ve doğu geçidindeki yayalara yol ver!',
+                    '#22c55e'
+                );
+            } else {
+                setGuide(
+                    isCompactMobile()
+                        ? '2/4: Yeşil yandı — Kavşak ortasına (X) ilerle.'
+                        : '2/4: Yeşil yandı (oksuz)! Kavşak ortasındaki sarı çarpıya (Warteposition) ilerle ve dur.',
+                    '#22c55e'
+                );
+            }
         }
 
         const nearWaitZone = Math.hypot(car.position.x - WAIT_X, car.position.z - WAIT_Z) < 6.5 ||
@@ -1026,7 +1121,17 @@ window.ExamArena = (function () {
 
         // Oyuncu hareketi ve yarı-otonom kübik Bezier dönüş yayı asistanı
         if (Math.abs(speed) > 0.02) {
-            if (!state.turnAssistActive && !state.onWestArm && state.enteredWaitPos &&
+            if (state.mode === 'right_turn' && !state.turnAssistActive && !state.onEastArm &&
+                (state.rightSignalUsed || car.rotation.y < Math.PI - 0.10) &&
+                car.position.z <= 14.5 && speed > 0.4) {
+                state.turnAssistActive = true;
+                state.turnAssistT = 0;
+                state.turnFromX = car.position.x;
+                state.turnFromZ = car.position.z;
+                const startYaw = car.rotation.y;
+                state.turnCtrlX = car.position.x + Math.sin(startYaw) * 4.5;
+                state.turnCtrlZ = 8.25;
+            } else if (state.mode === 'left_turn' && !state.turnAssistActive && !state.onWestArm && state.enteredWaitPos &&
                 (state.leftSignalUsed || car.rotation.y > Math.PI + 0.10) &&
                 car.position.z <= WAIT_Z + 1.5 && speed > 0.4) {
                 state.turnAssistActive = true;
@@ -1039,7 +1144,33 @@ window.ExamArena = (function () {
                 state.turnCtrlZ = -3.2;
             }
 
-            if (state.turnAssistActive) {
+            if (state.turnAssistActive && state.mode === 'right_turn') {
+                const arcLen = 18.0;
+                state.turnAssistT = Math.min(1, state.turnAssistT + (Math.max(0, speed) * dt) / arcLen);
+                const t = state.turnAssistT;
+                const it = 1 - t;
+                const p0x = state.turnFromX, p0z = state.turnFromZ;
+                const p1x = state.turnCtrlX, p1z = state.turnCtrlZ;
+                const p2x = 14.0, p2z = 8.25;
+                const p3x = 24.0, p3z = 8.25;
+                const nx = it * it * it * p0x + 3 * it * it * t * p1x + 3 * it * t * t * p2x + t * t * t * p3x;
+                const nz = it * it * it * p0z + 3 * it * it * t * p1z + 3 * it * t * t * p2z + t * t * t * p3z;
+                const dx = 3 * it * it * (p1x - p0x) + 6 * it * t * (p2x - p1x) + 3 * t * t * (p3x - p2x);
+                const dz = 3 * it * it * (p1z - p0z) + 6 * it * t * (p2z - p1z) + 3 * t * t * (p3z - p2z);
+                const clamped = clampToArenaAsphalt(nx, nz);
+                car.position.x = clamped.x;
+                car.position.z = clamped.z;
+                if (Math.hypot(dx, dz) > 0.01) desiredYaw = Math.atan2(dx, dz);
+                if (t >= 1) {
+                    state.turnAssistActive = false;
+                    state.onEastArm = true;
+                    desiredYaw = Math.PI / 2;
+                    if (!state.signalAutoCanceled) {
+                        state.signalAutoCanceled = true;
+                        if (typeof onCancelTurnSignal === 'function') onCancelTurnSignal();
+                    }
+                }
+            } else if (state.turnAssistActive) {
                 const arcLen = 29.0;
                 state.turnAssistT = Math.min(1, state.turnAssistT + (Math.max(0, speed) * dt) / arcLen);
                 const t = state.turnAssistT;
@@ -1117,6 +1248,12 @@ window.ExamArena = (function () {
                 if (npc.arm === 'north') allOncomingCleared = false;
                 return;
             }
+            if (npc.type === 'rvl_westbound') {
+                npc.mesh.position.x -= npc.speed * dt;
+                if (npc.mesh.position.x < -14.0) npc.cleared = true;
+                if (!npc.cleared) allOncomingCleared = false;
+                return;
+            }
             if (npc.type === 'south_straight') {
                 npc.mesh.position.z -= npc.speed * dt;
                 return;
@@ -1180,6 +1317,16 @@ window.ExamArena = (function () {
                 }
             }
             if (npc.arm === 'north' && !npc.cleared) allOncomingCleared = false;
+        });
+
+        let cyclistsCleared = true;
+        state.cyclists.forEach((cyc) => {
+            if (state.phase === 'RED') { cyclistsCleared = false; return; }
+            if (!cyc.cleared) {
+                cyc.mesh.position.z -= cyc.speed * dt;
+                if (cyc.mesh.position.z < -12.0) cyc.cleared = true;
+                else cyclistsCleared = false;
+            }
         });
 
         let pedsCleared = true;
@@ -1266,6 +1413,86 @@ window.ExamArena = (function () {
             return;
         }
 
+        if (state.mode === 'right_turn') {
+            if (state.phase === 'GREEN') {
+                if (!cyclistsCleared || !pedsCleared) {
+                    setGuide(
+                        isCompactMobile()
+                            ? '2/4: Bisikletliye ve yayalara yol ver!'
+                            : '2/4: StVO § 9 Abs. 3: Sağdaki bisikletliye ve doğu geçidindeki yayalara yol ver!',
+                        '#f59e0b'
+                    );
+                } else {
+                    setGuide(
+                        isCompactMobile()
+                            ? '3/4: Yol boş — Sağ omuz bakışı yap ve sağa dön.'
+                            : '3/4: Yol boşaldı — Sağ omuz bakışı yap (X) ve sağa dönüşü tamamla.',
+                        '#22c55e'
+                    );
+                }
+            }
+            if (!cyclistsCleared && !state.yieldViolationReported && car.position.x > 10.2 && car.position.z < 16.0) {
+                state.yieldViolationReported = true;
+                state.examFailed = true;
+                if (typeof onStopImmediate === 'function') onStopImmediate();
+                const msg = '❌ Sağdaki bisikletliye yol verilmedi (StVO § 9 Abs. 3) — Sınav Başarısız! (R ile yeniden başlat)';
+                setGuide(msg, '#ef4444');
+                if (showWarning) showWarning(msg);
+                if (reportViolation) reportViolation('critical', 'CYCLIST_NO_YIELD', msg);
+                return;
+            }
+            if (!pedsCleared && !state.pedViolationReported && car.position.x > 11.2 && car.position.x < 16.5 && Math.abs(car.position.z) < 9.5) {
+                state.pedViolationReported = true;
+                state.examFailed = true;
+                if (typeof onStopImmediate === 'function') onStopImmediate();
+                const msg = '❌ Yayaya yol verilmedi (StVO § 9 Abs. 3) — Sınav Başarısız! (R ile yeniden başlat)';
+                setGuide(msg, '#ef4444');
+                if (showWarning) showWarning(msg);
+                if (reportViolation) reportViolation('critical', 'PEDESTRIAN_NO_YIELD', msg);
+                return;
+            }
+            if (car.position.x >= 17.5 && Math.abs(car.position.z) < 11.0) {
+                if (!state.rightShoulderLookDone) {
+                    state.examFailed = true;
+                    if (typeof onStopImmediate === 'function') onStopImmediate();
+                    const msg = '❌ Sağ omuz bakışı (Schulterblick rechts — X) yapılmadı (StVO § 9 Abs. 1) — Sınav Başarısız! (R ile yeniden başlat)';
+                    setGuide(msg, '#ef4444');
+                    if (showWarning) showWarning(msg);
+                    if (reportViolation) reportViolation('critical', 'MISSING_SHOULDER_CHECK', msg);
+                    return;
+                }
+                if (!state.redViolationReported && !state.yieldViolationReported && !state.pedViolationReported && cyclistsCleared && pedsCleared) {
+                    state.completed = true;
+                    const okMsg = '✅ Tebrikler! StVO § 9 Abs. 1 & 3 sağa dönüş manevrası hatasız tamamlandı.';
+                    setGuide(okMsg, '#22c55e');
+                    if (showWarning) showWarning(okMsg);
+                }
+            }
+            return;
+        }
+
+        if (state.mode === 'rvl') {
+            if (!allOncomingCleared && !state.yieldViolationReported && car.position.z < 12.0 && car.position.z > -10.0) {
+                state.yieldViolationReported = true;
+                state.examFailed = true;
+                if (typeof onStopImmediate === 'function') onStopImmediate();
+                const msg = '❌ Rechts vor Links ihlali! Sağdan gelen araca yol vermediniz — Sınav Başarısız! (R ile yeniden başlat)';
+                setGuide(msg, '#ef4444');
+                if (showWarning) showWarning(msg);
+                if (reportViolation) reportViolation('critical', 'RVL_NO_YIELD', msg);
+                return;
+            }
+            if (allOncomingCleared && car.position.z <= -16.0) {
+                state.completed = true;
+                const okMsg = '✅ Tebrikler! Rechts vor Links önceliği hatasız uygulandı.';
+                setGuide(okMsg, '#22c55e');
+                if (showWarning) showWarning(okMsg);
+            } else if (allOncomingCleared) {
+                setGuide('✅ Sağdan gelen araç geçti — kavşağı güvenle geçin.', '#22c55e');
+            }
+            return;
+        }
+
         if (state.phase === 'GREEN' && Math.hypot(car.position.x - WAIT_X, car.position.z - WAIT_Z) < 4.2) {
             state.enteredWaitPos = true;
         }
@@ -1335,7 +1562,7 @@ window.ExamArena = (function () {
     return {
         get active() { return state.active; },
         get examFailed() { return state.examFailed; },
-        get isExitedWest() { return state.onWestArm || (typeof car !== 'undefined' && car.position.x < -16.0); },
+        get isExitedWest() { return state.onWestArm || state.onEastArm || (typeof car !== 'undefined' && (car.position.x < -16.0 || car.position.x > 16.0)); },
         get shakeX() { return state.shakeX; },
         get shakeY() { return state.shakeY; },
         start,
@@ -1343,6 +1570,7 @@ window.ExamArena = (function () {
         stop,
         update,
         notifyLeftSignal,
+        notifyRightSignal,
         notifyShoulderLook
     };
 })();
