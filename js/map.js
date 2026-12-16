@@ -1,14 +1,45 @@
 // --- OSM HARİTA, UZAMSAL IZGARA, YOL AĞI, OTOBAN ŞERİTLERİ, EĞİMLİ KÖPRÜLER VE RESMİ TABELALAR ---
 
+const LAYER_Y = {
+    GROUND: -0.18,
+    LANDUSE: -0.12,
+    BIKE_LANE: -0.01,
+    JUNCTION_FILL: 0.01,
+    ROAD_ASPHALT: 0.025,
+    ROAD_MARKINGS: 0.065,
+    ROUTE_LINE: 0.10
+};
 const RENDER_LAYERS = {
-    GROUND: 0.000,
-    CYCLEWAY: 0.008,
-    FILLET: 0.014,
-    ASPHALT: 0.015,
-    MARKINGS: 0.025,
+    GROUND: LAYER_Y.GROUND,
+    GREEN: LAYER_Y.LANDUSE,
+    CYCLEWAY: LAYER_Y.BIKE_LANE,
+    FILLET: LAYER_Y.JUNCTION_FILL,
+    ASPHALT: LAYER_Y.ROAD_ASPHALT,
+    MARKINGS: LAYER_Y.ROAD_MARKINGS,
+    ROUTE_LINE: LAYER_Y.ROUTE_LINE,
     BRIDGE_HEIGHT: 5.0
 };
+window.LAYER_Y = LAYER_Y;
 window.RENDER_LAYERS = RENDER_LAYERS;
+
+function pushUpwardTri(arr, ax, az, bx, bz, cx, cz, y) {
+    const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+    if (ny < 0) {
+        arr.push(ax, y, az, cx, y, cz, bx, y, bz);
+    } else {
+        arr.push(ax, y, az, bx, y, bz, cx, y, cz);
+    }
+}
+
+function pushUpwardTriSloped(arr, ax, ay, az, bx, by, bz, cx, cy, cz) {
+    const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+    if (ny < 0) {
+        arr.push(ax, ay, az, cx, cy, cz, bx, by, bz);
+    } else {
+        arr.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    }
+}
+window.LAYER_Y = window.LAYER_Y || LAYER_Y;
 
 window.navLandmarks = [];
 window.sperrflaechen = [];
@@ -105,11 +136,12 @@ function createSlopedQuadGeo(x1, y1, z1, x2, y2, z2, halfW, latOff = 0) {
     const dy = y2 - y1, sLen = Math.hypot(len, dy) || 1;
     const nx = -(dx / len) * (dy / sLen), ny = len / sLen, nz = -(dz / len) * (dy / sLen);
 
+    const pos = [];
+    pushUpwardTriSloped(pos, l1x, y1, l1z, r1x, y1, r1z, l2x, y2, l2z);
+    pushUpwardTriSloped(pos, r1x, y1, r1z, r2x, y2, r2z, l2x, y2, l2z);
+
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute([
-        l1x, y1, l1z,  r1x, y1, r1z,  l2x, y2, l2z,
-        r1x, y1, r1z,  r2x, y2, r2z,  l2x, y2, l2z
-    ], 3));
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute([
         nx, ny, nz,  nx, ny, nz,  nx, ny, nz,
         nx, ny, nz,  nx, ny, nz,  nx, ny, nz
@@ -272,6 +304,8 @@ function buildCyclewayCenterline(pts, elevs, latOff = 0) {
 function createSlopedTaperQuadGeo(x1, y1, z1, x2, y2, z2, hw1, hw2) {
     const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz);
     if (len < 0.05) return null;
+    hw1 = Math.max(0.05, hw1);
+    hw2 = Math.max(0.05, hw2);
     const rightX = -dz / len, rightZ = dx / len;
 
     const l1x = x1 - rightX * hw1, l1z = z1 - rightZ * hw1;
@@ -282,11 +316,12 @@ function createSlopedTaperQuadGeo(x1, y1, z1, x2, y2, z2, hw1, hw2) {
     const dy = y2 - y1, sLen = Math.hypot(len, dy) || 1;
     const nx = -(dx / len) * (dy / sLen), ny = len / sLen, nz = -(dz / len) * (dy / sLen);
 
+    const pos = [];
+    pushUpwardTriSloped(pos, l1x, y1, l1z, r1x, y1, r1z, l2x, y2, l2z);
+    pushUpwardTriSloped(pos, r1x, y1, r1z, r2x, y2, r2z, l2x, y2, l2z);
+
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute([
-        l1x, y1, l1z,  r1x, y1, r1z,  l2x, y2, l2z,
-        r1x, y1, r1z,  r2x, y2, r2z,  l2x, y2, l2z
-    ], 3));
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute([
         nx, ny, nz,  nx, ny, nz,  nx, ny, nz,
         nx, ny, nz,  nx, ny, nz,  nx, ny, nz
@@ -631,21 +666,25 @@ function isOnGroundRoad(px, pz, margin = 0.6) {
     return false;
 }
 
-function findNearestRoadInfo(px, pz, preferredStreet = '') {
+function findNearestRoadInfo(px, pz, preferredStreet = '', preferElevatedHighway = false) {
     let best = null;
     const pref = preferredStreet.trim().toLowerCase();
     const list = pref ? drivableSegments : getNearbySegments(px, pz);
+    const elevHwTypes = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link']);
 
     for (let i = 0; i < list.length; i++) {
         const seg = list[i];
         const d = distToSegment(px, pz, seg);
-        const maxSearch = pref ? seg.halfW + 45.0 : seg.halfW + 12.0;
+        const maxSearch = pref ? seg.halfW + 45.0 : seg.halfW + 14.0;
         if (d.dist >= maxSearch) continue;
         const nameMatch = pref && seg.name && seg.name.toLowerCase() === pref;
-        const score = nameMatch ? d.dist * 0.2 : d.dist;
+        const segY = (seg.y1 !== undefined && seg.y2 !== undefined) ? (seg.y1 + (seg.y2 - seg.y1) * d.t) : 0;
+        let score = nameMatch ? d.dist * 0.2 : d.dist;
+        if (preferElevatedHighway && (elevHwTypes.has(seg.highway) || segY > 1.0)) {
+            score = d.dist * 0.25;
+        }
         if (!best || score < best.score) {
-            const segY = (seg.y1 !== undefined && seg.y2 !== undefined) ? (seg.y1 + (seg.y2 - seg.y1) * d.t) : 0;
-            best = { x: d.cx, z: d.cz, y: segY, dist: d.dist, score, angle: seg.heading, width: seg.halfW * 2, name: seg.name || '', isOneway: !!seg.isOneway };
+            best = { x: d.cx, z: d.cz, y: segY, dist: d.dist, score, angle: seg.heading, width: seg.halfW * 2, name: seg.name || '', isOneway: !!seg.isOneway, highway: seg.highway };
         }
     }
     return best;
@@ -682,12 +721,16 @@ function computeStandardSignRotY(h, dotRight, isOneway, signType, dirTag = '') {
 function computeSignRoadAlignment(sx, sz, props, signType = '') {
     const segs = typeof getNearbySegments === 'function' ? getNearbySegments(sx, sz) : drivableSegments;
     const signStreet = String((props && (props.strasse || props.name)) || '').trim().toLowerCase();
+    const isPriorityType = signType === 'priority' || signType === 'priority_once';
+    const isMainRoad = (hw) => hw === 'primary' || hw === 'secondary' || hw === 'tertiary' || hw === 'trunk';
     let bestSeg = null, bestInfo = null, bestScore = Infinity, bestDotRight = 0;
     for (let i = 0; i < segs.length; i++) {
         const seg = segs[i];
         if (!seg) continue;
         const d = distToSegment(sx, sz, seg);
         if (d.dist > 24) continue;
+        if (signType === 'no_entry' && (!seg.isOneway || d.dist > seg.halfW + 9.0)) continue;
+
         const hCand = seg.legalSegAngle !== undefined
             ? seg.legalSegAngle
             : Math.atan2(seg.x2 - seg.x1, seg.z2 - seg.z1);
@@ -695,16 +738,17 @@ function computeSignRoadAlignment(sx, sz, props, signType = '') {
         const dotRightCand = (sx - d.cx) * rxCand + (sz - d.cz) * rzCand;
 
         let score = d.dist;
-        if (seg.highway === 'service') score += 5.0;
-        else if (seg.highway === 'residential' || seg.highway === 'living_street') score += 2.5;
+        if (isPriorityType) {
+            if (isMainRoad(seg.highway) && d.dist <= 15) score -= 8.0;
+            else if (seg.highway === 'service') score += 10.0;
+            else if (seg.highway === 'residential' || seg.highway === 'living_street') score += 5.0;
+        } else {
+            if (seg.highway === 'service') score += 5.0;
+            else if (seg.highway === 'residential' || seg.highway === 'living_street') score += 2.5;
+        }
         if (signStreet && seg.name && seg.name.trim().toLowerCase() === signStreet) score -= 6.0;
-        if (seg.isOneway) {
-            if (signType === 'no_entry') {
-                // Z. 267 tek yönlü yolun çıkışına/ters giriş ağzına konur; sol/refüj tarafı da olabilir ama çok uzak karşı kola yapışmasın
-                if (d.dist > seg.halfW + 6.5) score += 6.0;
-            } else {
-                score += (dotRightCand >= -0.2) ? -2.0 : 3.5;
-            }
+        if (seg.isOneway && signType !== 'no_entry') {
+            score += (dotRightCand >= -0.2) ? -2.0 : 3.5;
         }
         const sLen = Math.hypot(seg.x2 - seg.x1, seg.z2 - seg.z1) || 1;
         const tProj = ((d.cx - seg.x1) * (seg.x2 - seg.x1) + (d.cz - seg.z1) * (seg.z2 - seg.z1)) / (sLen * sLen);
@@ -1096,10 +1140,11 @@ function populateIntersectionLaneArrows() {
 
             // Durma çizgisi (Haltlinie): kavşak kenarı/bisiklet yolundan ~4.5 m geride
             const stopDist = Math.min(Math.max(3.0, chain.totalLen - 1.5), Math.max(4.5, crossInfo.crossHalfW + 3.2));
-            // Yön okları: kavşak düğümünden 12–16 m geride (ve durma çizgisinden en az 6 m geride; toplam yaklaşım kısaysa ortada)
-            const arrowDist = chain.totalLen >= 13.0
-                ? Math.min(chain.totalLen - 1.5, Math.max(12.0, Math.min(16.0, Math.max(stopDist + 6.0, 14.0))))
-                : Math.max(2.2, chain.totalLen * 0.5);
+            // Yön okları: durma çizgisinin 4.0 m gerisinde; durma çizgisi yoksa kavşak ucunun 5.5 m gerisinde
+            if (chain.totalLen < 7.0) return;
+            const hasStopLineForArrow = (isSignalNode || isExitOverride || edge.turnMovements.length >= 2 || crossInfo.touchesMainRoad) && chain.totalLen >= 5.5;
+            let arrowDist = hasStopLineForArrow ? (stopDist + 4.0) : 5.5;
+            if (arrowDist > chain.totalLen - 2.5) arrowDist = chain.totalLen * 0.5;
 
             const arrowPt = sampleApproachAt(chain, arrowDist);
             if (!arrowPt) return;
@@ -1231,12 +1276,9 @@ function createCurvedStripGeometries(p1, p2, heading, innerOffset, widthFn, y1, 
     const aPos = [], aNorm = [], aUv = [];
     const lPos = [], lNorm = [], lUv = [];
 
-    function pushQuad(posArr, normArr, uvArr, ax, az, bx, bz, cx, cz, dx2, dz2, y0, y1s, flip) {
-        if (!flip) {
-            posArr.push(ax, y0, az, bx, y0, bz, cx, y1s, cz, bx, y0, bz, dx2, y1s, dz2, cx, y1s, cz);
-        } else {
-            posArr.push(ax, y0, az, cx, y1s, cz, bx, y0, bz, bx, y0, bz, cx, y1s, cz, dx2, y1s, dz2);
-        }
+    function pushQuad(posArr, normArr, uvArr, ax, az, bx, bz, cx, cz, dx2, dz2, y0, y1s) {
+        pushUpwardTriSloped(posArr, ax, y0, az, bx, y0, bz, cx, y1s, cz);
+        pushUpwardTriSloped(posArr, bx, y0, bz, dx2, y1s, dz2, cx, y1s, cz);
         for (let k = 0; k < 6; k++) { normArr.push(0, 1, 0); uvArr.push(0, 0); }
     }
 
@@ -1459,8 +1501,11 @@ function populateAutobahnSigns() {
         if (tooClose) return;
         placedAutoSigns.push({ x: curb.x, z: curb.z, h: heading, type });
 
+        const preferElev = ['autobahn', 'autobahn_end', 'kraftfahrstrasse', 'kraftfahrstrasse_end', 'ausfahrt', 'ausfahrt_300', 'ausfahrt_200', 'ausfahrt_100', 'richt_130'].includes(type);
+        const rInfo = findNearestRoadInfo(x, z, '', preferElev);
+        const roadY = rInfo && Number.isFinite(rInfo.y) ? rInfo.y : 0;
         const az = ((180 - (heading * 180) / Math.PI) % 360 + 360) % 360;
-        addSign3DToScene(curb.x, curb.z, type, val, az);
+        addSign3DToScene(curb.x, curb.z, type, val, az, null, roadY);
         if (['autobahn', 'autobahn_end', 'ausfahrt', 'ausfahrt_300', 'ausfahrt_200', 'ausfahrt_100', 'richt_130', 'speed_end'].includes(type)) {
             hamburgPrioritySigns.push({ x: curb.x, z: curb.z, type, nr: 'AUTO_AB', azimut: az });
         }
@@ -1881,10 +1926,7 @@ function computeNodeElevations(elements) {
     const roadGridSize = 50;
     const bridgeWays = [];
     const bridgeVehicleRoadTypes = new Set([
-        'motorway', 'motorway_link', 'trunk', 'trunk_link',
-        'primary', 'primary_link', 'secondary', 'secondary_link',
-        'tertiary', 'tertiary_link', 'unclassified', 'residential',
-        'living_street', 'service'
+        'motorway', 'motorway_link', 'trunk', 'trunk_link'
     ]);
 
     const gridKey = (x, z) => `${x}_${z}`;
@@ -1994,21 +2036,14 @@ function computeNodeElevations(elements) {
         return false;
     });
 
-    const flatBridgeElev = Math.max(0, 0.05 - RENDER_LAYERS.ASPHALT);
     for (const bridgeWay of bridgeWays) {
         const elevated = hasVehicleRoadBelow(bridgeWay);
-        const wayElev = elevated
-            ? RENDER_LAYERS.BRIDGE_HEIGHT - RENDER_LAYERS.ASPHALT
-            : flatBridgeElev;
+        if (!elevated) continue;
+        const wayElev = RENDER_LAYERS.BRIDGE_HEIGHT - RENDER_LAYERS.ASPHALT;
         for (const id of bridgeWay.ids) {
-            if (elevated) bridgeNodes.set(id, Math.max(bridgeNodes.get(id) || 0, wayElev));
-            else flatBridgeNodes.set(id, Math.max(flatBridgeNodes.get(id) || 0, wayElev));
+            bridgeNodes.set(id, Math.max(bridgeNodes.get(id) || 0, wayElev));
         }
     }
-
-    flatBridgeNodes.forEach((height, id) => {
-        elev.set(id, Math.max(elev.get(id) || 0, height));
-    });
     if (bridgeNodes.size === 0) return elev;
 
     const RAMP_LEN = 95.0;
@@ -2232,7 +2267,13 @@ function renderMap(elements) {
     if (typeof clearPoiSprites === 'function') clearPoiSprites();
     officialSignCoords.length = 0;
     elevatedBridgeFootprints.length = 0;
-    const asphaltMat = new THREE.MeshLambertMaterial({ color: 0x2f2f2f, depthTest: true, depthWrite: true });
+    const asphaltMat = new THREE.MeshLambertMaterial({
+        color: 0x2f2f2f,
+        side: THREE.DoubleSide,
+        depthTest: true,
+        depthWrite: true,
+        polygonOffset: false
+    });
     const walkwayTex = (() => {
         const c = document.createElement('canvas'); c.width = 64; c.height = 64;
         const ctx = c.getContext('2d');
@@ -2258,7 +2299,7 @@ function renderMap(elements) {
     const roofEntries = [];
     const roadBuckets = { asphalt: [], walkway: [], cycleway: [] };
     const waterGeos = [];
-    const waterY = RENDER_LAYERS.GROUND + 0.002;
+    const waterY = LAYER_Y.GROUND + 0.02;
     const roadMarkingGeos = [];
     const radfahrerfurtGeos = [];
     const pendingCyclewayPaths = [];
@@ -2318,7 +2359,7 @@ function renderMap(elements) {
         else if (['tertiary', 'residential', 'unclassified', 'road'].includes(type)) { width = isOneway ? 5.5 : 7.5; baseYOffset = RENDER_LAYERS.ASPHALT; }
         else if (['service', 'living_street'].includes(type)) { width = 5; baseYOffset = RENDER_LAYERS.ASPHALT; }
         else if (type === 'cycleway' || (el.tags.bicycle === 'designated' && ['path', 'footway', 'track'].includes(type))) { width = 1.8; bucketKey = 'cycleway'; baseYOffset = RENDER_LAYERS.CYCLEWAY; }
-        else if (['footway', 'pedestrian', 'path'].includes(type)) { width = 2.2; bucketKey = 'walkway'; baseYOffset = 0.004; }
+        else if (['footway', 'pedestrian', 'path'].includes(type)) { width = 2.2; bucketKey = 'walkway'; baseYOffset = LAYER_Y.LANDUSE + 0.05; }
 
         const fwdLaneInfo = (el.laneData && el.laneData.forward) ? el.laneData.forward : fallbackExtractLaneData(el.tags, 'forward');
         const bwdLaneInfo = (el.laneData && el.laneData.backward) ? el.laneData.backward : fallbackExtractLaneData(el.tags, 'backward');
@@ -2488,41 +2529,7 @@ function renderMap(elements) {
     };
 
     elements.forEach(el => {
-        if (el.type === 'way' && el.tags && el.geometry && el.geometry.length >= 2) {
-            const waterway = String(el.tags.waterway || '').toLowerCase();
-            const isWaterArea = String(el.tags.natural || '').toLowerCase() === 'water' ||
-                waterway === 'riverbank' ||
-                String(el.tags.landuse || '').toLowerCase() === 'reservoir';
-            const isWaterLine = ['river', 'stream', 'canal', 'drain', 'ditch'].includes(waterway);
-            if (isWaterArea || isWaterLine) {
-                const waterPts = el.geometry.map(pt => latLonToXZ(pt.lat, pt.lon));
-                if (isWaterArea && waterPts.length >= 3) {
-                    if (Math.hypot(
-                        waterPts[0].x - waterPts[waterPts.length - 1].x,
-                        waterPts[0].z - waterPts[waterPts.length - 1].z
-                    ) < 0.1) waterPts.pop();
-                    if (waterPts.length >= 3) {
-                        const shape = new THREE.Shape();
-                        shape.moveTo(waterPts[0].x, -waterPts[0].z);
-                        for (let i = 1; i < waterPts.length; i++) shape.lineTo(waterPts[i].x, -waterPts[i].z);
-                        shape.closePath();
-                        const waterGeo = new THREE.ShapeGeometry(shape);
-                        waterGeo.rotateX(-Math.PI / 2);
-                        waterGeo.translate(0, waterY, 0);
-                        waterGeos.push(waterGeo);
-                    }
-                } else if (isWaterLine) {
-                    const taggedWidth = parseFloat(String(el.tags.width || ''));
-                    const defaultWidth = waterway === 'river' ? 8 : waterway === 'canal' ? 5 : waterway === 'stream' ? 1.5 : 0.8;
-                    const halfWidth = Math.max(0.2, Math.min(25, (taggedWidth > 0 ? taggedWidth : defaultWidth) * 0.5));
-                    for (let i = 0; i < waterPts.length - 1; i++) {
-                        const p1 = waterPts[i], p2 = waterPts[i + 1];
-                        const waterGeo = createSlopedQuadGeo(p1.x, waterY, p1.z, p2.x, waterY, p2.z, halfWidth);
-                        if (waterGeo) waterGeos.push(waterGeo);
-                    }
-                }
-            }
-        }
+        // Nehir, kanal ve su yüzeyi çizimleri düzleştirilen köprülerin altından sızmaması için devre dışı bırakıldı
         if (el.type === 'way' && el.tags && (el.tags.building || el.tags['building:part']) && el.geometry && el.geometry.length >= 3) {
             const buildingTag = el.tags['building:part'] || el.tags.building;
             if (shouldSuppressBuilding(el, el.tags)) suppressedBuildingElements.add(el);
@@ -3288,7 +3295,6 @@ function renderMap(elements) {
 
             const rawLayer = parseInt(el.tags.layer);
             const layer = isNaN(rawLayer) ? 0 : rawLayer;
-            const isBridge = Boolean(el.tags.bridge && el.tags.bridge !== 'no') || layer > 0;
 
             const rawPts = el.geometry.map(pt => latLonToXZ(pt.lat, pt.lon));
             const rawIds = rawPts.map((p, i) => el.nodes ? String(el.nodes[i]) : `${Math.round(p.x * 2)}_${Math.round(p.z * 2)}`);
@@ -3430,7 +3436,8 @@ function renderMap(elements) {
                     if (outerLine) roadMarkingGeos.push(outerLine);
                 }
 
-                if (isDrivable && (isBridge || e1 > 0.8 || e2 > 0.8)) {
+                const isActualElevatedBridge = Math.max(e1, e2) > 0.15;
+                if (isDrivable && isActualElevatedBridge) {
                     const rightX = -dz / len, rightZ = dx / len;
                     const edgeOff = width * 0.5 + 0.25;
                     const slabThick = 0.6;
@@ -3439,7 +3446,7 @@ function renderMap(elements) {
                         x1: p1.x, z1: p1.z, y1, id1,
                         x2: p2.x, z2: p2.z, y2, id2,
                         edgeOff, slabThick, railH, wayId: el.id, name: streetName,
-                        isLowBridge: isBridge && e1 <= 0.05 && e2 <= 0.05,
+                        isLowBridge: false,
                         highway: type, width, totalLanes, isOneway,
                         hasCycleRight: drawCycleRight, hasCycleLeft: drawCycleLeft
                     });
@@ -3449,8 +3456,6 @@ function renderMap(elements) {
                         Math.max(0.1, width * 0.5 - 0.2), 0
                     );
                     if (deckTop) bridgeConcreteGeos.push(deckTop);
-                }
-                if (isDrivable && (isBridge || e1 > 0.12 || e2 > 0.12)) {
                     const cycExtra = (drawCycleRight || drawCycleLeft) ? 1.45 : 0;
                     elevatedBridgeFootprints.push({
                         x1: p1.x, z1: p1.z, x2: p2.x, z2: p2.z,
@@ -3507,7 +3512,7 @@ function renderMap(elements) {
                     if (type === 'service' && isInsideAnyBuilding(midSegX, midSegZ, 0.8)) continue;
 
                     const legalSegAngle = isReverseOnly ? segAngle + Math.PI : segAngle;
-                    addSegmentToGrid({ x1: p1.x, z1: p1.z, x2: p2.x, z2: p2.z, y1, y2, halfW: width / 2, name: streetName, highway: type, isOneway, heading: legalSegAngle, isBridge: isBridge || e1 > 1.0 || e2 > 1.0, wayId: el.id });
+                    addSegmentToGrid({ x1: p1.x, z1: p1.z, x2: p2.x, z2: p2.z, y1, y2, halfW: width / 2, name: streetName, highway: type, isOneway, heading: legalSegAngle, isBridge: isActualElevatedBridge, wayId: el.id });
 
                     if (!isSlopedOrElevated && limit >= 50 && limit <= 60 && len > 36 && pendingBaustelles.length < 3 && (el.id % 7 === 0)) {
                         pendingBaustelles.push({ x1: p1.x, z1: p1.z, x2: p2.x, z2: p2.z, midX: midSegX, midZ: midSegZ, legalSegAngle, halfW: width / 2 });
@@ -3525,7 +3530,7 @@ function renderMap(elements) {
                     const hasSolidCenterLine = !isOneway && width >= 10.5;
                     const fwdOwnLanes = isOneway ? Math.max(1, totalLanes) : Math.max(1, fwdCount || (totalLanes >= 4 ? Math.floor(totalLanes / 2) : 1));
                     const bwdOwnLanes = isOneway ? Math.max(1, totalLanes) : Math.max(1, bwdCount || (totalLanes >= 4 ? Math.floor(totalLanes / 2) : 1));
-                    const baseEdge = { len, name: streetName, highway: type, maxspeed: limit, isZone, isOneway, isTrueEinbahn: false, isRoundabout: isRoundaboutWay, isBridge: isBridge || e1 > 0.8 || e2 > 0.8, width, yOffset: yMid, totalLanes, hasSolidCenterLine, hasAuxRightLane };
+                    const baseEdge = { len, name: streetName, highway: type, maxspeed: limit, isZone, isOneway, isTrueEinbahn: false, isRoundabout: isRoundaboutWay, isBridge: isActualElevatedBridge, width, yOffset: yMid, totalLanes, hasSolidCenterLine, hasAuxRightLane };
 
                     if (!isReverseOnly) {
                         n1.neighbors.push({ to: id2, ...baseEdge, y1, y2, ownLanes: fwdOwnLanes, turnMovements: fwdLaneInfo.hasTurnData ? fwdLaneInfo.movements : null, isWayEnd: i === pts.length - 2 });
@@ -4161,20 +4166,33 @@ function renderMap(elements) {
                     if (oLen > 1e-4) {
                         const outX = outerSumX / oLen, outZ = outerSumZ / oLen;
                         const hw = Math.min(bA.halfW, bB.halfW);
-                        const miterScale = Math.min(1.6, 1 / Math.max(0.5, Math.sin(alpha * 0.5)));
+                        const rawMiterScale = 1 / Math.max(0.25, Math.sin(alpha * 0.5));
                         const nAx = -bA.uz, nAz = bA.ux;
                         const sA = (nAx * outX + nAz * outZ >= 0) ? 1 : -1;
                         const nBx = -bB.uz, nBz = bB.ux;
                         const sB = (nBx * outX + nBz * outZ >= 0) ? 1 : -1;
                         const ax = meta.x + nAx * sA * hw, az = meta.z + nAz * sA * hw;
                         const bx = meta.x + nBx * sB * hw, bz = meta.z + nBz * sB * hw;
-                        const mx = meta.x + outX * hw * miterScale, mz = meta.z + outZ * hw * miterScale;
-                        const yM = meta.y - 0.0012;
+                        const yM = RENDER_LAYERS.FILLET;
+                        const pos = [];
+                        const norm = [];
+                        const uv = [];
+                        if (rawMiterScale > 1.35) {
+                            // Keskin köşede sivri iğne ucu miter yerine düz bevel (pah) kullan
+                            pushUpwardTri(pos, meta.x, meta.z, ax, az, bx, bz, yM);
+                            norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+                            uv.push(0.5, 0.5, 0, 0, 1, 1);
+                        } else {
+                            const mx = meta.x + outX * hw * rawMiterScale, mz = meta.z + outZ * hw * rawMiterScale;
+                            pushUpwardTri(pos, meta.x, meta.z, ax, az, mx, mz, yM);
+                            pushUpwardTri(pos, meta.x, meta.z, mx, mz, bx, bz, yM);
+                            norm.push(0,1,0, 0,1,0, 0,1,0, 0,1,0, 0,1,0, 0,1,0);
+                            uv.push(0.5,0.5, 0,0, 1,0, 0.5,0.5, 1,0, 1,1);
+                        }
                         const mg = new THREE.BufferGeometry();
-                        const pos = [meta.x, yM, meta.z, ax, yM, az, mx, yM, mz, meta.x, yM, meta.z, mx, yM, mz, bx, yM, bz];
                         mg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-                        mg.setAttribute('normal', new THREE.Float32BufferAttribute([0,1,0, 0,1,0, 0,1,0, 0,1,0, 0,1,0, 0,1,0], 3));
-                        mg.setAttribute('uv', new THREE.Float32BufferAttribute([0.5,0.5, 0,0, 1,0, 0.5,0.5, 1,0, 1,1], 2));
+                        mg.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+                        mg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
                         roadBuckets.asphalt.push(mg);
                     }
                 }
@@ -4192,17 +4210,12 @@ function renderMap(elements) {
                 ring.push({ x: meta.x + rx * b.halfW, z: meta.z + rz * b.halfW });
             });
             if (ring.length >= 3) {
-                const yApron = meta.y - 0.0013;
+                const yApron = RENDER_LAYERS.FILLET;
                 const pos = [], norm = [], uv = [];
                 for (let k = 0; k < ring.length; k++) {
                     const pA = ring[k];
                     const pB = ring[(k + 1) % ring.length];
-                    const crossY = (pA.z - meta.z) * (pB.x - meta.x) - (pA.x - meta.x) * (pB.z - meta.z);
-                    if (crossY >= 0) {
-                        pos.push(meta.x, yApron, meta.z, pA.x, yApron, pA.z, pB.x, yApron, pB.z);
-                    } else {
-                        pos.push(meta.x, yApron, meta.z, pB.x, yApron, pB.z, pA.x, yApron, pA.z);
-                    }
+                    pushUpwardTri(pos, meta.x, meta.z, pA.x, pA.z, pB.x, pB.z, yApron);
                     norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
                     uv.push(0.5, 0.5, 0, 0, 1, 1);
                 }
@@ -4218,7 +4231,7 @@ function renderMap(elements) {
         const minBranchHalfW = meta.maxW * 0.5;
         const radius = Math.min(meta.maxW * 0.48, minBranchHalfW * 0.96);
         const segs = degree >= 3 ? 16 : 12;
-        const yHub = meta.y - 0.0015;
+        const yHub = meta.y - (RENDER_LAYERS.ASPHALT - RENDER_LAYERS.FILLET);
         const jg = new THREE.CircleGeometry(radius, segs);
         jg.rotateX(-Math.PI / 2);
         jg.translate(meta.x, yHub, meta.z);
@@ -4226,8 +4239,8 @@ function renderMap(elements) {
     });
 
     function buildJunctionCornerFillets() {
-        const minRad = (25 * Math.PI) / 180;
-        const maxRad = (155 * Math.PI) / 180;
+        const minRad = (20 * Math.PI) / 180;
+        const maxRad = (160 * Math.PI) / 180;
         const steps = 7;
 
         junctionBranches.forEach((branches, nodeId) => {
@@ -4255,29 +4268,27 @@ function renderMap(elements) {
                 if (nBx * midX + nBz * midZ < 0) { nBx = -nBx; nBz = -nBz; }
 
                 const det = bA.uz * bB.ux - bA.ux * bB.uz;
-                if (Math.abs(det) < 0.2) continue;
+                if (Math.abs(det) < 0.25) continue;
 
                 const rhsX = nBx * bB.halfW - nAx * bA.halfW;
                 const rhsZ = nBz * bB.halfW - nAz * bA.halfW;
                 const tA = (rhsX * (-bB.uz) - rhsZ * (-bB.ux)) / det;
                 const cx = meta.x + nAx * bA.halfW + tA * bA.ux;
                 const cz = meta.z + nAz * bA.halfW + tA * bA.uz;
+                if (Math.hypot(cx - meta.x, cz - meta.z) > Math.max(bA.halfW, bB.halfW) * 2.6 + 4.0) continue;
 
-                const maxEdgeFillet = Math.min(bA.len, bB.len) * 0.45;
+                const maxEdgeFillet = Math.min(bA.len, bB.len) * 0.35;
                 if (maxEdgeFillet < 1.2) continue;
-                const R = Math.min(12.0, maxEdgeFillet, Math.max(6.0, 6.0 + ((Math.PI - alpha) / Math.PI) * 4.0));
+                const R = Math.min(9.0, maxEdgeFillet, Math.max(5.0, 5.0 + ((Math.PI - alpha) / Math.PI) * 3.5));
                 const sx = cx + bA.ux * R, sz = cz + bA.uz * R;
                 const ex = cx + bB.ux * R, ez = cz + bB.uz * R;
-                const yFillet = Math.min(bA.y, bB.y) - 0.001;
+                const yFillet = RENDER_LAYERS.FILLET;
 
                 const positions = [];
                 const normals = [];
                 const uvs = [];
-                // Kesişim köşesi ile kavşak merkezi arasındaki olası ince boşluğu da kapat
                 const pushTri = (ax, az, bx, bz, cxp, czp) => {
-                    const crossY = (bx - ax) * (czp - az) - (bz - az) * (cxp - ax);
-                    if (crossY >= 0) positions.push(ax, yFillet, az, bx, yFillet, bz, cxp, yFillet, czp);
-                    else positions.push(ax, yFillet, az, cxp, yFillet, czp, bx, yFillet, bz);
+                    pushUpwardTri(positions, ax, az, bx, bz, cxp, czp, yFillet);
                     normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
                     uvs.push(0.5, 0.5, 0, 0, 1, 1);
                 };
@@ -4357,7 +4368,14 @@ function renderMap(elements) {
     }
     const mFurt = mergeBufferGeometries(radfahrerfurtGeos);
     if (mFurt) {
-        const furtMat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: true, depthWrite: true });
+        const furtMat = new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            depthTest: true,
+            depthWrite: true,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -1
+        });
         radfahrerfurtMesh = new THREE.Mesh(mFurt, furtMat);
         radfahrerfurtMesh.renderOrder = 3;
         scene.add(radfahrerfurtMesh);
@@ -4718,6 +4736,16 @@ function renderMap(elements) {
             const isBlinking = idx % 13 === 0;
             const arrows = (!isBlinking && idx % 7 === 0) ? [idx % 14 === 0 ? 'left' : 'right'] : [];
             const grunpfeil = !isBlinking && (idx % 5 === 0) && !arrows.includes('right');
+            const rgNode = typeof roadGraph !== 'undefined' ? roadGraph.get(nid) : null;
+            let nodeY = 0;
+            if (rgNode) {
+                if (rgNode.neighbors && rgNode.neighbors.length > 0 && Number.isFinite(rgNode.neighbors[0].y1)) {
+                    nodeY = rgNode.neighbors[0].y1;
+                } else if (rgNode.incoming && rgNode.incoming.length > 0 && rgNode.incoming[0].edge && Number.isFinite(rgNode.incoming[0].edge.y2)) {
+                    nodeY = rgNode.incoming[0].edge.y2;
+                }
+            }
+            if (nodeY === 0 && rInfo && Number.isFinite(rInfo.y)) nodeY = rInfo.y;
             createTrafficLight(curb.x, curb.z, {
                 heading: rInfo ? rInfo.angle : 0,
                 phaseOffset,
@@ -4726,7 +4754,8 @@ function renderMap(elements) {
                 grunpfeil,
                 pedestrian: hasPed,
                 bike: hasBike,
-                blinking: isBlinking ? 'yellow' : 'off'
+                blinking: isBlinking ? 'yellow' : 'off',
+                baseY: nodeY
             });
             nodeSigns.set(nid, 'signal');
         }
@@ -5200,6 +5229,17 @@ async function fetchHamburgSigns() {
             const placedNoEntryCoords = [];
             const busModes = ['hazard', 'departing', 'normal'];
 
+            const placedOfficialSigns = [];
+            const isConflictingSignPair = (a, b) => {
+                const prioSet = new Set(['priority', 'priority_once']);
+                const yieldSet = new Set(['give_way', 'stop', 'rvl']);
+                if (a === 'no_entry' && (prioSet.has(b) || yieldSet.has(b))) return true;
+                if (b === 'no_entry' && (prioSet.has(a) || yieldSet.has(a))) return true;
+                if (prioSet.has(a) && yieldSet.has(b)) return true;
+                if (prioSet.has(b) && yieldSet.has(a)) return true;
+                return false;
+            };
+
             (data.features || []).forEach(feat => {
                 if (!feat.geometry || feat.geometry.type !== 'Point') return;
                 const p = feat.properties || {};
@@ -5283,7 +5323,14 @@ async function fetchHamburgSigns() {
                     }
                 }
 
-                const nearestR = findNearestRoadInfo(rawPos.x, rawPos.z);
+                const preferElevatedHw = [
+                    'kraftfahrstrasse', 'kraftfahrstrasse_end',
+                    'autobahn', 'autobahn_end',
+                    'ausfahrt', 'ausfahrt_300', 'ausfahrt_200', 'ausfahrt_100',
+                    'richt_130'
+                ].includes(signType);
+                const nearestR = findNearestRoadInfo(rawPos.x, rawPos.z, '', preferElevatedHw);
+                const roadY = nearestR && Number.isFinite(nearestR.y) ? nearestR.y : 0;
                 const pos = { x: rawPos.x, z: rawPos.z };
                 if (nearestR) {
                     const cycleExtra = nearestR.width >= 6.8 ? 2.1 : 0;
@@ -5316,10 +5363,22 @@ async function fetchHamburgSigns() {
                 if (isEinbahnType(signType)) {
                     const align = computeEinbahnAlignment(pos.x, pos.z);
                     if (align) { signType = align.signType; overrideRotY = align.rotY; }
-                } else if (azimut === null || signType === 'no_entry' || p['traffic_sign:direction'] || p.direction) {
+                } else if (signType === 'no_entry') {
+                    const roadRotY = computeSignRoadAlignment(pos.x, pos.z, p, signType);
+                    if (roadRotY === null) return;
+                    overrideRotY = roadRotY;
+                } else if (azimut === null || signType === 'priority' || signType === 'priority_once' || p['traffic_sign:direction'] || p.direction) {
                     const roadRotY = computeSignRoadAlignment(pos.x, pos.z, p, signType);
                     if (roadRotY !== null) overrideRotY = roadRotY;
                 }
+                const finalRotY = overrideRotY !== null ? overrideRotY : (azimut !== null ? -(azimut * Math.PI / 180) : 0);
+                const hasSameDirConflict = placedOfficialSigns.some(ps =>
+                    Math.hypot(ps.x - pos.x, ps.z - pos.z) < 5.0 &&
+                    Math.cos(ps.rotY - finalRotY) > 0.7 &&
+                    isConflictingSignPair(ps.type, signType)
+                );
+                if (hasSameDirConflict) return;
+                placedOfficialSigns.push({ x: pos.x, z: pos.z, type: signType, rotY: finalRotY });
                 if (signType === 'no_entry') {
                     if (placedNoEntryCoords.some(ne => Math.hypot(ne.x - pos.x, ne.z - pos.z) < 12)) return;
                     placedNoEntryCoords.push({ x: pos.x, z: pos.z });
@@ -5350,15 +5409,15 @@ async function fetchHamburgSigns() {
                 poleUsedCount.set(poleId, stackIdx + 1);
 
                 if (stackIdx === 0) {
-                    poleMatrices.push({ x: pos.x, y: 1.225, z: pos.z });
+                    poleMatrices.push({ x: pos.x, y: roadY + 1.225, z: pos.z });
                     officialSignCoords.push({ x: pos.x, z: pos.z });
                 }
                 const plate = createOrientedSignPlate(signType, signVal, azimut, overrideRotY);
-                plate.position.set(pos.x, 3.18 + stackIdx * 1.62, pos.z);
+                plate.position.set(pos.x, roadY + 3.18 + stackIdx * 1.62, pos.z);
                 scene.add(plate);
 
                 if (stackIdx === 0 && (signType === 'zone' || isEinbahnType(signType)) && count % 12 === 2) {
-                    placeSittingCat(pos.x, isEinbahnType(signType) ? 3.72 : 3.96, pos.z, azimut !== null ? -(azimut * Math.PI / 180) : 0, count);
+                    placeSittingCat(pos.x, roadY + (isEinbahnType(signType) ? 3.72 : 3.96), pos.z, azimut !== null ? -(azimut * Math.PI / 180) : 0, count);
                 }
                 count++;
             });
@@ -5392,7 +5451,8 @@ async function fetchHamburgSigns() {
                 if (nearOfficial || nearAuto) continue;
 
                 const curb = getStrictCurbPos(node.x, node.z, inH, (edge.width || 7.0) * 0.5, 1.35);
-                const mesh = addSign3DToScene(curb.x, curb.z, 'roundabout', '', null, inH + Math.PI);
+                const rbY = Number.isFinite(edge.y2) ? edge.y2 : (Number.isFinite(edge.yOffset) ? edge.yOffset : 0);
+                const mesh = addSign3DToScene(curb.x, curb.z, 'roundabout', '', null, inH + Math.PI, rbY);
                 roundaboutSignMeshes.push(mesh);
                 officialSignCoords.push({ x: curb.x, z: curb.z });
                 auto215Placed.push({ x: node.x, z: node.z });
@@ -5512,6 +5572,18 @@ async function fetchHamburgLights() {
             const phaseGroup = isEW ? 'EW' : 'NS';
             const phaseOffset = isEW ? 8 : 0;
 
+            let bestNode = null, bestD = 16, lightY = (rInfo && Number.isFinite(rInfo.y)) ? rInfo.y : 0;
+            if (typeof roadGraph !== 'undefined') {
+                roadGraph.forEach(nd => {
+                    if (!nd.neighbors || nd.neighbors.length < 2) return;
+                    const d = Math.hypot(nd.x - pos.x, nd.z - pos.z);
+                    if (d < bestD) { bestD = d; bestNode = nd; }
+                });
+                if (bestNode && bestNode.neighbors[0] && Number.isFinite(bestNode.neighbors[0].y1) && bestNode.neighbors[0].y1 > lightY) {
+                    lightY = bestNode.neighbors[0].y1;
+                }
+            }
+
             createTrafficLight(curb.x, curb.z, {
                 heading: rInfo ? rInfo.angle : 0,
                 phaseOffset,
@@ -5520,19 +5592,12 @@ async function fetchHamburgLights() {
                 grunpfeil: false,
                 pedestrian: true,
                 bike: false,
-                blinking: 'off'
+                blinking: 'off',
+                baseY: lightY
             });
 
-            if (typeof roadGraph !== 'undefined' && typeof nodeSigns !== 'undefined') {
-                let bestNode = null, bestD = 16;
-                roadGraph.forEach(nd => {
-                    if (!nd.neighbors || nd.neighbors.length < 2) return;
-                    const d = Math.hypot(nd.x - pos.x, nd.z - pos.z);
-                    if (d < bestD) { bestD = d; bestNode = nd; }
-                });
-                if (bestNode && !nodeSigns.has(String(bestNode.id))) {
-                    nodeSigns.set(String(bestNode.id), 'signal');
-                }
+            if (bestNode && typeof nodeSigns !== 'undefined' && !nodeSigns.has(String(bestNode.id))) {
+                nodeSigns.set(String(bestNode.id), 'signal');
             }
             added++;
         });

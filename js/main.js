@@ -25,7 +25,7 @@ scene.background = (() => {
 })();
 scene.fog = new THREE.Fog(0xcfe2f3, 95, 360);
 
-const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 1400);
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 2200);
 camera.position.set(0, 150, 200);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -80,8 +80,17 @@ for (let i = 0; i < 16; i++) {
     clouds.push({ group: cloud, speed: 1.6 + (i % 4) * 0.55 });
 }
 
-const plane = new THREE.Mesh(new THREE.PlaneGeometry(5000, 5000), new THREE.MeshLambertMaterial({ color: 0x678556 }));
+const plane = new THREE.Mesh(
+    new THREE.PlaneGeometry(5000, 5000),
+    new THREE.MeshLambertMaterial({
+        color: 0x678556,
+        polygonOffset: true,
+        polygonOffsetFactor: 2,
+        polygonOffsetUnits: 2
+    })
+);
 plane.rotation.x = -Math.PI / 2;
+plane.position.y = -0.18;
 scene.add(plane);
 
 const car = new THREE.Group();

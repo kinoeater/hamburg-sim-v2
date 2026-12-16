@@ -14,8 +14,24 @@ onewayArrowGeo.rotateX(-Math.PI / 2);
 const laneArrowMatCache = new Map();
 const laneArrowGeo = new THREE.PlaneGeometry(1.35, 3.4);
 laneArrowGeo.rotateX(-Math.PI / 2);
-const laneLineMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.86, depthWrite: false });
-const zebraStripeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.96, depthWrite: false });
+const laneLineMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.86,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
+});
+const zebraStripeMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.96,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
+});
 
 function normalizeMovementToken(m) {
     const s = String(m || '').trim().toLowerCase();
@@ -558,8 +574,9 @@ function createOrientedSignPlate(type, value, azimutDeg, overrideRotY = null) {
     return holder;
 }
 
-function addSign3DToScene(x, z, type, value = '', azimut = null, overrideRotY = null) {
-    const group = new THREE.Group(); group.position.set(x, 0, z);
+function addSign3DToScene(x, z, type, value = '', azimut = null, overrideRotY = null, baseY = 0) {
+    const yOff = Number.isFinite(baseY) ? baseY : 0;
+    const group = new THREE.Group(); group.position.set(x, yOff, z);
     const pole = new THREE.Mesh(signPoleGeo, signPoleMat); pole.position.y = 1.225; group.add(pole);
     const plate = createOrientedSignPlate(type, value, azimut, overrideRotY); plate.position.y = 3.18; group.add(plate);
     scene.add(group);
@@ -636,10 +653,11 @@ function createTrafficLight(x, z, configOrOffset = {}) {
         pedestrian: !!baseCfg.pedestrian,
         bike: !!baseCfg.bike,
         heading: Number.isFinite(baseCfg.heading) ? baseCfg.heading : 0,
-        blinking: baseCfg.blinking || 'off'
+        blinking: baseCfg.blinking || 'off',
+        baseY: Number.isFinite(baseCfg.baseY) ? baseCfg.baseY : 0
     };
 
-    const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = config.heading || 0;
+    const g = new THREE.Group(); g.position.set(x, config.baseY, z); g.rotation.y = config.heading || 0;
     const p = new THREE.Mesh(tlPoleGeo, tlPoleMat); p.position.y = 2.1;
     const b = new THREE.Mesh(tlBoxGeo, tlBoxMat); b.position.y = 4.2;
     const rm = new THREE.MeshBasicMaterial({ color: 0x330000 });

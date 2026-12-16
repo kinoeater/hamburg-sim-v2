@@ -204,9 +204,10 @@ function drawNavLine3D(path) {
     if (!path || path.length < 2 || typeof THREE === 'undefined' || typeof scene === 'undefined') return;
 
     const rawPts = [];
+    const routeBaseY = (typeof LAYER_Y !== 'undefined' && LAYER_Y.ROUTE_LINE !== undefined) ? LAYER_Y.ROUTE_LINE : 0.10;
     for (let i = 0; i < path.length; i++) {
         const n = roadGraph.get(path[i]);
-        if (n) rawPts.push(new THREE.Vector3(n.x, (n.y || 0.1) + 0.35, n.z));
+        if (n) rawPts.push(new THREE.Vector3(n.x, (n.y || 0) + routeBaseY, n.z));
     }
     if (rawPts.length < 2) return;
 
