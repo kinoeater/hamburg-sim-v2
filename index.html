@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>Hamburg 3D Sürüş Simülasyonu (StVO)</title>
     <link rel="stylesheet" href="./style.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -388,49 +388,8 @@
             margin-top: 6px;
         }
         .lobby-cta-btn:hover { background: #15803d; }
+        .btn-short { display: none; }
         @media (max-width: 950px), (pointer: coarse) {
-            #top-hud {
-                top: 6px !important;
-                gap: 3px !important;
-                max-width: 66vw !important;
-            }
-            #street-hud {
-                font-size: 12px !important;
-                padding: 3px 10px !important;
-                border-width: 1.5px !important;
-            }
-            #turn-hud, #priority-hud, #bus-hud, #zebra-hud, #warning-hud, #nav-hud {
-                font-size: 11px !important;
-                padding: 2px 8px !important;
-                line-height: 1.2 !important;
-            }
-            #scenario-guide-hud {
-                position: relative !important;
-                top: auto !important;
-                left: auto !important;
-                transform: none !important;
-                font-size: 11.5px !important;
-                line-height: 1.25 !important;
-                padding: 4px 10px !important;
-                max-width: 65vw !important;
-                border-radius: 8px !important;
-                background: rgba(10, 18, 28, 0.78) !important;
-            }
-            #exam-arena-guide {
-                top: 46px !important;
-                font-size: 11.5px !important;
-                line-height: 1.25 !important;
-                padding: 4px 10px !important;
-                max-width: 65vw !important;
-                border-radius: 8px !important;
-                background: rgba(10, 18, 28, 0.78) !important;
-            }
-            #bottom-right {
-                right: 175px !important;
-                bottom: 10px !important;
-                transform: scale(0.8);
-                transform-origin: bottom right;
-            }
             #controls-guide {
                 display: none !important;
             }
@@ -444,7 +403,7 @@
     </div>
 
     <div id="info" class="collapsed">
-        <button id="info-toggle-btn" onclick="toggleInfoPanel(); this.blur();">⚙️ Menü</button>
+        <button id="info-toggle-btn" onclick="toggleInfoPanel(); this.blur();">⚙️<span class="btn-label"> Menü</span></button>
     </div>
 
     <div id="game-menu-overlay">
@@ -792,15 +751,15 @@
     <div id="mobile-portrait-hint">📱 Daha rahat sürüş için telefonu yatay çevirin</div>
     <div id="mobile-controls">
         <div class="touch-cluster-top-right">
-            <button type="button" class="touch-btn touch-btn-sm" data-key="c">🎥 Kamera</button>
-            <button type="button" class="touch-btn touch-btn-sm" data-key="r">🔄 Sıfırla</button>
+            <button type="button" class="touch-btn touch-btn-sm" data-key="c">🎥<span class="btn-label"> Kamera</span></button>
+            <button type="button" class="touch-btn touch-btn-sm" data-key="r">🔄<span class="btn-label"> Sıfırla</span></button>
         </div>
         <div class="touch-cluster-left">
             <div class="touch-row">
-                <button type="button" class="touch-btn touch-btn-sm" data-key="q">◀ Sinyal</button>
-                <button type="button" class="touch-btn touch-btn-sm" data-key="e">Sinyal ▶</button>
-                <button type="button" class="touch-btn touch-btn-sm" data-key="z">👀 Sol Omuz</button>
-                <button type="button" class="touch-btn touch-btn-sm" data-key="x">Sağ Omuz 👀</button>
+                <button type="button" class="touch-btn touch-btn-sm" data-key="q"><span class="btn-short">◀💡</span><span class="btn-label">◀ Sinyal</span></button>
+                <button type="button" class="touch-btn touch-btn-sm" data-key="e"><span class="btn-short">💡▶</span><span class="btn-label">Sinyal ▶</span></button>
+                <button type="button" class="touch-btn touch-btn-sm" data-key="z"><span class="btn-short">◀👀</span><span class="btn-label">👀 Sol Omuz</span></button>
+                <button type="button" class="touch-btn touch-btn-sm" data-key="x"><span class="btn-short">👀▶</span><span class="btn-label">Sağ Omuz 👀</span></button>
             </div>
             <div class="touch-row">
                 <button type="button" class="touch-btn touch-btn-steer" data-key="arrowleft">◀</button>
@@ -809,8 +768,8 @@
         </div>
         <div class="touch-cluster-right">
             <div class="touch-row">
-                <button type="button" class="touch-btn touch-btn-sm" data-key="f">↰ Sol Şerit</button>
-                <button type="button" class="touch-btn touch-btn-sm" data-key="g">Sağ Şerit ↱</button>
+                <button type="button" class="touch-btn touch-btn-sm" data-key="f">↰<span class="btn-label"> Sol Şerit</span></button>
+                <button type="button" class="touch-btn touch-btn-sm" data-key="g"><span class="btn-label">Sağ Şerit </span>↱</button>
             </div>
             <div class="touch-row">
                 <button type="button" class="touch-btn touch-btn-pedal touch-btn-brake" data-key="s">FREN</button>

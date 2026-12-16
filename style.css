@@ -1,5 +1,6 @@
-body { margin: 0; overflow: hidden; background-color: #6ec6ff; font-family: sans-serif; }
-#canvas-container { width: 100vw; height: 100vh; }
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: #6ec6ff; font-family: sans-serif; }
+#canvas-container { width: 100vw; height: 100vh; height: 100dvh; }
+#canvas-container canvas { display: block; }
 #loading-overlay {
     position: fixed; inset: 0; z-index: 9999;
     background: rgba(15, 23, 42, 0.78);
@@ -317,3 +318,245 @@ body { margin: 0; overflow: hidden; background-color: #6ec6ff; font-family: sans
 .ampel-dot.on-y { background: #facc15; box-shadow: 0 0 8px #facc15; }
 .ampel-dot.on-g { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
 #ampel-label { margin-left: 4px; color: #f8fafc; }
+
+/* Mobil / Dokunmatik Yatay (Landscape) Görünüm */
+@media (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
+    html, body {
+        width: 100vw;
+        height: 100dvh;
+        overflow: hidden;
+    }
+    #canvas-container {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100dvh;
+    }
+    #canvas-container canvas {
+        width: 100vw !important;
+        height: 100dvh !important;
+        display: block;
+    }
+
+    .btn-label { display: none !important; }
+    .btn-short { display: inline !important; }
+
+    /* Sol üst Menü butonu */
+    #info {
+        top: max(6px, env(safe-area-inset-top));
+        left: max(8px, env(safe-area-inset-left));
+        padding: 0;
+        background: transparent;
+    }
+    #info.collapsed {
+        padding: 0;
+    }
+    #info-toggle-btn {
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 16px;
+        border-radius: 8px;
+        background: rgba(15, 23, 42, 0.55);
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        backdrop-filter: blur(4px);
+    }
+
+    /* Sağ üst butonlar: tek satır en sağ üst köşe */
+    #mobile-controls .touch-cluster-top-right {
+        top: max(6px, env(safe-area-inset-top));
+        right: max(8px, env(safe-area-inset-right));
+        flex-direction: row;
+        align-items: center;
+        gap: 5px;
+    }
+    #mobile-controls .touch-cluster-top-right .touch-btn,
+    #mobile-controls .touch-cluster-top-right button {
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        font-size: 15px;
+        border-radius: 8px;
+        background: rgba(15, 23, 42, 0.55);
+        border-color: rgba(255, 255, 255, 0.25);
+    }
+
+    /* Üst orta HUD: sokak, öncelik, yönlendirme ve bildirimler çakışmasın */
+    #top-hud {
+        top: max(4px, env(safe-area-inset-top));
+        max-width: min(56vw, 460px);
+        flex-direction: row;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 3px 5px;
+    }
+    #street-row {
+        flex-basis: 100%;
+        justify-content: center;
+        gap: 4px;
+    }
+    #street-hud,
+    #oneway-badge,
+    #hud-ampel {
+        font-size: 11px;
+        padding: 3px 8px;
+        border-width: 1.5px;
+        line-height: 1.2;
+        border-radius: 6px;
+    }
+    .ampel-dot {
+        width: 9px;
+        height: 9px;
+    }
+    #priority-hud,
+    #turn-hud {
+        font-size: 11px;
+        padding: 3px 8px;
+        border-width: 1.5px;
+        line-height: 1.2;
+        white-space: nowrap;
+    }
+    #warning-hud,
+    #zebra-hud,
+    #bus-hud,
+    #cat-hud {
+        flex-basis: 100%;
+        font-size: 11px;
+        padding: 3px 8px;
+        border-width: 1.5px;
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        text-align: center;
+        max-width: 100%;
+    }
+    #nav-hud {
+        top: max(70px, calc(env(safe-area-inset-top) + 66px)) !important;
+        font-size: 11px !important;
+        padding: 3px 10px !important;
+        line-height: 1.2 !important;
+        white-space: nowrap;
+        max-width: min(56vw, 440px);
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    #scenario-guide-hud,
+    #exam-arena-guide {
+        top: max(96px, calc(env(safe-area-inset-top) + 92px)) !important;
+        font-size: 11px !important;
+        padding: 4px 10px !important;
+        line-height: 1.25 !important;
+        max-width: min(56vw, 440px) !important;
+        border-radius: 8px !important;
+        background: rgba(10, 18, 28, 0.78) !important;
+    }
+    #exam-status-bar {
+        top: max(44px, calc(env(safe-area-inset-top) + 40px)) !important;
+        right: max(8px, env(safe-area-inset-right)) !important;
+        padding: 3px 8px !important;
+        gap: 8px !important;
+        font-size: 11px !important;
+    }
+
+    /* Alt sürüş kontrolleri: kompakt ve yarı saydam */
+    #mobile-controls .touch-cluster-left {
+        left: max(10px, env(safe-area-inset-left));
+        bottom: max(12px, env(safe-area-inset-bottom));
+        gap: 5px;
+    }
+    #mobile-controls .touch-cluster-right {
+        right: max(10px, env(safe-area-inset-right));
+        bottom: max(12px, env(safe-area-inset-bottom));
+        gap: 5px;
+    }
+    #mobile-controls .touch-row {
+        gap: 5px;
+    }
+    #mobile-controls .touch-btn {
+        background: rgba(15, 23, 42, 0.46);
+        border-color: rgba(255, 255, 255, 0.24);
+    }
+    #mobile-controls .touch-btn-sm {
+        min-width: 34px;
+        height: 30px;
+        padding: 0 7px;
+        font-size: 12px;
+        border-radius: 8px;
+    }
+    #mobile-controls .touch-btn-steer {
+        width: 54px;
+        height: 46px;
+        font-size: 19px;
+    }
+    #mobile-controls .touch-btn-pedal {
+        width: 60px;
+        height: 52px;
+        font-size: 12px;
+    }
+    #mobile-controls .touch-btn-gas {
+        background: rgba(22, 163, 74, 0.46) !important;
+        border-color: rgba(74, 222, 128, 0.52) !important;
+    }
+    #mobile-controls .touch-btn-brake {
+        background: rgba(220, 38, 38, 0.46) !important;
+        border-color: rgba(248, 113, 113, 0.52) !important;
+    }
+
+    /* Alt orta hız limiti + dijital hız kapsülü */
+    #bottom-right {
+        left: 50% !important;
+        right: auto !important;
+        bottom: max(12px, env(safe-area-inset-bottom)) !important;
+        transform: translateX(-50%) !important;
+        background: rgba(15, 23, 42, 0.5);
+        backdrop-filter: blur(4px);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 999px;
+        padding: 4px 12px 4px 6px;
+        gap: 8px;
+    }
+    #speed-sign-wrap {
+        flex-direction: row;
+        gap: 4px;
+    }
+    #zone-tag {
+        font-size: 8px;
+        padding: 1px 4px;
+        border-width: 1px;
+    }
+    #speed-sign {
+        width: 34px;
+        height: 34px;
+        border-width: 3.5px;
+        font-size: 13px;
+        box-shadow: none;
+    }
+    #speed-sign.richt-sign {
+        border-width: 2px;
+        font-size: 12px;
+    }
+    #hud {
+        background: transparent;
+        padding: 0;
+        min-width: 0;
+        font-size: 16px;
+        text-align: left;
+        display: flex;
+        align-items: baseline;
+        gap: 3px;
+    }
+    #hud span {
+        display: inline;
+        font-size: 10px;
+    }
+    #exam-dest-hud {
+        bottom: max(60px, calc(env(safe-area-inset-bottom) + 52px)) !important;
+        padding: 5px 12px !important;
+        min-width: 180px !important;
+        max-width: 48vw !important;
+    }
+}
