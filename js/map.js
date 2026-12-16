@@ -4891,11 +4891,25 @@ async function safeParseJsonResponse(res) {
 
 async function fetchOSMData() {
     const regionId = (typeof getActiveRegionId === 'function') ? getActiveRegionId() : null;
+    let activeRegionKey = null;
+    let activeRadius = 1.0;
     try {
-        let res = regionId ? await fetch(`./regions/${regionId}_osm.json`, { cache: 'no-store' }) : null;
-        if (!res || !res.ok) res = await fetch('./hamburg_osm.json', { cache: 'no-store' });
+        activeRegionKey = sessionStorage.getItem('hamburgSim_activeRegionKey');
+        const rSaved = Number(sessionStorage.getItem('hamburgSim_activeRadius'));
+        if (Number.isFinite(rSaved) && rSaved > 0) activeRadius = rSaved;
+    } catch (e) {}
+    try {
+        let res = activeRegionKey
+            ? await fetch(`./data/regions/${activeRegionKey}.json`, { cache: 'no-store' })
+            : (regionId ? await fetch(`./regions/${regionId}_osm.json`, { cache: 'no-store' }) : null);
+        if (!activeRegionKey && (!res || !res.ok)) res = await fetch('./hamburg_osm.json', { cache: 'no-store' });
         const data = await safeParseJsonResponse(res);
         if (data) {
+            if (activeRegionKey) {
+                window.__activeRegionPayload = data;
+            } else {
+                window.__activeRegionPayload = null;
+            }
             window.preferredSpawnCoords = null;
             let customAddrInfo = null;
             try {
@@ -4940,13 +4954,16 @@ async function fetchOSMData() {
                     }
                 }
             }
-            const elems = Array.isArray(data) ? data : (data.elements || []);
+            let elems = Array.isArray(data) ? data : (data.elements || []);
+            if (activeRegionKey && activeRadius < 1.1 && typeof filterOsmElementsByRadius === 'function') {
+                elems = filterOsmElementsByRadius(elems, centerLat, centerLon, activeRadius);
+            }
             if (elems.length > 0) {
                 renderMap(elems);
                 if (window.preferredSpawnCoords && window.preferredSpawnCoords.isCustomAddress && window.preferredSpawnCoords.label) {
                     setReadyInfo(`📍 ${window.preferredSpawnCoords.label}`);
                 } else {
-                    setReadyInfo(regionId ? `Bölge: ${regionId}` : "Lokal: hamburg_osm.json");
+                    setReadyInfo(activeRegionKey ? `Bölge: ${activeRegionKey}` : (regionId ? `Bölge: ${regionId}` : "Lokal: hamburg_osm.json"));
                 }
                 return;
             }
@@ -4960,9 +4977,14 @@ async function fetchHamburgSigns() {
     const official350Coords = [];
     const official215Coords = [];
     try {
-        let res = regionId ? await fetch(`./regions/${regionId}_signs.json`, { cache: 'no-store' }) : null;
-        if (!res || !res.ok) res = await fetch('./hamburg_signs.json', { cache: 'no-store' });
-        const data = await safeParseJsonResponse(res);
+        let data = null;
+        if (window.__activeRegionPayload && Array.isArray(window.__activeRegionPayload.signs)) {
+            data = { features: window.__activeRegionPayload.signs };
+        } else {
+            let res = regionId ? await fetch(`./regions/${regionId}_signs.json`, { cache: 'no-store' }) : null;
+            if (!res || !res.ok) res = await fetch('./hamburg_signs.json', { cache: 'no-store' });
+            data = await safeParseJsonResponse(res);
+        }
         if (data) {
             let count = 0;
             const poleUsedCount = new Map(), seenSignOnPole = new Set(), poleMatrices = [];
@@ -5232,9 +5254,14 @@ function rebuildZebraCrossingsMesh() {
 async function fetchHamburgLights() {
     const regionId = (typeof getActiveRegionId === 'function') ? getActiveRegionId() : null;
     try {
-        let res = regionId ? await fetch(`./regions/${regionId}_lights.json`, { cache: 'no-store' }) : null;
-        if (!res || !res.ok) res = await fetch('./hamburg_lights.json', { cache: 'no-store' });
-        const data = await safeParseJsonResponse(res);
+        let data = null;
+        if (window.__activeRegionPayload && Array.isArray(window.__activeRegionPayload.lights)) {
+            data = { features: window.__activeRegionPayload.lights };
+        } else {
+            let res = regionId ? await fetch(`./regions/${regionId}_lights.json`, { cache: 'no-store' }) : null;
+            if (!res || !res.ok) res = await fetch('./hamburg_lights.json', { cache: 'no-store' });
+            data = await safeParseJsonResponse(res);
+        }
         if (!data) return;
         let added = 0;
 

@@ -1202,13 +1202,18 @@ async function loadRegionFromServer() {
             } catch (fileErr) {
                 throw new Error(`Hazır bölge dosyası bulunamadı veya okunamadı (${regionPath})`);
             }
-            const rawList = Array.isArray(mapData) ? mapData : (Array.isArray(mapData?.elements) ? mapData.elements : []);
-            const rNum = Number(radiusKm) || 1.0;
-            mapData = {
-                center: { lat: Number(lat), lon: Number(lon), radiusKm: rNum },
-                elements: rNum < 1.1 ? filterOsmElementsByRadius(rawList, lat, lon, rNum) : rawList
-            };
+            const carSel = document.getElementById('car-model-select');
+            try {
+                sessionStorage.setItem('hamburgSim_skipLobby', '1');
+                sessionStorage.setItem('hamburgSim_activeRegionKey', presetKey);
+                sessionStorage.setItem('hamburgSim_activeRadius', String(radiusKm));
+                if (carSel && carSel.value) localStorage.setItem('hamburg_sim_car_model', carSel.value);
+            } catch (e) {}
+            showLoading(`✅ Hazır: ${presetKey} yükleniyor...`);
+            setTimeout(() => location.reload(), 120);
+            return;
         } else {
+            try { sessionStorage.removeItem('hamburgSim_activeRegionKey'); } catch (e) {}
             // Özel konum/adres: önce yerel hamburg_osm.json, yoksa Overpass aynaları
             mapData = await loadLocalHamburgOsmFiltered(lat, lon, radiusKm);
             if (!mapData) {
@@ -2205,6 +2210,33 @@ try {
 } catch (e) {}
 
 if (shouldSkipLobby) {
+    try {
+        const savedKey = sessionStorage.getItem('hamburgSim_activeRegionKey');
+        const savedRad = sessionStorage.getItem('hamburgSim_activeRadius');
+        if (savedKey) {
+            const coordsEntry = Object.entries(PRESET_REGION_FILES).find(([, k]) => k === savedKey);
+            if (coordsEntry) {
+                const coordsStr = coordsEntry[0];
+                const presetSel = document.getElementById('region-preset');
+                if (presetSel) presetSel.value = coordsStr;
+                const [sLat, sLon] = coordsStr.split(',');
+                const latEl = document.getElementById('coord-lat');
+                const lonEl = document.getElementById('coord-lon');
+                if (latEl) latEl.value = sLat;
+                if (lonEl) lonEl.value = sLon;
+                const grid = document.getElementById('region-btn-grid');
+                if (grid) {
+                    grid.querySelectorAll('.region-grid-btn').forEach(b => {
+                        b.classList.toggle('active', b.getAttribute('data-coords') === coordsStr);
+                    });
+                }
+            }
+        }
+        if (savedRad) {
+            const radEl = document.getElementById('region-radius');
+            if (radEl) radEl.value = savedRad;
+        }
+    } catch (e) {}
     closeGameMenu();
     fetchOSMData().then(() => fetchHamburgSigns()).finally(() => {
         hideLoading();
