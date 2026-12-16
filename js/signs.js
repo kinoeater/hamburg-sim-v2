@@ -237,6 +237,26 @@ function getSignTexture(type, value = '') {
         ctx.fillStyle = '#fff'; ctx.fillRect(-84, -84, 168, 168);
         ctx.lineWidth = 8; ctx.strokeStyle = '#111'; ctx.strokeRect(-84, -84, 168, 168);
         ctx.fillStyle = '#ffcc00'; ctx.fillRect(-60, -60, 120, 120); ctx.restore();
+    } else if (type === 'priority_once') {
+        // Zeichen 301 (Vorfahrt — sadece bu kavşakta öncelik): kırmızı çerçeveli beyaz üçgen içinde siyah roket-haç sembolü
+        ctx.lineJoin = 'round';
+        ctx.beginPath(); ctx.moveTo(128, 26); ctx.lineTo(234, 218); ctx.lineTo(22, 218); ctx.closePath();
+        ctx.fillStyle = '#ffffff'; ctx.fill();
+        ctx.lineWidth = 22; ctx.strokeStyle = '#d91e18'; ctx.stroke();
+        ctx.fillStyle = '#111111';
+        // Üst ok başı
+        ctx.beginPath();
+        ctx.moveTo(128, 92);
+        ctx.lineTo(148, 128);
+        ctx.lineTo(136, 128);
+        ctx.lineTo(136, 198);
+        ctx.lineTo(120, 198);
+        ctx.lineTo(120, 128);
+        ctx.lineTo(108, 128);
+        ctx.closePath();
+        ctx.fill();
+        // Yatay kesen ince kısa siyah çizgi
+        ctx.fillRect(92, 148, 72, 12);
     } else if (type === 'rvl') {
         ctx.beginPath(); ctx.moveTo(128, 26); ctx.lineTo(234, 218); ctx.lineTo(22, 218); ctx.closePath();
         ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 22; ctx.strokeStyle = '#d91e18'; ctx.stroke();
@@ -500,6 +520,10 @@ function getSignBackTexture(type) {
         ctx.closePath(); ctx.fill(); ctx.stroke();
     } else if (backKey === 'wide') {
         ctx.fillRect(2, 31, 124, 66); ctx.strokeRect(2, 31, 124, 66);
+    } else if (backKey === 'priority_once') {
+        ctx.lineJoin = 'round';
+        ctx.beginPath(); ctx.moveTo(64, 13); ctx.lineTo(117, 109); ctx.lineTo(11, 109); ctx.closePath();
+        ctx.fill(); ctx.stroke();
     } else if (backKey === 'beacon') {
         ctx.fillRect(31, 3, 66, 122); ctx.strokeRect(31, 3, 66, 122);
     } else {

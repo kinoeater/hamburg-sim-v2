@@ -219,9 +219,32 @@ function attachBusToStop(stopEntry) {
     stopEntry.rightBlinkers = rightBlinkers;
 }
 
+function isNearJunctionOrSideRoad(x, z, minDist = 18) {
+    if (typeof roadGraph === 'undefined' || !roadGraph || roadGraph.size === 0) return false;
+    const sideTypes = new Set(['service', 'residential', 'living_street', 'unclassified']);
+    let blocked = false;
+    roadGraph.forEach(n => {
+        if (blocked) return;
+        const d = Math.hypot(n.x - x, n.z - z);
+        if (d >= minDist) return;
+        const nbs = n.neighbors || [];
+        const inc = n.incoming || [];
+        const isJunction = (nbs.length + inc.length) >= 3;
+        const hasSideRoad = nbs.some(e => sideTypes.has(e.highway)) || inc.some(e => sideTypes.has(e.highway));
+        if (isJunction || hasSideRoad) blocked = true;
+    });
+    return blocked;
+}
+
 function createBusStopAt(x, z, heading, roadHalfW, hasBus = false, busMode = 'normal', baseY = 0) {
     for (let i = 0; i < busStops.length; i++) {
         if (Math.hypot(busStops[i].x - x, busStops[i].z - z) < 28) return;
+    }
+    if (isNearJunctionOrSideRoad(x, z, 16)) {
+        return;
+    }
+    if (hasBus && isNearJunctionOrSideRoad(x, z, 20)) {
+        hasBus = false;
     }
     const rightX = -Math.cos(heading), rightZ = Math.sin(heading);
     const curbX = x + rightX * (roadHalfW + 1.9), curbZ = z + rightZ * (roadHalfW + 1.9);

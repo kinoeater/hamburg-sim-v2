@@ -203,12 +203,47 @@ function drawNavLine3D(path) {
     }
     if (!path || path.length < 2 || typeof THREE === 'undefined' || typeof scene === 'undefined') return;
 
-    const pts = [];
+    const rawPts = [];
     for (let i = 0; i < path.length; i++) {
         const n = roadGraph.get(path[i]);
-        if (n) pts.push(new THREE.Vector3(n.x, (n.y || 0.1) + 0.35, n.z));
+        if (n) rawPts.push(new THREE.Vector3(n.x, (n.y || 0.1) + 0.35, n.z));
     }
-    if (pts.length < 2) return;
+    if (rawPts.length < 2) return;
+
+    // 40°'den büyük keskin dönüş köşelerini yumuşak kavisle (fillet) yuvarlat
+    const pts = [rawPts[0]];
+    for (let i = 1; i < rawPts.length - 1; i++) {
+        const prev = rawPts[i - 1];
+        const curr = rawPts[i];
+        const next = rawPts[i + 1];
+        const vIn = new THREE.Vector3().subVectors(curr, prev);
+        const vOut = new THREE.Vector3().subVectors(next, curr);
+        const lenIn = vIn.length();
+        const lenOut = vOut.length();
+        if (lenIn > 1.5 && lenOut > 1.5) {
+            const dirIn = vIn.clone().divideScalar(lenIn);
+            const dirOut = vOut.clone().divideScalar(lenOut);
+            const dot = Math.max(-1, Math.min(1, dirIn.dot(dirOut)));
+            const angleDeg = Math.acos(dot) * (180 / Math.PI);
+            if (angleDeg > 40) {
+                const filletDist = Math.min(5.5, lenIn * 0.4, lenOut * 0.4);
+                const pIn = curr.clone().addScaledVector(dirIn, -filletDist);
+                const pOut = curr.clone().addScaledVector(dirOut, filletDist);
+                for (let s = 0; s <= 4; s++) {
+                    const t = s / 4;
+                    const it = 1 - t;
+                    pts.push(new THREE.Vector3(
+                        it * it * pIn.x + 2 * it * t * curr.x + t * t * pOut.x,
+                        it * it * pIn.y + 2 * it * t * curr.y + t * t * pOut.y,
+                        it * it * pIn.z + 2 * it * t * curr.z + t * t * pOut.z
+                    ));
+                }
+                continue;
+            }
+        }
+        pts.push(curr);
+    }
+    pts.push(rawPts[rawPts.length - 1]);
 
     const curve = new THREE.CatmullRomCurve3(pts);
     const geom = new THREE.TubeGeometry(curve, Math.min(300, pts.length * 6), 0.32, 6, false);

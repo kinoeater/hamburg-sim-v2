@@ -5080,7 +5080,8 @@ async function fetchHamburgSigns() {
                 else if (nr.startsWith('206')) signType = 'stop';
                 else if (nr.startsWith('205')) signType = 'give_way';
                 else if (nr.startsWith('267')) signType = 'no_entry';
-                else if (nr.startsWith('306') || nr.startsWith('301')) signType = 'priority';
+                else if (nr.startsWith('306')) signType = 'priority';
+                else if (nr.startsWith('301')) signType = 'priority_once';
                 else if (nr.startsWith('102')) signType = 'rvl';
                 else if (nr.startsWith('220-20')) signType = 'einbahn_right';
                 else if (nr.startsWith('220')) signType = 'einbahn_left';
@@ -5152,7 +5153,7 @@ async function fetchHamburgSigns() {
                     placedNoEntryCoords.push({ x: pos.x, z: pos.z });
                 }
                 if ([
-                    'stop', 'give_way', 'priority', 'rvl', 'baustelle',
+                    'stop', 'give_way', 'priority', 'priority_once', 'rvl', 'baustelle',
                     'autobahn', 'autobahn_end', 'kraftfahrstrasse', 'kraftfahrstrasse_end',
                     'ausfahrt', 'ausfahrt_300', 'ausfahrt_200', 'ausfahrt_100',
                     'richt_130', 'speed_end', 'speed30_kita', 'speed30_schule', 'speed30_krankenhaus', 'speed30_laerm'

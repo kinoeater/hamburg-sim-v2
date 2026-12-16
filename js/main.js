@@ -1379,7 +1379,7 @@ function placeCustomSign(x, z, type, value, azimutDeg, persist = true) {
     } else {
         customSignMeshes.push(addSign3DToScene(x, z, type, value, azimutDeg));
         if ([
-            'stop', 'give_way', 'no_entry', 'priority', 'rvl', 'baustelle',
+            'stop', 'give_way', 'no_entry', 'priority', 'priority_once', 'rvl', 'baustelle',
             'autobahn', 'autobahn_end', 'kraftfahrstrasse', 'kraftfahrstrasse_end',
             'ausfahrt', 'ausfahrt_300', 'ausfahrt_200', 'ausfahrt_100',
             'richt_130', 'speed_end', 'speed30_kita', 'speed30_schule', 'speed30_krankenhaus', 'speed30_laerm'
@@ -1552,10 +1552,66 @@ window.addEventListener('keydown', (e) => {
             setTurnIntent(turnIntent === 'right' ? 'straight' : 'right');
         }
     }
-    else if (k === 'q') {
+function hasBusNearOrAhead(maxDist = 25) {
+    if (typeof busStops === 'undefined' || typeof car === 'undefined' || !car) return false;
+    const s = Math.sin(car.rotation.y), c = Math.cos(car.rotation.y);
+    return busStops.some(st => {
+        if (!st.hasBus || !st.busGroup || !st.busGroup.visible) return false;
+        const dx = st.busX - car.position.x;
+        const dz = st.busZ - car.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < maxDist && activeTurnAnim) return true;
+        const fwd = dx * s + dz * c;
+        const lat = Math.abs(dx * (-c) + dz * s);
+        return fwd > 0.5 && fwd < maxDist && lat < 4.5;
+    });
+}
+
+function tryShiftLeftLane() {
+    if (window.ExamArena && window.ExamArena.active) return;
+    if (onAuxAccelLane) {
+        onAuxAccelLane = false;
+        inAccelLane = false;
+        laneIndexFromRight = 0;
+        forceLeftPass = false;
+        showWarning("⬅️ Hızlanma şeridinden ana sağ şeride katıldınız!");
+        return;
+    }
+    if (inAccelLane) {
+        inAccelLane = false;
+        laneIndexFromRight = 0;
+        forceLeftPass = false;
+        showWarning("⬅️ Hızlanma şeridinden ana sağ şeride katıldınız!");
+        return;
+    }
+    const busAheadForPass = hasBusNearOrAhead(30);
+    const targetEdge = (activeTurnAnim && activeTurnAnim.nextEdge) ? activeTurnAnim.nextEdge : currentEdge;
+    const maxIdx = getMaxLaneIndex(targetEdge);
+    if ((!targetEdge || (!targetEdge.isOneway && maxIdx === 0)) && !busAheadForPass) {
+        const laneMsg = targetEdge && targetEdge.hasSolidCenterLine
+            ? "⛔ Düz çizgi (Zeichen 295) — Karşı şeride geçilemez!"
+            : "⛔ Karşıdan gelen trafik şeridine geçilemez!";
+        showWarning(laneMsg);
+        reportExamViolation('critical', 'ONCOMING_LANE', targetEdge && targetEdge.hasSolidCenterLine ? 'Düz çizgi (Zeichen 295) ihlali' : 'Karşıdan gelen trafik şeridine geçme denemesi');
+    } else if (laneIndexFromRight < maxIdx) {
+        laneIndexFromRight++;
+        const label = (maxIdx >= 2 && laneIndexFromRight === 1) ? "Orta şeride" : "Sol şeride";
+        showWarning(`⬅️ ${label} geçiliyor (Sağ şerit: G)`);
+    } else if (busAheadForPass || currentLatOffset > -2.0) {
+        forceLeftPass = true;
+        if (laneIndexFromRight === 0) laneIndexFromRight = 1;
+        showWarning(busAheadForPass ? '⚠️ Otobüsü geçmek için sol şeride geçildi — Dikkatli ol! (Sağ şerit: G)' : '⬅️ Sol kenara yaklaşılıyor (Sağ şerit: G)');
+    } else {
+        showWarning("⬅️ Zaten en sol şerittesiniz (Sağ şerit: G)");
+    }
+}
+
+    if (k === 'q') {
         turnSignal = (turnSignal === 'left') ? null : 'left';
         if (window.ExamArena && window.ExamArena.active) {
             if (turnSignal === 'left') window.ExamArena.notifyLeftSignal();
+        } else if (hasBusNearOrAhead(25)) {
+            tryShiftLeftLane();
         }
         if (window.PilotLeftTurnScenario && window.PilotLeftTurnScenario.active) {
             if (turnSignal === 'left') window.PilotLeftTurnScenario.notifyLeftSignal();
@@ -1579,46 +1635,7 @@ window.addEventListener('keydown', (e) => {
         followCamera = !followCamera; controls.enabled = !followCamera;
         if (!followCamera) { camera.position.set(car.position.x, car.position.y + 80, car.position.z + 80); controls.target.copy(car.position); }
     } else if (k === 'f') {
-        if (window.ExamArena && window.ExamArena.active) return;
-        if (onAuxAccelLane) {
-            onAuxAccelLane = false;
-            inAccelLane = false;
-            laneIndexFromRight = 0;
-            forceLeftPass = false;
-            showWarning("⬅️ Hızlanma şeridinden ana sağ şeride katıldınız!");
-        } else if (inAccelLane) {
-            inAccelLane = false;
-            laneIndexFromRight = 0;
-            forceLeftPass = false;
-            showWarning("⬅️ Hızlanma şeridinden ana sağ şeride katıldınız!");
-        } else {
-            const busAheadForPass = (typeof busStops !== 'undefined') && busStops.some(st => {
-                if (!st.hasBus || !st.busGroup) return false;
-                const dx = st.busX - car.position.x;
-                const dz = st.busZ - car.position.z;
-                const fwd = dx * Math.sin(car.rotation.y) + dz * Math.cos(car.rotation.y);
-                const lat = Math.abs(dx * (-Math.cos(car.rotation.y)) + dz * Math.sin(car.rotation.y));
-                return fwd > 1 && fwd < 30 && lat < 3.5;
-            });
-            const maxIdx = getMaxLaneIndex(currentEdge);
-            if ((!currentEdge || (!currentEdge.isOneway && maxIdx === 0)) && !busAheadForPass) {
-                const laneMsg = currentEdge && currentEdge.hasSolidCenterLine
-                    ? "⛔ Düz çizgi (Zeichen 295) — Karşı şeride geçilemez!"
-                    : "⛔ Karşıdan gelen trafik şeridine geçilemez!";
-                showWarning(laneMsg);
-                reportExamViolation('critical', 'ONCOMING_LANE', currentEdge && currentEdge.hasSolidCenterLine ? 'Düz çizgi (Zeichen 295) ihlali' : 'Karşıdan gelen trafik şeridine geçme denemesi');
-            } else if (laneIndexFromRight < maxIdx) {
-                laneIndexFromRight++;
-                const label = (maxIdx >= 2 && laneIndexFromRight === 1) ? "Orta şeride" : "Sol şeride";
-                showWarning(`⬅️ ${label} geçiliyor (Sağ şerit: G)`);
-            } else if (busAheadForPass || currentLatOffset > -2.0) {
-                forceLeftPass = true;
-                if (laneIndexFromRight === 0) laneIndexFromRight = 1;
-                showWarning(busAheadForPass ? '⚠️ Otobüsü geçmek için karşı şeride geçildi — Dikkatli ol! (Sağ şerit: G)' : '⬅️ Sol kenara yaklaşılıyor (Sağ şerit: G)');
-            } else {
-                showWarning("⬅️ Zaten en sol şerittesiniz (Sağ şerit: G)");
-            }
-        }
+        tryShiftLeftLane();
     } else if (k === 'g') {
         if (window.ExamArena && window.ExamArena.active) return;
         if (forceLeftPass || laneIndexFromRight > 0) {
@@ -1750,7 +1767,8 @@ window.addEventListener('blur', () => {
 // 5. Öncelik, Çarpışma ve Dönüş Mantığı
 function showPriorityBanner(type, detail = '') {
     const styles = {
-        priority: ["🔶 Vorfahrt — Öncelik Sende", "#ffd700", "#111"],
+        priority: ["🔶 Vorfahrtstraße (Z. 306) — Ana Yol Önceliği", "#ffd700", "#111"],
+        priority_once: ["⚠️ Vorfahrt (Z. 301) — Sadece Bu Kavşakta Öncelik", "#fef08a", "#111"],
         stop: ["🛑 STOP — Tam dur! 3 sn bekle, yol boşsa geç", "#d91e18", "#fff"],
         give_way: ["🔻 Vorfahrt gewähren — Gelen varsa bekle", "#ff5555", "#fff"],
         no_entry: [`⛔ Verbot der Einfahrt — ${detail || 'Einbahnstraße'} (Ters giriş yasak!)`, "#d91e18", "#fff"],
@@ -1847,16 +1865,19 @@ function checkNearbyBuses() {
         if (!st.hasBus || st.departState === 'gone') continue;
         const dx = st.busX - car.position.x, dz = st.busZ - car.position.z;
         const fwd = dx * s + dz * c, rd = dx * (-c) + dz * s;
-        const sameDir = Math.abs(normalizeAngle(st.heading - car.rotation.y)) < 1.05;
+        const refTurnHeading = (activeTurnAnim && Number.isFinite(activeTurnAnim.endHeading)) ? activeTurnAnim.endHeading : car.rotation.y;
+        const sameDir = Math.abs(normalizeAngle(st.heading - car.rotation.y)) < 1.05 ||
+            (activeTurnAnim && Math.abs(normalizeAngle(st.heading - refTurnHeading)) < 0.85);
+        const busDist = Math.hypot(dx, dz);
 
-        if (st.busMode === 'departing' && sameDir && fwd > 2 && fwd < 28 && Math.abs(rd) < 9.5) {
+        if (st.busMode === 'departing' && sameDir && ((fwd > 2 && fwd < 28 && Math.abs(rd) < 9.5) || (activeTurnAnim && busDist < 22))) {
             if (st.departState === 'waiting') st.departState = 'pulling_out';
             if (st.departProgress < 16) { mustStop = true; stopReason = 'departing'; activeStop = st; speedCap = 0; break; }
         }
-        if (sameDir && fwd > 4.2 && fwd < 11.4 && Math.abs(rd) < 2.45) {
+        if (sameDir && ((fwd > 4.2 && fwd < 11.4 && Math.abs(rd) < 2.45) || (activeTurnAnim && busDist < 11.4 && Math.abs(dx * (-Math.cos(st.heading)) + dz * Math.sin(st.heading)) < 2.45))) {
             mustStop = true; stopReason = 'blocked'; activeStop = st; speedCap = 0; break;
         }
-        if (fwd > -8 && fwd < 28 && Math.abs(rd) < 10) {
+        if ((fwd > -8 && fwd < 28 && Math.abs(rd) < 10) || (activeTurnAnim && busDist < 22)) {
             activeStop = st;
             const cap = st.busMode === 'hazard' ? 2.1 : 6.1;
             if (cap < speedCap) speedCap = cap;
@@ -2245,6 +2266,7 @@ function startCornerTurn(prevNode, currNode, nextEdge, angleDiff) {
         type: 'bezier',
         turnDir: isR ? 'right' : 'left',
         currNode,
+        nextEdge,
         hasProtectedGreenLeft,
         fromX, fromZ,
         ctrlX, ctrlZ,
@@ -3214,7 +3236,7 @@ function updateAutoAuditDriver(dt) {
     // 9. Rechts vor Links / Yol Ver (Zeichen 205) kontrolü
     if (!inRoundabout && distToNode < 16 && (
         nodeSignHere === 'give_way' ||
-        (hasIncomingTrafficFromRight(currentFromId, cn) && !mainRoadTypes.includes(currentEdge.highway) && nodeSignHere !== 'signal' && nodeSignHere !== 'priority')
+        (hasIncomingTrafficFromRight(currentFromId, cn) && !mainRoadTypes.includes(currentEdge.highway) && nodeSignHere !== 'signal' && nodeSignHere !== 'priority' && nodeSignHere !== 'priority_once')
     )) {
         const rvlNpc = typeof trafficCars !== 'undefined' && trafficCars.some(tc => {
             if (!tc || !tc.group || !tc.group.visible || !tc.edge) return false;
@@ -3487,8 +3509,8 @@ function animate() {
     syncTrafficVisibility();
     if (isFreeTrafficEnabled() && trafficEnabled && typeof trafficCars !== 'undefined' && typeof roadGraph !== 'undefined') {
         const playerHasPriorityAtJunction =
-            (typeof currentPriorityState !== 'undefined' && currentPriorityState === 'priority') ||
-            (typeof upcomingPriorityState !== 'undefined' && upcomingPriorityState === 'priority');
+            (typeof currentPriorityState !== 'undefined' && (currentPriorityState === 'priority' || currentPriorityState === 'priority_once')) ||
+            (typeof upcomingPriorityState !== 'undefined' && (upcomingPriorityState === 'priority' || upcomingPriorityState === 'priority_once'));
 
         const playerMustYieldAtJunction =
             (typeof currentPriorityState !== 'undefined' && (currentPriorityState === 'stop' || currentPriorityState === 'give_way')) ||
@@ -3517,11 +3539,11 @@ function animate() {
 
         function npcHasPrioritySign(tn, npcHeading) {
             if (!tn) return false;
-            if (typeof nodeSigns !== 'undefined' && nodeSigns.get(tn.id) === 'priority') return true;
+            if (typeof nodeSigns !== 'undefined' && (nodeSigns.get(tn.id) === 'priority' || nodeSigns.get(tn.id) === 'priority_once')) return true;
             if (typeof hamburgPrioritySigns !== 'undefined') {
                 for (let i = 0; i < hamburgPrioritySigns.length; i++) {
                     const s = hamburgPrioritySigns[i];
-                    if (s.type !== 'priority') continue;
+                    if (s.type !== 'priority' && s.type !== 'priority_once') continue;
                     if (Math.hypot(s.x - tn.x, s.z - tn.z) > 22) continue;
                     if (s.azimut !== null && s.azimut !== undefined) {
                         const signFaceH = normalizeAngle(((180 - s.azimut) * Math.PI) / 180);
@@ -3944,6 +3966,8 @@ function animate() {
     if (typeof busStops !== 'undefined' && speed > 0.1) {
         const pFwdX = Math.sin(car.rotation.y);
         const pFwdZ = Math.cos(car.rotation.y);
+        const frontX = car.position.x + pFwdX * 2.1;
+        const frontZ = car.position.z + pFwdZ * 2.1;
         for (let i = 0; i < busStops.length; i++) {
             const st = busStops[i];
             if (!st.hasBus || !st.busGroup || !st.busGroup.visible) continue;
@@ -3951,8 +3975,13 @@ function animate() {
             const dz = st.busZ - car.position.z;
             const fwd = dx * pFwdX + dz * pFwdZ;
             const lat = Math.abs(dx * (-pFwdZ) + dz * pFwdX);
-            // Otobüs uzun (~10m) ve geniş (~2.6m) olduğu için arkasından çarpışmayı engelle
-            if (fwd > 0.5 && fwd < 7.8 && lat < 2.25) {
+            // Otobüsün kendi yönelim ekseninde de ön tampon mesafesini kontrol et (dönüş açısında içine girmeyi önle)
+            const bs = Math.sin(st.heading), bc = Math.cos(st.heading);
+            const bRelX = frontX - st.busX, bRelZ = frontZ - st.busZ;
+            const bFwd = bRelX * bs + bRelZ * bc;
+            const bLat = Math.abs(bRelX * (-bc) + bRelZ * bs);
+            const boxHit = (bFwd > -6.6 && bFwd < 6.4 && bLat < 2.25);
+            if ((fwd > 0.3 && fwd < 8.0 && lat < 2.4) || boxHit) {
                 speed = 0;
                 if (totalTime - lastCollisionWarnTime > 2.5) {
                     lastCollisionWarnTime = totalTime;
@@ -4039,7 +4068,7 @@ function animate() {
                 }
             }
         }
-        const rvlCheckActive = isBlinkYellowSignal || (currentEdge && !mainRoadTypes.includes(currentEdge.highway) && nodeSignHere !== 'signal' && nodeSignHere !== 'priority');
+        const rvlCheckActive = isBlinkYellowSignal || (currentEdge && !mainRoadTypes.includes(currentEdge.highway) && nodeSignHere !== 'signal' && nodeSignHere !== 'priority' && nodeSignHere !== 'priority_once');
         if (window.examSession && window.examSession.active && distToNode < 7.0 && speed > 2.0 && rvlCheckActive) {
             const pnNode = roadGraph.get(currentFromId);
             if (tnNode && pnNode && hasIncomingTrafficFromRight(currentFromId, tnNode)) {
@@ -4103,6 +4132,16 @@ function animate() {
                     lastLaneArrowWarnMsg = laneWarnMsg;
                     lastLaneArrowWarnTime = totalTime;
                     showWarning(laneWarnMsg);
+                }
+            }
+        }
+        if (!activeTurnAnim && speed > 0.1 && edgeDist > 0.5 && edgeDist < edgeLength && currentFromId && currentToId) {
+            const remDist = edgeLength - edgeDist;
+            const preTrigger = Math.min(Math.max(4.0, (edgeLength || 0) * 0.38), 6.0);
+            if (remDist <= preTrigger) {
+                const preview = pickNextEdge(currentFromId, currentToId, turnIntent, false);
+                if (preview && preview.edge && Math.abs(preview.angle) > (40 * Math.PI / 180)) {
+                    edgeDist = edgeLength;
                 }
             }
         }
@@ -4375,6 +4414,14 @@ function animate() {
         }
 
         if (activeTurnAnim) {
+            if (activeTurnAnim.nextEdge && activeTurnAnim.currNode && (laneIndexFromRight > 0 || forceLeftPass)) {
+                const desiredEndOff = (onAuxAccelLane && activeTurnAnim.nextEdge.highway === 'motorway')
+                    ? ((activeTurnAnim.nextEdge.width || 9.6) * 0.5) + 1.6
+                    : getTargetLaneOffset(activeTurnAnim.nextEdge, 'straight', 99);
+                activeTurnAnim.endOff += (desiredEndOff - activeTurnAnim.endOff) * Math.min(1, 5.0 * dt);
+                activeTurnAnim.toX = activeTurnAnim.currNode.x + Math.sin(activeTurnAnim.endHeading) * activeTurnAnim.exitDist - Math.cos(activeTurnAnim.endHeading) * activeTurnAnim.endOff;
+                activeTurnAnim.toZ = activeTurnAnim.currNode.z + Math.cos(activeTurnAnim.endHeading) * activeTurnAnim.exitDist + Math.sin(activeTurnAnim.endHeading) * activeTurnAnim.endOff;
+            }
             if (speed > 0.1) {
                 activeTurnAnim.t += dt * (Math.abs(speed) / (activeTurnAnim.refSpeed || 3.8));
             }
