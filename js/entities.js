@@ -372,6 +372,55 @@ function createContactShadowMesh(w = 2.4, l = 4.8) {
 const carLeftBlinkers = [];
 const carRightBlinkers = [];
 
+function createSignalArrowSprite(dir) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+        ctx.clearRect(0, 0, 128, 128);
+        ctx.save();
+        ctx.translate(64, 64);
+        if (dir === 'left') ctx.scale(-1, 1);
+
+        // Parlak sarı sağa bakan ok (sol için yatay çevrilir)
+        ctx.beginPath();
+        ctx.moveTo(-44, -18);
+        ctx.lineTo(4, -18);
+        ctx.lineTo(4, -40);
+        ctx.lineTo(48, 0);
+        ctx.lineTo(4, 40);
+        ctx.lineTo(4, 18);
+        ctx.lineTo(-44, 18);
+        ctx.closePath();
+
+        ctx.shadowColor = 'rgba(250, 204, 21, 0.9)';
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = '#facc15';
+        ctx.fill();
+
+        ctx.shadowBlur = 0;
+        ctx.lineWidth = 6;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#78350f';
+        ctx.stroke();
+        ctx.restore();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    const mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(1.25, 1.25, 1);
+    sprite.renderOrder = 50;
+    sprite.visible = false;
+    return sprite;
+}
+
 function optimizeMobileGlbTextures(root) {
     const isMobile = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (window.innerWidth <= 950) || /iPad|iPhone|iPod/i.test(navigator.userAgent);
     if (!isMobile || !root) return;
@@ -417,31 +466,14 @@ function loadCarModel(modelPath) {
         carLeftBlinkers.length = 0;
         carRightBlinkers.length = 0;
         const cBox = new THREE.Box3().setFromObject(model);
-        const cSize = cBox.getSize(new THREE.Vector3());
-        const bx = Math.max(0.72, cSize.x * 0.44);
-        const by = Math.max(0.52, cSize.y * 0.42);
-        const bzFront = cBox.max.z - 0.10;
-        const bzRear = cBox.min.z + 0.10;
-
-        const bGeo = new THREE.SphereGeometry(0.14, 10, 10);
-        const haloGeo = new THREE.SphereGeometry(0.24, 10, 10);
-        const addCornerBlinker = (x, y, z, list) => {
-            const grp = new THREE.Group();
-            grp.position.set(x, y, z);
-            const core = new THREE.Mesh(bGeo, new THREE.MeshBasicMaterial({ color: 0xffa500 }));
-            const halo = new THREE.Mesh(haloGeo, new THREE.MeshBasicMaterial({
-                color: 0xffa500,
-                transparent: true,
-                opacity: 0.45,
-                depthWrite: false
-            }));
-            grp.add(core, halo);
-            grp.visible = false;
-            car.add(grp);
-            list.push(grp);
-        };
-        [[bx, by, bzFront], [bx, by, bzRear]].forEach(([x, y, z]) => addCornerBlinker(x, y, z, carLeftBlinkers));
-        [[-bx, by, bzFront], [-bx, by, bzRear]].forEach(([x, y, z]) => addCornerBlinker(x, y, z, carRightBlinkers));
+        const arrowY = cBox.max.y + 0.85;
+        const leftArrow = createSignalArrowSprite('left');
+        leftArrow.position.set(0, arrowY, 0);
+        const rightArrow = createSignalArrowSprite('right');
+        rightArrow.position.set(0, arrowY, 0);
+        car.add(leftArrow, rightArrow);
+        carLeftBlinkers.push(leftArrow);
+        carRightBlinkers.push(rightArrow);
         try { localStorage.setItem('hamburg_sim_car_model', modelPath); } catch (e) {}
     }, undefined, () => {
         showWarning(`⚠️ ${modelPath} bulunamadı!`);
@@ -870,15 +902,10 @@ window.createScenarioNpcMesh = function createScenarioNpcMesh(modelIdx = 0) {
     grp.add(visualSlot);
     grp.add(createContactShadowMesh(2.3, 4.6));
 
-    const blinkerMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
-    const rightBlinkerFront = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), blinkerMat);
-    rightBlinkerFront.position.set(-0.88, 0.62, 1.95);
-    rightBlinkerFront.visible = false;
-    const rightBlinkerRear = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), blinkerMat);
-    rightBlinkerRear.position.set(-0.88, 0.68, -1.95);
-    rightBlinkerRear.visible = false;
-    grp.add(rightBlinkerFront, rightBlinkerRear);
-    grp.userData.rightBlinkers = [rightBlinkerFront, rightBlinkerRear];
+    const rightArrow = createSignalArrowSprite('right');
+    rightArrow.position.set(0, 2.25, 0);
+    grp.add(rightArrow);
+    grp.userData.rightBlinkers = [rightArrow];
 
     return grp;
 };

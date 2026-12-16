@@ -462,7 +462,10 @@ function setReadyInfo(sourceLabel) {
 
 function getActiveSpeedLimitKmh(edge) {
     if (!edge) return 30;
-    const base = edge.maxspeed || 30;
+    let base = edge.maxspeed || 30;
+    if (edge.highway === 'motorway_link' || edge.highway === 'trunk_link') {
+        base = edge.maxspeed ? Math.min(edge.maxspeed, 80) : 60;
+    }
     const mx = car ? car.position.x : 0, mz = car ? car.position.z : 0;
     for (let i = 0; i < baustelleZones.length; i++) {
         if (distToSegment(mx, mz, baustelleZones[i]).dist < 16) return Math.min(base, baustelleZones[i].speedLimit || 30);
@@ -484,6 +487,7 @@ function shortestAngleDiff(fromAngle, toAngle) {
 }
 
 function updateRoadHUD(edge) {
+    const prevHighway = currentEdge ? currentEdge.highway : null;
     currentEdge = edge;
     if (edge.name) streetHudEl.innerText = edge.name;
     else if (edge.highway === 'motorway') streetHudEl.innerText = 'Autobahn';
@@ -495,7 +499,15 @@ function updateRoadHUD(edge) {
     zoneTagEl.style.display = edge.isZone ? 'block' : 'none';
     currentIsOneway = !!edge.isOneway;
     onewayBadgeEl.style.display = edge.isTrueEinbahn ? 'block' : 'none';
-    if (targetSpeed > 0) targetSpeed = currentLimitKmh / 3.6;
+    if (targetSpeed > 0) {
+        const enteringMotorwayFromLink = (prevHighway === 'motorway_link' || prevHighway === 'trunk_link') && edge.highway === 'motorway';
+        const gasHeld = heldDriveKeys.has('w') || heldDriveKeys.has('arrowup');
+        if (enteringMotorwayFromLink && !gasHeld) {
+            targetSpeed = Math.min(targetSpeed, currentLimitKmh / 3.6);
+        } else {
+            targetSpeed = currentLimitKmh / 3.6;
+        }
+    }
 }
 
 function setTurnIntent(intent, reason = 'manual') {
@@ -542,20 +554,12 @@ function getMaxLaneIndex(edge) {
 function getTargetLaneOffset(edge, intent, distLeft) {
     const w = (edge && edge.width) ? edge.width : 7.0;
     const halfW = w * 0.5;
-    const maxSafeOff = Math.max(0, halfW - 1.15);
-
-    if (edge && edge.highway === 'motorway_link' && distLeft < 40 && currentToId) {
-        const mergeNode = roadGraph.get(currentToId);
-        const nextMotorway = mergeNode && mergeNode.neighbors.find(next => next.highway === 'motorway');
-        if (nextMotorway) {
-            const progress = Math.max(0, Math.min(1, (40 - Math.max(0, distLeft)) / 40));
-            const easedProgress = progress * progress * (3 - 2 * progress);
-            return ((nextMotorway.width || 9.6) * 0.5 + 1.6) * easedProgress;
-        }
-    }
+    const isLinkEdge = !!(edge && (edge.highway === 'motorway_link' || edge.highway === 'trunk_link'));
+    const maxSafeOff = isLinkEdge ? Math.max(0, halfW - 1.1) : Math.max(0, halfW - 1.15);
 
     if (forceLeftPass) {
-        return -Math.max(2.1, (w / 2) - 1.25);
+        const passOff = -Math.max(2.1, (w / 2) - 1.25);
+        return isLinkEdge ? Math.max(-maxSafeOff, Math.min(maxSafeOff, passOff)) : passOff;
     }
 
     // Tek şeritli rampalar / tek yönlü dar yollar: tam ortadan git
@@ -3989,7 +3993,12 @@ function animate() {
         speed = Math.min(0, speed + 8.0 * dt);
     } else {
         const brakeRate = mustStopForCat ? 28 : ((speed < 0 && effSpeed > 0) ? 20 : (effSpeed === 0 ? 14 : 6));
-        speed += (effSpeed - speed) * Math.min(1, brakeRate * dt);
+        let deltaSpeed = (effSpeed - speed) * Math.min(1, brakeRate * dt);
+        if (deltaSpeed > 0 && (onAuxAccelLane || (currentEdge && (currentEdge.highway === 'motorway' || currentEdge.highway === 'motorway_link' || currentEdge.highway === 'trunk_link')))) {
+            const maxAccel = onAuxAccelLane ? 3.8 : 5.5;
+            deltaSpeed = Math.min(deltaSpeed, maxAccel * dt);
+        }
+        speed += deltaSpeed;
         if (speed >= 0 && speed < 0.05 && effSpeed === 0) speed = 0;
     }
 
@@ -4272,7 +4281,10 @@ function animate() {
                 if (nextToNode) {
                     const newH = Math.atan2(nextToNode.x - cn.x, nextToNode.z - cn.z);
                     const projLat = (car.position.x - cn.x) * (-Math.cos(newH)) + (car.position.z - cn.z) * Math.sin(newH);
-                    const maxLatBound = ((picked.edge.width || 7.0) * 0.5) + 3.0;
+                    const isLinkEdge = picked.edge.highway === 'motorway_link' || picked.edge.highway === 'trunk_link';
+                    const maxLatBound = isLinkEdge
+                        ? Math.max(0, ((picked.edge.width || 5.0) * 0.5) - 1.1)
+                        : ((picked.edge.width || 7.0) * 0.5) + 3.0;
                     currentLatOffset = Math.max(-maxLatBound, Math.min(maxLatBound, projLat));
                 }
             }
@@ -4563,9 +4575,15 @@ function animate() {
                 let targetLat = onAuxAccelLane && currentEdge
                     ? ((currentEdge.width || 9.6) * 0.5) + 1.6
                     : getTargetLaneOffset(currentEdge, turnIntent, edgeLength - edgeDist);
-                if (!onAuxAccelLane && currentEdge && !isRampMergeApproach) {
-                    const maxSafeLat = Math.max(0.5, ((currentEdge.width || 7.0) * 0.5) - 1.0);
+                const isLinkEdge = currentEdge && (currentEdge.highway === 'motorway_link' || currentEdge.highway === 'trunk_link');
+                if (!onAuxAccelLane && currentEdge && (!isRampMergeApproach || isLinkEdge)) {
+                    const maxSafeLat = isLinkEdge
+                        ? Math.max(0, ((currentEdge.width || 5.0) * 0.5) - 1.1)
+                        : Math.max(0.5, ((currentEdge.width || 7.0) * 0.5) - 1.0);
                     targetLat = Math.max(-maxSafeLat, Math.min(maxSafeLat, targetLat));
+                    if (isLinkEdge) {
+                        currentLatOffset = Math.max(-maxSafeLat, Math.min(maxSafeLat, currentLatOffset));
+                    }
                 }
                 const latDiff = targetLat - currentLatOffset;
                 const easeRate = isRampMergeApproach
@@ -4580,6 +4598,10 @@ function animate() {
                 currentLatOffset += Math.sign(rawLatStep) * Math.min(Math.abs(rawLatStep), maxLatSpeed * dt);
             }
 
+            if (!onAuxAccelLane && currentEdge && (currentEdge.highway === 'motorway_link' || currentEdge.highway === 'trunk_link')) {
+                const maxSafeLinkLat = Math.max(0, ((currentEdge.width || 5.0) * 0.5) - 1.1);
+                currentLatOffset = Math.max(-maxSafeLinkLat, Math.min(maxSafeLinkLat, currentLatOffset));
+            }
             const targetX = fn.x + (tn.x - fn.x) * ratio - Math.cos(sh) * currentLatOffset;
             const targetZ = fn.z + (tn.z - fn.z) * ratio + Math.sin(sh) * currentLatOffset;
             const posBlend = Math.min(1, (edgeLength < 10 ? 5.5 : 8.0) * dt);
@@ -4841,8 +4863,13 @@ const minimapCanvas = (() => {
         'border:2px solid rgba(255,255,255,0.25)',
         'box-shadow:0 10px 28px rgba(0,0,0,0.45)',
         'display:none',
-        'pointer-events:none'
+        'pointer-events:auto',
+        'cursor:pointer'
     ].join(';');
+    c.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (minimapVisible) toggleMinimap();
+    });
     if (document.body) document.body.appendChild(c);
     return c;
 })();
@@ -4850,7 +4877,7 @@ const minimapCanvas = (() => {
 const minimapHintEl = (() => {
     const el = document.createElement('div');
     el.id = 'minimap-hint';
-    el.innerText = '[N] Harita';
+    el.innerText = 'Nav';
     el.style.cssText = [
         'position:fixed',
         'top:16px',
@@ -4913,6 +4940,7 @@ function renderMinimap() {
     // 1. Yollar (alt katman ara/servis, üst katman ana caddeler)
     const majorSegs = [];
     const minorSegs = [];
+    const labelCandidates = [];
     const drawnPairs = new Set();
     const majorSet = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link', 'tertiary', 'tertiary_link']);
 
@@ -4928,14 +4956,26 @@ function renderMinimap() {
             if (drawnPairs.has(pairKey)) continue;
             drawnPairs.add(pairKey);
 
-            const seg = [
-                (node.x - px) * MINIMAP_SCALE,
-                (node.z - pz) * MINIMAP_SCALE,
-                (toNode.x - px) * MINIMAP_SCALE,
-                (toNode.z - pz) * MINIMAP_SCALE
-            ];
-            if (majorSet.has(e.highway)) majorSegs.push(seg);
+            const x1 = (node.x - px) * MINIMAP_SCALE;
+            const y1 = (node.z - pz) * MINIMAP_SCALE;
+            const x2 = (toNode.x - px) * MINIMAP_SCALE;
+            const y2 = (toNode.z - pz) * MINIMAP_SCALE;
+            const seg = [x1, y1, x2, y2];
+            const isMajor = majorSet.has(e.highway);
+            if (isMajor) majorSegs.push(seg);
             else minorSegs.push(seg);
+
+            if (e.name && typeof e.name === 'string') {
+                const trimmed = e.name.trim();
+                if (trimmed.length >= 2) {
+                    labelCandidates.push({
+                        name: trimmed,
+                        mx: (x1 + x2) * 0.5,
+                        my: (y1 + y2) * 0.5,
+                        isMajor
+                    });
+                }
+            }
         }
     });
 
@@ -4992,6 +5032,57 @@ function renderMinimap() {
     }
 
     ctx.restore();
+
+    // 2b. Görünür cadde isimleri (tekilleştirilmiş, okunaklı ve dik)
+    if (labelCandidates.length > 0) {
+        const cosR = Math.cos(mapRot), sinR = Math.sin(mapRot);
+        const usedNames = new Set();
+        const placedLabels = [];
+        labelCandidates.sort((a, b) => (b.isMajor ? 1 : 0) - (a.isMajor ? 1 : 0));
+
+        ctx.save();
+        ctx.font = '600 9px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        for (let i = 0; i < labelCandidates.length && placedLabels.length < 10; i++) {
+            const c = labelCandidates[i];
+            if (usedNames.has(c.name)) continue;
+            const sx = cx + c.mx * cosR - c.my * sinR;
+            const sy = cy + c.mx * sinR + c.my * cosR;
+            if (sx < 28 || sx > MINIMAP_SIZE - 28 || sy < 22 || sy > MINIMAP_SIZE - 16) continue;
+            if (Math.hypot(sx - cx, sy - cy) < 22) continue;
+
+            let tooClose = false;
+            for (let j = 0; j < placedLabels.length; j++) {
+                if (Math.hypot(sx - placedLabels[j].sx, sy - placedLabels[j].sy) < 42) {
+                    tooClose = true;
+                    break;
+                }
+            }
+            if (tooClose) continue;
+
+            usedNames.add(c.name);
+            placedLabels.push({ sx, sy });
+
+            const textW = Math.min(110, ctx.measureText(c.name).width);
+            const padX = 4;
+            const boxW = textW + padX * 2;
+            const boxH = 13;
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+            ctx.beginPath();
+            if (typeof ctx.roundRect === 'function') ctx.roundRect(sx - boxW * 0.5, sy - boxH * 0.5, boxW, boxH, 3);
+            else ctx.rect(sx - boxW * 0.5, sy - boxH * 0.5, boxW, boxH);
+            ctx.fill();
+
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
+            ctx.strokeText(c.name, sx, sy, 110);
+            ctx.fillStyle = c.isMajor ? '#f8fafc' : '#cbd5e1';
+            ctx.fillText(c.name, sx, sy, 110);
+        }
+        ctx.restore();
+    }
 
     // Hedef pini (dönüşmüş ekran uzayında kenara güvenli kelepçelenmiş)
     if (routeLastNode) {
