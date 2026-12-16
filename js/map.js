@@ -3227,29 +3227,29 @@ function renderMap(elements) {
                     registerJunctionBranch(id1, p2, width, y1);
                     registerJunctionBranch(id2, p1, width, y2);
                     const halfBase = width * 0.5;
-                    const hw1 = Math.min(width * 1.45, nodeMaxWidth.get(id1) || width) / 2;
-                    const hw2 = Math.min(width * 1.45, nodeMaxWidth.get(id2) || width) / 2;
-                    const pushSmoothWidthTransition = (ax, ay, az, bx, by, bz, startHW, endHW, steps = 8) => {
+                    const deg1 = nodeNeighborIds.get(id1) ? nodeNeighborIds.get(id1).size : 1;
+                    const deg2 = nodeNeighborIds.get(id2) ? nodeNeighborIds.get(id2).size : 1;
+                    const hw1 = deg1 === 2 ? Math.min(width * 1.45, nodeMaxWidth.get(id1) || width) / 2 : halfBase;
+                    const hw2 = deg2 === 2 ? Math.min(width * 1.45, nodeMaxWidth.get(id2) || width) / 2 : halfBase;
+                    const pushLinearWidthTransition = (ax, ay, az, bx, by, bz, startHW, endHW, steps = 4) => {
                         for (let s = 0; s < steps; s++) {
                             const u0 = s / steps, u1 = (s + 1) / steps;
-                            const s0 = u0 * u0 * (3 - 2 * u0);
-                            const s1 = u1 * u1 * (3 - 2 * u1);
                             const seg = createSlopedTaperQuadGeo(
                                 ax + (bx - ax) * u0, ay + (by - ay) * u0, az + (bz - az) * u0,
                                 ax + (bx - ax) * u1, ay + (by - ay) * u1, az + (bz - az) * u1,
-                                startHW + (endHW - startHW) * s0,
-                                startHW + (endHW - startHW) * s1
+                                startHW + (endHW - startHW) * u0,
+                                startHW + (endHW - startHW) * u1
                             );
                             if (seg) roadBuckets.asphalt.push(seg);
                         }
                     };
                     if (Math.abs(hw1 - hw2) > 0.15) {
-                        if (len > 18) {
-                            const taperDist = 18;
+                        const taperDist = 12;
+                        if (len > taperDist) {
                             if (Math.abs(hw1 - halfBase) > 0.15 && Math.abs(hw2 - halfBase) <= 0.15) {
                                 const t = taperDist / len;
                                 const mx = p1.x + dx * t, mz = p1.z + dz * t, my = y1 + (y2 - y1) * t;
-                                pushSmoothWidthTransition(p1.x, y1, p1.z, mx, my, mz, hw1, halfBase);
+                                pushLinearWidthTransition(p1.x, y1, p1.z, mx, my, mz, hw1, halfBase);
                                 const g2 = createSlopedQuadGeo(mx, my, mz, p2.x, y2, p2.z, halfBase, 0);
                                 if (g2) roadBuckets.asphalt.push(g2);
                             } else if (Math.abs(hw2 - halfBase) > 0.15 && Math.abs(hw1 - halfBase) <= 0.15) {
@@ -3257,19 +3257,19 @@ function renderMap(elements) {
                                 const mx = p1.x + dx * t, mz = p1.z + dz * t, my = y1 + (y2 - y1) * t;
                                 const g1 = createSlopedQuadGeo(p1.x, y1, p1.z, mx, my, mz, halfBase, 0);
                                 if (g1) roadBuckets.asphalt.push(g1);
-                                pushSmoothWidthTransition(mx, my, mz, p2.x, y2, p2.z, halfBase, hw2);
+                                pushLinearWidthTransition(mx, my, mz, p2.x, y2, p2.z, halfBase, hw2);
                             } else {
                                 const t1 = Math.min(taperDist, len * 0.45) / len;
                                 const t2 = Math.max(1 - taperDist / len, 0.55);
                                 const m1x = p1.x + dx * t1, m1z = p1.z + dz * t1, m1y = y1 + (y2 - y1) * t1;
                                 const m2x = p1.x + dx * t2, m2z = p1.z + dz * t2, m2y = y1 + (y2 - y1) * t2;
-                                pushSmoothWidthTransition(p1.x, y1, p1.z, m1x, m1y, m1z, hw1, halfBase);
+                                pushLinearWidthTransition(p1.x, y1, p1.z, m1x, m1y, m1z, hw1, halfBase);
                                 const g2 = createSlopedQuadGeo(m1x, m1y, m1z, m2x, m2y, m2z, halfBase, 0);
                                 if (g2) roadBuckets.asphalt.push(g2);
-                                pushSmoothWidthTransition(m2x, m2y, m2z, p2.x, y2, p2.z, halfBase, hw2);
+                                pushLinearWidthTransition(m2x, m2y, m2z, p2.x, y2, p2.z, halfBase, hw2);
                             }
                         } else {
-                            pushSmoothWidthTransition(p1.x, y1, p1.z, p2.x, y2, p2.z, hw1, hw2);
+                            pushLinearWidthTransition(p1.x, y1, p1.z, p2.x, y2, p2.z, hw1, hw2);
                         }
                     } else {
                         const rg = createSlopedQuadGeo(p1.x, y1, p1.z, p2.x, y2, p2.z, halfBase, 0);
@@ -3389,7 +3389,7 @@ function renderMap(elements) {
                     if (!isSlopedOrElevated && limit >= 50 && limit <= 60 && len > 36 && pendingBaustelles.length < 3 && (el.id % 7 === 0)) {
                         pendingBaustelles.push({ x1: p1.x, z1: p1.z, x2: p2.x, z2: p2.z, midX: midSegX, midZ: midSegZ, legalSegAngle, halfW: width / 2 });
                     }
-                    if (!isSlopedOrElevated && ['primary', 'secondary', 'tertiary'].includes(type) && len > 28 && fallbackBusCandidates.length < 6 && (el.id % 5 === 0)) {
+                    if (!isSlopedOrElevated && ['primary', 'secondary', 'tertiary'].includes(type) && len > 42 && fallbackBusCandidates.length < 6 && (el.id % 5 === 0)) {
                         fallbackBusCandidates.push({ x: midSegX, z: midSegZ, heading: legalSegAngle, halfW: width / 2 });
                     }
 
@@ -4018,87 +4018,132 @@ function renderMap(elements) {
         }
     })();
 
+    // Düz devam düğümlerinde dışa taşan dairesel yamaları kaldır; hafif kıvrımlarda miter join kullan, kavşaklarda merkez yamayı dar kolla sınırla
     nodeAsphaltMeta.forEach((meta) => {
         const nSet = nodeNeighborIds.get(meta.id);
         const degree = nSet ? nSet.size : meta.count;
         if (degree < 2 && meta.count < 2) return;
         if (meta.hasSlope || meta.y > 0.25) return;
-        const radius = degree >= 3 ? (meta.maxW * 0.56) : (meta.maxW * 0.5);
-        const segs = degree >= 3 ? 20 : 16;
-        const yHub = meta.y - (degree >= 3 ? 0.001 : 0.0015);
+
+        const branches = junctionBranches.get(meta.id);
+        if (degree === 2 && branches && branches.length === 2) {
+            const bA = branches[0], bB = branches[1];
+            const dot = Math.max(-1, Math.min(1, bA.ux * bB.ux + bA.uz * bB.uz));
+            const alpha = Math.acos(dot);
+            const deflection = Math.PI - alpha; // 0 = tam düz
+            if (deflection < (25 * Math.PI) / 180) {
+                // Düz devam (< 25°): asla yarım daire çizme; hafif açılı devamda miter join ile dış köşeyi kapat
+                if (deflection > (2 * Math.PI) / 180) {
+                    const outerSumX = bA.ux + bB.ux, outerSumZ = bA.uz + bB.uz;
+                    const oLen = Math.hypot(outerSumX, outerSumZ);
+                    if (oLen > 1e-4) {
+                        const outX = outerSumX / oLen, outZ = outerSumZ / oLen;
+                        const hw = Math.min(bA.halfW, bB.halfW);
+                        const miterScale = Math.min(1.6, 1 / Math.max(0.5, Math.sin(alpha * 0.5)));
+                        const nAx = -bA.uz, nAz = bA.ux;
+                        const sA = (nAx * outX + nAz * outZ >= 0) ? 1 : -1;
+                        const nBx = -bB.uz, nBz = bB.ux;
+                        const sB = (nBx * outX + nBz * outZ >= 0) ? 1 : -1;
+                        const ax = meta.x + nAx * sA * hw, az = meta.z + nAz * sA * hw;
+                        const bx = meta.x + nBx * sB * hw, bz = meta.z + nBz * sB * hw;
+                        const mx = meta.x + outX * hw * miterScale, mz = meta.z + outZ * hw * miterScale;
+                        const yM = meta.y - 0.0012;
+                        const mg = new THREE.BufferGeometry();
+                        const pos = [meta.x, yM, meta.z, ax, yM, az, mx, yM, mz, meta.x, yM, meta.z, mx, yM, mz, bx, yM, bz];
+                        mg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+                        mg.setAttribute('normal', new THREE.Float32BufferAttribute([0,1,0, 0,1,0, 0,1,0, 0,1,0, 0,1,0, 0,1,0], 3));
+                        mg.setAttribute('uv', new THREE.Float32BufferAttribute([0.5,0.5, 0,0, 1,0, 0.5,0.5, 1,0, 1,1], 2));
+                        roadBuckets.asphalt.push(mg);
+                    }
+                }
+                return;
+            }
+        }
+
+        const minBranchHalfW = branches && branches.length > 0
+            ? Math.min(...branches.map(b => b.halfW))
+            : (meta.maxW * 0.5);
+        const radius = Math.min(meta.maxW * 0.48, minBranchHalfW * 0.96);
+        const segs = degree >= 3 ? 16 : 12;
+        const yHub = meta.y - 0.0015;
         const jg = new THREE.CircleGeometry(radius, segs);
         jg.rotateX(-Math.PI / 2);
         jg.translate(meta.x, yHub, meta.z);
         roadBuckets.asphalt.push(jg);
     });
 
-    // Kavşak köşelerine (degree >= 3, 25° < iç açı < 155°) düz kuadratik Bezier köşe kavisi (fillet) ekle
-    junctionBranches.forEach((branches, nodeId) => {
-        if (!branches || branches.length < 3) return;
-        const meta = nodeAsphaltMeta.get(nodeId);
-        if (!meta) return;
-        if (meta.y > 0.25 || meta.hasSlope) return;
-        const sorted = [...branches].sort((a, b) => a.ang - b.ang);
-        const minRad = (15 * Math.PI) / 180;
-        const maxRad = (165 * Math.PI) / 180;
+    function buildJunctionCornerFillets() {
+        const minRad = (25 * Math.PI) / 180;
+        const maxRad = (155 * Math.PI) / 180;
+        const steps = 7;
 
-        for (let i = 0; i < sorted.length; i++) {
-            const bA = sorted[i];
-            const bB = sorted[(i + 1) % sorted.length];
-            const dot = Math.max(-1, Math.min(1, bA.ux * bB.ux + bA.uz * bB.uz));
-            const alpha = Math.acos(dot);
-            if (alpha <= minRad || alpha >= maxRad) continue;
+        junctionBranches.forEach((branches, nodeId) => {
+            if (!branches || branches.length < 2) return;
+            const meta = nodeAsphaltMeta.get(nodeId);
+            if (!meta || meta.y > 0.25 || meta.hasSlope) return;
+            const sorted = [...branches].sort((a, b) => a.ang - b.ang);
+            const pairCount = sorted.length === 2 ? 1 : sorted.length;
 
-            const midLen = Math.hypot(bA.ux + bB.ux, bA.uz + bB.uz);
-            if (midLen < 1e-4) continue;
-            const midX = (bA.ux + bB.ux) / midLen;
-            const midZ = (bA.uz + bB.uz) / midLen;
+            for (let i = 0; i < pairCount; i++) {
+                const bA = sorted[i];
+                const bB = sorted[(i + 1) % sorted.length];
+                const dot = Math.max(-1, Math.min(1, bA.ux * bB.ux + bA.uz * bB.uz));
+                const alpha = Math.acos(dot);
+                if (alpha <= minRad || alpha >= maxRad) continue;
 
-            let nAx = -bA.uz, nAz = bA.ux;
-            if (nAx * midX + nAz * midZ < 0) { nAx = -nAx; nAz = -nAz; }
-            let nBx = -bB.uz, nBz = bB.ux;
-            if (nBx * midX + nBz * midZ < 0) { nBx = -nBx; nBz = -nBz; }
+                const midLen = Math.hypot(bA.ux + bB.ux, bA.uz + bB.uz);
+                if (midLen < 1e-4) continue;
+                const midX = (bA.ux + bB.ux) / midLen;
+                const midZ = (bA.uz + bB.uz) / midLen;
 
-            const det = bA.uz * bB.ux - bA.ux * bB.uz;
-            if (Math.abs(det) < 0.2) continue;
+                let nAx = -bA.uz, nAz = bA.ux;
+                if (nAx * midX + nAz * midZ < 0) { nAx = -nAx; nAz = -nAz; }
+                let nBx = -bB.uz, nBz = bB.ux;
+                if (nBx * midX + nBz * midZ < 0) { nBx = -nBx; nBz = -nBz; }
 
-            const rhsX = nBx * bB.halfW - nAx * bA.halfW;
-            const rhsZ = nBz * bB.halfW - nAz * bA.halfW;
-            const tA = (rhsX * (-bB.uz) - rhsZ * (-bB.ux)) / det;
-            const cx = meta.x + nAx * bA.halfW + tA * bA.ux;
-            const cz = meta.z + nAz * bA.halfW + tA * bA.uz;
+                const det = bA.uz * bB.ux - bA.ux * bB.uz;
+                if (Math.abs(det) < 0.2) continue;
 
-            const fillet = Math.max(2.0, Math.min(6.0, Math.min(bA.len, bB.len) * 0.45, 3.5 + ((Math.PI - alpha) / Math.PI) * 2.0));
-            const sx = cx + bA.ux * fillet, sz = cz + bA.uz * fillet;
-            const ex = cx + bB.ux * fillet, ez = cz + bB.uz * fillet;
-            const yFillet = Math.min(bA.y, bB.y) - 0.001;
+                const rhsX = nBx * bB.halfW - nAx * bA.halfW;
+                const rhsZ = nBz * bB.halfW - nAz * bA.halfW;
+                const tA = (rhsX * (-bB.uz) - rhsZ * (-bB.ux)) / det;
+                const cx = meta.x + nAx * bA.halfW + tA * bA.ux;
+                const cz = meta.z + nAz * bA.halfW + tA * bA.uz;
 
-            const positions = [];
-            const normals = [];
-            const uvs = [];
-            const steps = 10;
-            let prevX = sx, prevZ = sz;
-            for (let k = 1; k <= steps; k++) {
-                const t = k / steps, it = 1 - t;
-                const bx = it * it * sx + 2 * it * t * cx + t * t * ex;
-                const bz = it * it * sz + 2 * it * t * cz + t * t * ez;
-                const crossY = (prevZ - cz) * (bx - cx) - (prevX - cx) * (bz - cz);
-                if (crossY >= 0) {
-                    positions.push(cx, yFillet, cz, prevX, yFillet, prevZ, bx, yFillet, bz);
-                } else {
-                    positions.push(cx, yFillet, cz, bx, yFillet, bz, prevX, yFillet, prevZ);
+                const maxEdgeFillet = Math.min(bA.len, bB.len) * 0.35;
+                if (maxEdgeFillet < 1.2) continue;
+                const R = Math.min(9.0, maxEdgeFillet, Math.max(5.0, 5.0 + ((Math.PI - alpha) / Math.PI) * 3.5));
+                const sx = cx + bA.ux * R, sz = cz + bA.uz * R;
+                const ex = cx + bB.ux * R, ez = cz + bB.uz * R;
+                const yFillet = Math.min(bA.y, bB.y) - 0.001;
+
+                const positions = [];
+                const normals = [];
+                const uvs = [];
+                let prevX = sx, prevZ = sz;
+                for (let k = 1; k <= steps; k++) {
+                    const t = k / steps, it = 1 - t;
+                    const bx = it * it * sx + 2 * it * t * cx + t * t * ex;
+                    const bz = it * it * sz + 2 * it * t * cz + t * t * ez;
+                    const crossY = (prevZ - cz) * (bx - cx) - (prevX - cx) * (bz - cz);
+                    if (crossY >= 0) {
+                        positions.push(cx, yFillet, cz, prevX, yFillet, prevZ, bx, yFillet, bz);
+                    } else {
+                        positions.push(cx, yFillet, cz, bx, yFillet, bz, prevX, yFillet, prevZ);
+                    }
+                    normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+                    uvs.push(0.5, 0.5, 0, 0, 1, 1);
+                    prevX = bx; prevZ = bz;
                 }
-                normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
-                uvs.push(0.5, 0.5, 0, 0, 1, 1);
-                prevX = bx; prevZ = bz;
+                const fg = new THREE.BufferGeometry();
+                fg.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+                fg.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+                fg.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+                roadBuckets.asphalt.push(fg);
             }
-            const fg = new THREE.BufferGeometry();
-            fg.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-            fg.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-            fg.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-            roadBuckets.asphalt.push(fg);
-        }
-    });
+        });
+    }
+    buildJunctionCornerFillets();
 
     if (useBuildingDetail) {
         ['brick_res', 'plaster_res', 'retail', 'office'].forEach(kind => {
