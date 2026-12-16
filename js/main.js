@@ -2198,7 +2198,9 @@ function getOncomingThreatForLeftTurn(currNode, playerHeading) {
 }
 
 function startCornerTurn(prevNode, currNode, nextEdge, angleDiff) {
-    const isR = angleDiff < -0.42, isL = angleDiff > 0.42;
+    const isLinkTurn = String(nextEdge.highway || '').endsWith('_link') && Math.abs(angleDiff) > 0.15;
+    const isR = angleDiff < -0.42 || (isLinkTurn && angleDiff < -0.15);
+    const isL = angleDiff > 0.42 || (isLinkTurn && angleDiff > 0.15);
     if (!isR && !isL) { activeTurnAnim = null; return; }
     const nn = roadGraph.get(nextEdge.to);
     if (!prevNode || !currNode || !nn) { activeTurnAnim = null; return; }
@@ -2230,25 +2232,76 @@ function startCornerTurn(prevNode, currNode, nextEdge, angleDiff) {
 
     laneIndexFromRight = 0;
     forceLeftPass = false;
-    const eh = Math.atan2(nn.x - currNode.x, nn.z - currNode.z);
     const fromX = car.position.x;
     const fromZ = car.position.z;
-    const exitDist = Math.min((nextEdge.len || 12) * 0.65, isR ? 6.0 : 9.5);
-    const endOff = onAuxAccelLane && nextEdge.highway === 'motorway'
-        ? ((nextEdge.width || 9.6) * 0.5) + 1.6
-        : getTargetLaneOffset(nextEdge, 'straight', 99);
+    const computeEndPt = (eA, eB, eEdge, eDist) => {
+        const hE = Math.atan2(eB.x - eA.x, eB.z - eA.z);
+        const offE = onAuxAccelLane && eEdge.highway === 'motorway'
+            ? ((eEdge.width || 9.6) * 0.5) + 1.6
+            : getTargetLaneOffset(eEdge, 'straight', 99);
+        return {
+            h: hE,
+            off: offE,
+            x: eA.x + Math.sin(hE) * eDist - Math.cos(hE) * offE,
+            z: eA.z + Math.cos(hE) * eDist + Math.sin(hE) * offE
+        };
+    };
+
+    let endFromId = currNode.id;
+    let endToId = nextEdge.to;
+    let endEdge = nextEdge;
+    let endNodeA = currNode;
+    let endNodeB = nn;
+    let exitDist = Math.min((endEdge.len || 14) * 0.75, isR ? 8.0 : 10.0);
+    let endPt = computeEndPt(endNodeA, endNodeB, endEdge, exitDist);
+    let toLatFromStart = (endPt.x - fromX) * (-Math.cos(sh)) + (endPt.z - fromZ) * Math.sin(sh);
+
+    if ((isR && toLatFromStart < 0.35) || (isL && toLatFromStart > -0.35)) {
+        let walkedLen = endEdge.len || 0;
+        let curH = endPt.h;
+        for (let hop = 0; hop < 3 && walkedLen < 26; hop++) {
+            const nbs = (endNodeB.neighbors || []).filter(ne => ne && ne.to !== endFromId && roadGraph.has(ne.to));
+            if (nbs.length === 0) break;
+            let bestNb = null, bestDiff = Infinity;
+            for (let i = 0; i < nbs.length; i++) {
+                const candNode = roadGraph.get(nbs[i].to);
+                const nh = Math.atan2(candNode.x - endNodeB.x, candNode.z - endNodeB.z);
+                const d = Math.abs(shortestAngleDiff(curH, nh));
+                if (d < bestDiff) { bestDiff = d; bestNb = nbs[i]; }
+            }
+            if (!bestNb) break;
+            const nextNodeB = roadGraph.get(bestNb.to);
+            endFromId = endNodeB.id;
+            endToId = bestNb.to;
+            endEdge = bestNb;
+            endNodeA = endNodeB;
+            endNodeB = nextNodeB;
+            const remBudget = Math.max(4.0, 26 - walkedLen);
+            exitDist = Math.min((endEdge.len || 12) * 0.75, remBudget);
+            endPt = computeEndPt(endNodeA, endNodeB, endEdge, exitDist);
+            toLatFromStart = (endPt.x - fromX) * (-Math.cos(sh)) + (endPt.z - fromZ) * Math.sin(sh);
+            walkedLen += endEdge.len || 0;
+            curH = endPt.h;
+            if ((isR && toLatFromStart >= 0.4) || (isL && toLatFromStart <= -0.4)) break;
+        }
+    }
+
+    const eh = endPt.h;
+    const endOff = endPt.off;
+    const toX = endPt.x;
+    const toZ = endPt.z;
     const startY = currentEdge?.y2 ?? currentEdge?.yOffset ?? 0.12;
-    const endY = nextEdge.y1 ?? nextEdge.yOffset ?? startY;
-    const toX = currNode.x + Math.sin(eh) * exitDist - Math.cos(eh) * endOff;
-    const toZ = currNode.z + Math.cos(eh) * exitDist + Math.sin(eh) * endOff;
+    const endY = endEdge.y1 ?? endEdge.yOffset ?? startY;
 
     const d1x = Math.sin(sh), d1z = Math.cos(sh);
     const d2x = Math.sin(eh), d2z = Math.cos(eh);
     const dxFT = toX - fromX, dzFT = toZ - fromZ;
     const det = d1x * d2z - d1z * d2x;
 
-    let ctrlX = (fromX + toX) * 0.5;
-    let ctrlZ = (fromZ + toZ) * 0.5;
+    // Kesişim geçersiz/paralel/aşırı uzaksa P0'dan inDir doğrultusunda ilerleyen güvenli nokta seç (asla merkez düğüme çekme)
+    const fallbackFwd = Math.min(8.0, Math.max(2.5, Math.hypot(dxFT, dzFT) * 0.45));
+    let ctrlX = fromX + d1x * fallbackFwd;
+    let ctrlZ = fromZ + d1z * fallbackFwd;
     if (Math.abs(det) > 1e-3) {
         const t1 = (dxFT * d2z - dzFT * d2x) / det;
         const t2 = (d1x * dzFT - d1z * dxFT) / det;
@@ -2256,13 +2309,20 @@ function startCornerTurn(prevNode, currNode, nextEdge, angleDiff) {
         const iz = fromZ + t1 * d1z;
         if (
             Number.isFinite(ix) && Number.isFinite(iz) &&
-            t1 > 0 && t2 > 0 &&
-            Math.hypot(ix - fromX, iz - fromZ) <= 25 &&
-            Math.hypot(ix - toX, iz - toZ) <= 25
+            t1 > 0.5 && t2 > 0.5 &&
+            Math.hypot(ix - fromX, iz - fromZ) <= 22 &&
+            Math.hypot(ix - toX, iz - toZ) <= 22
         ) {
             ctrlX = ix;
             ctrlZ = iz;
         }
+    }
+    // Ters yöne kırılma koruması: sağa dönüşte sola, sola dönüşte sağa savuracak kontrol noktasını şerit teğetine kilitle
+    const ctrlLatFromStart = (ctrlX - fromX) * (-Math.cos(sh)) + (ctrlZ - fromZ) * Math.sin(sh);
+    if ((isR && ctrlLatFromStart < 0) || (isL && ctrlLatFromStart > 0)) {
+        const projFwd = Math.max(1.5, (ctrlX - fromX) * d1x + (ctrlZ - fromZ) * d1z);
+        ctrlX = fromX + d1x * projFwd;
+        ctrlZ = fromZ + d1z * projFwd;
     }
 
     const refSpeed = isR ? 3.4 : 4.2;
@@ -2283,6 +2343,10 @@ function startCornerTurn(prevNode, currNode, nextEdge, angleDiff) {
         turnDir: isR ? 'right' : 'left',
         currNode,
         nextEdge,
+        endFromId,
+        endToId,
+        endEdge,
+        endNodeA,
         hasProtectedGreenLeft,
         fromX, fromZ,
         ctrlX, ctrlZ,
@@ -4153,10 +4217,11 @@ function animate() {
         }
         if (!activeTurnAnim && speed > 0.1 && edgeDist > 0.5 && edgeDist < edgeLength && currentFromId && currentToId) {
             const remDist = edgeLength - edgeDist;
-            const preTrigger = Math.min(Math.max(4.0, (edgeLength || 0) * 0.38), 6.0);
+            const preTrigger = Math.min(Math.max(6.0, (edgeLength || 0) * 0.4), 10.0);
             if (remDist <= preTrigger) {
                 const preview = pickNextEdge(currentFromId, currentToId, turnIntent, false);
-                if (preview && preview.edge && Math.abs(preview.angle) > (40 * Math.PI / 180)) {
+                const isLinkPreview = preview && preview.edge && String(preview.edge.highway || '').endsWith('_link');
+                if (preview && preview.edge && (Math.abs(preview.angle) > 0.42 || (isLinkPreview && Math.abs(preview.angle) > 0.15))) {
                     edgeDist = edgeLength;
                 }
             }
@@ -4202,6 +4267,15 @@ function animate() {
             laneIndexFromRight = Math.min(laneIndexFromRight, getMaxLaneIndex(nextEdge));
             currentFromId = currentToId; currentToId = picked.edge.to;
             edgeLength = picked.edge.len; edgeDist = overflow;
+            if (!activeTurnAnim && cn) {
+                const nextToNode = roadGraph.get(picked.edge.to);
+                if (nextToNode) {
+                    const newH = Math.atan2(nextToNode.x - cn.x, nextToNode.z - cn.z);
+                    const projLat = (car.position.x - cn.x) * (-Math.cos(newH)) + (car.position.z - cn.z) * Math.sin(newH);
+                    const maxLatBound = ((picked.edge.width || 7.0) * 0.5) + 3.0;
+                    currentLatOffset = Math.max(-maxLatBound, Math.min(maxLatBound, projLat));
+                }
+            }
             updateRoadHUD(picked.edge);
         }
 
@@ -4430,13 +4504,15 @@ function animate() {
         }
 
         if (activeTurnAnim) {
-            if (activeTurnAnim.nextEdge && activeTurnAnim.currNode && (laneIndexFromRight > 0 || forceLeftPass)) {
-                const desiredEndOff = (onAuxAccelLane && activeTurnAnim.nextEdge.highway === 'motorway')
-                    ? ((activeTurnAnim.nextEdge.width || 9.6) * 0.5) + 1.6
-                    : getTargetLaneOffset(activeTurnAnim.nextEdge, 'straight', 99);
+            const targetTurnEdge = activeTurnAnim.endEdge || activeTurnAnim.nextEdge;
+            const targetTurnNodeA = activeTurnAnim.endNodeA || activeTurnAnim.currNode;
+            if (targetTurnEdge && targetTurnNodeA && (laneIndexFromRight > 0 || forceLeftPass)) {
+                const desiredEndOff = (onAuxAccelLane && targetTurnEdge.highway === 'motorway')
+                    ? ((targetTurnEdge.width || 9.6) * 0.5) + 1.6
+                    : getTargetLaneOffset(targetTurnEdge, 'straight', 99);
                 activeTurnAnim.endOff += (desiredEndOff - activeTurnAnim.endOff) * Math.min(1, 5.0 * dt);
-                activeTurnAnim.toX = activeTurnAnim.currNode.x + Math.sin(activeTurnAnim.endHeading) * activeTurnAnim.exitDist - Math.cos(activeTurnAnim.endHeading) * activeTurnAnim.endOff;
-                activeTurnAnim.toZ = activeTurnAnim.currNode.z + Math.cos(activeTurnAnim.endHeading) * activeTurnAnim.exitDist + Math.sin(activeTurnAnim.endHeading) * activeTurnAnim.endOff;
+                activeTurnAnim.toX = targetTurnNodeA.x + Math.sin(activeTurnAnim.endHeading) * activeTurnAnim.exitDist - Math.cos(activeTurnAnim.endHeading) * activeTurnAnim.endOff;
+                activeTurnAnim.toZ = targetTurnNodeA.z + Math.cos(activeTurnAnim.endHeading) * activeTurnAnim.exitDist + Math.sin(activeTurnAnim.endHeading) * activeTurnAnim.endOff;
             }
             if (speed > 0.1) {
                 activeTurnAnim.t += dt * (Math.abs(speed) / (activeTurnAnim.refSpeed || 3.8));
@@ -4452,7 +4528,9 @@ function animate() {
             let tangent = slerpYaw;
             if (Math.hypot(dxT, dzT) > 1e-4) {
                 const rawTangent = Math.atan2(dxT, dzT);
-                if (Math.abs(shortestAngleDiff(slerpYaw, rawTangent)) < 1.85) {
+                const wrongSide = (activeTurnAnim.turnDir === 'right' && shortestAngleDiff(activeTurnAnim.startHeading, rawTangent) > 0.03) ||
+                    (activeTurnAnim.turnDir === 'left' && shortestAngleDiff(activeTurnAnim.startHeading, rawTangent) < -0.03);
+                if (!wrongSide && Math.abs(shortestAngleDiff(slerpYaw, rawTangent)) < 1.85) {
                     tangent = rawTangent;
                 }
             }
@@ -4468,6 +4546,12 @@ function animate() {
                     spd: +speed.toFixed(1),
                     yawDeg: +(car.rotation.y * 57.3).toFixed(1)
                 });
+                if (activeTurnAnim.endEdge && activeTurnAnim.endFromId && activeTurnAnim.endToId) {
+                    currentFromId = activeTurnAnim.endFromId;
+                    currentToId = activeTurnAnim.endToId;
+                    edgeLength = activeTurnAnim.endEdge.len;
+                    updateRoadHUD(activeTurnAnim.endEdge);
+                }
                 edgeDist = activeTurnAnim.exitDist;
                 currentLatOffset = activeTurnAnim.endOff;
                 car.position.x = activeTurnAnim.toX;

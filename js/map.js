@@ -929,7 +929,7 @@ function getApproachBand(edge) {
     return edge.isOneway ? { minR: -w * 0.36, maxR: w * 0.36 } : { minR: w * 0.06, maxR: w * 0.44 };
 }
 
-function populateIntersectionLaneArrows() {
+function populateIntersectionLaneArrows(crossingNodes = []) {
     const placedArrowSpots = [], placedStopSpots = [], placedServiceSpots = [], lineGeos = [], onewayGeos = [];
     const exitZones = EXAM_EXIT_OVERRIDES.map(ov => ({ ...ov, ...latLonToXZ(ov.lat, ov.lon) }));
 
@@ -1138,12 +1138,14 @@ function populateIntersectionLaneArrows() {
             const crossInfo = getCrossRoadInfo(fromNode, toNode, heading);
             const chain = traceApproachChain(fromNode, toNode, edge, 34);
 
-            // Durma çizgisi (Haltlinie): kavşak kenarı/bisiklet yolundan ~4.5 m geride
+            // Durma çizgisi (Haltlinie): yalnızca gerçek trafik ışığı veya STOP levhası düğümünde
+            const isStopSignNode = typeof nodeSigns !== 'undefined' && nodeSigns.get(String(edge.to)) === 'stop';
+            const isCrossingNode = Array.isArray(crossingNodes) && crossingNodes.some(cn => Math.hypot(cn.x - toNode.x, cn.z - toNode.z) < 18);
+            const hasStopLine = (isSignalNode || isStopSignNode) && chain.totalLen >= 5.5;
             const stopDist = Math.min(Math.max(3.0, chain.totalLen - 1.5), Math.max(4.5, crossInfo.crossHalfW + 3.2));
             // Yön okları: durma çizgisinin 4.0 m gerisinde; durma çizgisi yoksa kavşak ucunun 5.5 m gerisinde
             if (chain.totalLen < 7.0) return;
-            const hasStopLineForArrow = (isSignalNode || isExitOverride || edge.turnMovements.length >= 2 || crossInfo.touchesMainRoad) && chain.totalLen >= 5.5;
-            let arrowDist = hasStopLineForArrow ? (stopDist + 4.0) : 5.5;
+            let arrowDist = hasStopLine ? (stopDist + 4.0) : 5.5;
             if (arrowDist > chain.totalLen - 2.5) arrowDist = chain.totalLen * 0.5;
 
             const arrowPt = sampleApproachAt(chain, arrowDist);
@@ -1176,16 +1178,15 @@ function populateIntersectionLaneArrows() {
                 }
             }
 
-            const shouldDrawStopAndMarkings = isSignalNode || isExitOverride || count >= 2 || crossInfo.touchesMainRoad;
-            if (shouldDrawStopAndMarkings && chain.totalLen >= 5.5) {
+            if (hasStopLine) {
                 const stopPt = sampleApproachAt(chain, stopDist);
                 if (stopPt && !placedStopSpots.some(s => Math.hypot(s.x - stopPt.x, s.z - stopPt.z) < 8 && Math.abs(normalizeAngle(s.h - stopPt.heading)) < 0.6)) {
                     placedStopSpots.push({ x: stopPt.x, z: stopPt.z, h: stopPt.heading });
                     // 1. Durma Çizgisi (Haltlinie — Zeichen 294, 0.45 m kalınlık)
                     addTransverseBar(stopPt, safeMinR, safeMaxR, 0.45, markingDelta);
 
-                    // 2. Yaya / Bisiklet Geçidi Kesikli Çizgileri (Furt)
-                    if (isSignalNode || isExitOverride || crossInfo.touchesMainRoad) {
+                    // 2. Yaya / Bisiklet Geçidi Kesikli Çizgileri (Furt — yalnızca gerçek ışıklı kavşak veya OSM crossing)
+                    if (isSignalNode || isCrossingNode) {
                         const furt1 = Math.max(1.5, crossInfo.crossHalfW + 0.35);
                         const furt2 = Math.min(stopDist - 1.1, furt1 + 2.3);
                         if (furt2 - furt1 >= 1.1) {
@@ -4241,7 +4242,7 @@ function renderMap(elements) {
     function buildJunctionCornerFillets() {
         const minRad = (20 * Math.PI) / 180;
         const maxRad = (160 * Math.PI) / 180;
-        const steps = 7;
+        const steps = 11;
 
         junctionBranches.forEach((branches, nodeId) => {
             if (!branches || branches.length < 2) return;
@@ -4277,9 +4278,9 @@ function renderMap(elements) {
                 const cz = meta.z + nAz * bA.halfW + tA * bA.uz;
                 if (Math.hypot(cx - meta.x, cz - meta.z) > Math.max(bA.halfW, bB.halfW) * 2.6 + 4.0) continue;
 
-                const maxEdgeFillet = Math.min(bA.len, bB.len) * 0.35;
+                const maxEdgeFillet = Math.min(bA.len, bB.len) * 0.48;
                 if (maxEdgeFillet < 1.2) continue;
-                const R = Math.min(9.0, maxEdgeFillet, Math.max(5.0, 5.0 + ((Math.PI - alpha) / Math.PI) * 3.5));
+                const R = Math.min(15.0, maxEdgeFillet, Math.max(8.0, 8.0 + ((Math.PI - alpha) / Math.PI) * 5.0));
                 const sx = cx + bA.ux * R, sz = cz + bA.uz * R;
                 const ex = cx + bB.ux * R, ez = cz + bB.uz * R;
                 const yFillet = RENDER_LAYERS.FILLET;
@@ -4386,7 +4387,7 @@ function renderMap(elements) {
 
     resolvePOIsToFrontingStreets();
     markTrueEinbahnStreets();
-    populateIntersectionLaneArrows();
+    populateIntersectionLaneArrows(crossingNodes);
     populateAutobahnSigns();
 
     (function buildSperrflaechen() {

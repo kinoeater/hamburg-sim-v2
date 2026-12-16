@@ -27,15 +27,22 @@
 
 ### Katmanlar ve yol geometrisi
 
-- `RENDER_LAYERS`: `GROUND = 0.000`, `CYCLEWAY = 0.008`, `FILLET = 0.014`, `ASPHALT = 0.015`, `MARKINGS = 0.025`, `BRIDGE_HEIGHT = 5.0`. Su geometrisi şu anda `waterY = GROUND + 0.002` kotunda; bunu `-0.02` diye varsaymayın. Yatay yol, bisiklet yolu ve işaretleme kotlarını birbirine karıştırmayın.
-- `createCurvedStripGeometries(..., y1, ..., y2 = y1)` şerit genişliği geçişlerini üretir ve başlangıç-bitiş yüksekliklerini interpolasyonla izler. `buildWidthTransitionTapers()` `drivableTypes` içindeki `service` dışı yolları işler; genişlik farkı `0.6 m` altındaysa geçiş oluşturmaz. Kavisli strip örneklemesinde `steps = 12` kullanılır. Geçiş mesafesi normal yolda `26 m`, köprü/eğim geçişinde `32 m`, otoyol değişiminde `45 m`'ye kadar çıkar; kısa kenar varsa kenar uzunluğuyla sınırlandırılır.
+- `LAYER_Y` / `RENDER_LAYERS` merkezi katman tablosu: `GROUND = -0.18`, `LANDUSE = -0.12`, `BIKE_LANE = -0.01`, `JUNCTION_FILL = 0.01`, `ROAD_ASPHALT = 0.025`, `ROAD_MARKINGS = 0.065`, `ROUTE_LINE = 0.10`, `BRIDGE_HEIGHT = 5.0`. `main.js`'teki yeşil zemin düzlemi (`plane.position.y = -0.18`) sıfırın altındadır (`polygonOffsetFactor: 2, polygonOffsetUnits: 2`); asfalt materyaline asla çizgileri yutan `polygonOffset` eklenmez, yalnızca en üstteki `ROAD_MARKINGS` negatif `polygonOffset` (`-1/-1`) kullanır. `PerspectiveCamera` `near = 0.5, far = 2200` korunur.
+- İdealize yol motoru: `idealizeRoadPolyline` kavşaklar (`degree >= 3`) arasındaki `< 4 m` mikro düğümleri ve `< 8°` zig-zagları temizler; tüm asfalt/kavis üçgenleri yukarı bakan normalle (`pushUpwardTri` / `pushUpwardTriSloped`) üretilir ve keskin köşelerde `miter > 1.35 * halfW` durumunda düz `bevel` (pah) uygulanır.
+- `buildJunctionCornerFillets` kavşak köşelerinde `R = clamp(8m .. 15m, max 0.48 * kenarUzunlugu)` ve `11` adımlı kuadratik Bézier dolgusu üretir; kapalı kavşak tabanı (`apron polygon`) kollar arası yeşil boşlukları kapatır.
 - Eğimli yol düğümlerinde yatay köşe kapakları ve kavşak fillet'leri üretilmez (`meta.hasSlope` / yükselti kontrolleri). Köprü rampalarında yüzey ve çizgiler gerçek `y1`/`y2` değerlerini takip etmelidir.
 
 ### Köprü ve rampa sistemi
 
-- `computeNodeElevations()` köprüyü yalnızca `motorway`, `motorway_link`, `trunk`, `trunk_link`, `primary`, `primary_link`, `secondary`, `secondary_link`, `tertiary`, `tertiary_link`, `unclassified`, `residential`, `living_street`, `service` türlerinden motorlu trafiğe açık başka bir yol daha düşük `layer`'da geometrik olarak kesiyorsa yükseltir. Aynı OSM düğümünü paylaşan kesişimler alt geçiş sayılmaz.
-- Gerçek araç yolu üst geçidi `5.0 m` kotuna çıkar; kesişmeyen köprüler düz `0.05 m` kotunda kalır. Köprü korkuluk/geçit geometrileri ayrıca `bridgeBarrierCandidates` üzerinden oluşturulur.
-- Yükseltilmiş köprü kotu, çift yönlü düğüm komşuluğunda `RAMP_LEN = 95.0` ile `t = max(0, 1 - d / RAMP_LEN)` ve `t*t*(3 - 2*t)` smoothstep eğrisiyle yayılır; birden fazla kaynakta en yüksek kot korunur. Mevcut BFS komşuluğu düğüm ID'leriyle kurulur; yayılım döngüsünde ayrıca kenar `layer` filtresi yoktur. Katman davranışını değiştirirken bu ayrımı göz önünde bulundurun.
+- `computeNodeElevations()` köprüyü yalnızca altından/üstünden `motorway`, `motorway_link`, `trunk`, `trunk_link` sınıfı bir araç yolu daha düşük `layer`'da geometrik olarak kesiyorsa `5.0 m` yüksekliğine çıkarır. Aynı OSM düğümünü paylaşan kesişimler alt geçiş sayılmaz.
+- Nehir, kanal, demiryolu ve metro/U-Bahn/S-Bahn üstündeki yollar düz zemin yolu (`elev = 0`) olarak bırakılır; sahte alçak köprü duvarı (`isLowBridge`) üretilmez ve alttan geçen ray/metro/nehir çizilmez. Yükseltilmiş köprülerde levha ve trafik lambaları bağlı oldukları yol segmentinin/düğümünün gerçek `y` yüksekliğine oturtulur.
+- Yükseltilmiş köprü kotu, çift yönlü düğüm komşuluğunda `RAMP_LEN = 95.0` ile `t = max(0, 1 - d / RAMP_LEN)` ve `t*t*(3 - 2*t)` smoothstep eğrisiyle yayılır; birden fazla kaynakta en yüksek kot korunur.
+
+### Hamburg GeoJSON Levhaları & StVO İşaretlemeleri
+
+- `data/regions/*.json` içindeki `d.signs` kayıtları yön/açı etiketi içermez; yönlendirme `computeSignRoadAlignment` / `computeStandardSignRotY` üzerinden yol segmentinden hesaplanır.
+- `Z. 267 (no_entry)` yalnızca gerçekten `oneway=yes` olan yollarda ters girişe (`+T`) bakar (çift yönlü yollarda legal yöne dönük basılmaz); aynı direğe veya `5 m` içinde aynı yöne bakan çelişkili levhalar (`Z. 267` + `Z. 306`, `Z. 306` + `Z. 205/206`) filtrelenir.
+- Kalın beyaz durma çizgisi (`Haltelinie`) yalnızca gerçek trafik ışığı (`isSignalNode`) veya `STOP (Z. 206)` düğümü önünde, kesikli geçit (`Furt`) yalnızca ışıklı kavşak veya gerçek OSM `crossing` önünde çizilir; düz yoldaki `turn:lanes` oklarının önüne sahte durma çizgisi konmaz (oklar durma çizgisinden `4.0 m`, yoksa kavşaktan `5.5 m` geride konumlanır).
 
 ### Binalar, çatılar ve bisiklet yolları
 
@@ -47,6 +54,7 @@
 ## Sürüş Fiziği, Trafik ve StVO Kuralları (`js/main.js` & `js/entities.js`)
 
 - `roadGraph` yönlü `neighbors`/`incoming` kenarlarıyla navigasyon ve sürüş için kullanılır. Oyuncu kenar boyunca `edgeDist` ve `speed` ile ilerler; `pickNextEdge()` dönüş niyetini ve yön vektörü skorlarını değerlendirir. Normal sağ/sol kol eşikleri `rightDot > 0.42` / `< -0.42`, `fwdDot > -0.5`; `_link` sağ bağlantı için `rightDot > 0.15` korunur. Gerçek dönüş adayı yoksa varsayılan devam seçimi sürücü niyetini kendiliğinden tüketmemelidir.
+- Araç dönüşleri ham kavşak merkezine değil şeritten şeride kuadratik Bézier yayıyla yapılır (`startCornerTurn`); `*_link` ayrılma kollarında (`|angle| > 0.15`) gerekirse çıkış zincirinde ilerlenerek ters yöne kırılma (ör. sağa dönüşte sola zıplama) engellenir ve tüm açı geçişleri `shortestAngleDiff` (`[-π, π]`) kullanır. Dönüşsüz kenar geçişlerinde `currentLatOffset` aracın mevcut pozisyonu yeni kenara projekte edilerek yumuşak başlatılır.
 - Otoyol katılım şeridi `motorway_link -> motorway` bağlamında üretilir: `ACCEL_LEN = 240 m`, `ACCEL_TAPER_LEN = 55 m`, `solidMergeLen = 18 m`. Otoyol çıkış yavaşlama şeridi `DECEL_LEN = 160 m`, taper `40 m`'dir. Katılımın son `40 m`'sinde `targetYaw` otoyol yönüne yumuşakça yaklaşır. `onAuxAccelLane` boyunca `Zeichen 295` düz çizgi ihlalini engelleyen kontrolü koruyun.
 - Köprü eğiminde araç `y` ve `rotation.x` değerleri kenarın `y1`/`y2` kotundan hesaplanır. `animate()` içinde eğime bağlı yapay hız çarpanı yoktur; pitch hesabını hız sürtünmesiyle birleştirmeyin. Hız değişimleri hedef hız, dönüş, fren ve etkileşim kurallarıyla yapılır.
 - `entities.js` içindeki NPC trafik havuzu 12 araçlık yapı kullanır; modeller `TRAFFIC_MODELS` listesinden yüklenir. `js/signs.js` tabela, trafik ışığı, yön oku, şerit oku ve yaya geçidi çizimlerini sağlar. `audit.js` sınav oturumu/ihlalleri; `npc_ai.js` yaya/kedi/NPC etkileşimini; `left_turn_scenario.js` kontrollü sola dönüş eğitimini yönetir.
@@ -62,8 +70,8 @@
 
 ## Zorunlu Doğrulama ve Çalışma Disiplini
 
-- Değişikliği ilgili dosya ve işlevlerle sınırlayın; mevcut kullanıcı değişikliklerini geri almayın ve üretilmiş veriyi gereksiz yere yeniden yazmayın.
-- JavaScript sözdizimini şu dosyalar için ayrı ayrı kontrol edin: `node --check js/map.js`, `node --check js/main.js`, `node --check js/entities.js`.
+- Değişikliği ilgili dosya ve işlevlerle sınırlayın (cerrahi değişiklik disiplini: `js/map.js`, `js/main.js` gibi büyük dosyalarda görev dışı sistemlere dokunmayın); mevcut kullanıcı değişikliklerini geri almayın ve üretilmiş veriyi gereksiz yere yeniden yazmayın.
+- Düzenleme sonrası `node --check` (ilgili JS dosyaları için) ve `git diff --stat` / `git diff --check` çalıştırın.
 - Python filtresi değiştiğinde `python3 -m py_compile pbf_filtrele.py` çalıştırın.
 - Her değişiklikte `git diff --check` ile whitespace/patch temizliğini doğrulayın; davranış değişikliği varsa en küçük ilgili testi veya doğrulamayı da çalıştırın.
 - Dokümantasyon değişikliğinde kod doğrulaması gerekmiyorsa gereksiz veri üretimi veya bağımlılık kurulumu yapmayın.
