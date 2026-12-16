@@ -1045,6 +1045,43 @@ function filterOsmElementsByRadius(list, lat, lon, radiusKm) {
     return out;
 }
 
+function filterOsmElementsByCorridor(list, startLat, startLon, destLat, destLon, halfWidthKm = 0.28) {
+    const sLat = Number(startLat), sLon = Number(startLon);
+    const dLat = Number(destLat), dLon = Number(destLon);
+    const cosLat = Math.cos(sLat * Math.PI / 180);
+    const bx = (dLon - sLon) * 111.32 * cosLat;
+    const by = (dLat - sLat) * 111.32;
+    const len2 = bx * bx + by * by;
+    const hw = Number(halfWidthKm) || 0.28;
+    const ptInCorridor = (lat, lon) => {
+        if (haversineKm(sLat, sLon, lat, lon) <= 0.45) return true;
+        if (haversineKm(dLat, dLon, lat, lon) <= 0.45) return true;
+        if (len2 < 1e-9) return false;
+        const px = (lon - sLon) * 111.32 * cosLat;
+        const py = (lat - sLat) * 111.32;
+        const t = Math.max(0, Math.min(1, (px * bx + py * by) / len2));
+        return Math.hypot(px - t * bx, py - t * by) <= hw;
+    };
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+        const el = list[i];
+        if (!el) continue;
+        let hit = false;
+        if (Array.isArray(el.geometry) && el.geometry.length > 0) {
+            const first = el.geometry[0];
+            const mid = el.geometry[Math.floor(el.geometry.length / 2)];
+            const last = el.geometry[el.geometry.length - 1];
+            if (ptInCorridor(first.lat, first.lon) || ptInCorridor(mid.lat, mid.lon) || ptInCorridor(last.lat, last.lon)) {
+                hit = true;
+            }
+        } else if (el.lat !== undefined && el.lon !== undefined) {
+            hit = ptInCorridor(el.lat, el.lon);
+        }
+        if (hit) out.push(el);
+    }
+    return out;
+}
+
 function syncRegionPresetDropdown(lat, lon, radiusKm) {
     const sel = document.getElementById('region-preset');
     const rowEl = document.getElementById('addressInputRow');
@@ -1064,15 +1101,81 @@ function syncRegionPresetDropdown(lat, lon, radiusKm) {
         }
     }
     const rs = document.getElementById('region-radius');
-    if (rs && radiusKm) rs.value = Number(radiusKm).toFixed(1);
+    if (rs) {
+        const validRadii = ['0.5', '1.0', '1.5', '2.0'];
+        let savedRad = null;
+        try { savedRad = sessionStorage.getItem('hamburgSim_activeRadius'); } catch (e) {}
+        if (savedRad && validRadii.includes(savedRad)) {
+            rs.value = savedRad;
+        } else if (radiusKm && validRadii.includes(Number(radiusKm).toFixed(1))) {
+            rs.value = Number(radiusKm).toFixed(1);
+        } else if (!validRadii.includes(rs.value)) {
+            rs.value = '1.0';
+        }
+    }
 }
+
+const PRESET_DESTINATIONS = {
+    tuv_wandsbek: [
+        { id: 'tuv_wandsbek_0', name: 'Wandsbeker Marktstraße', lat: 53.57394, lon: 10.07295, distM: 2680 },
+        { id: 'tuv_wandsbek_1', name: 'Bramfelder Chaussee', lat: 53.60061, lon: 10.06832, distM: 2630 },
+        { id: 'tuv_wandsbek_2', name: 'Straßburger Straße', lat: 53.58249, lon: 10.06861, distM: 2440 },
+        { id: 'tuv_wandsbek_3', name: 'Jenfelder Allee', lat: 53.57169, lon: 10.12509, distM: 2460 },
+        { id: 'tuv_wandsbek_4', name: 'Bargteheider Straße', lat: 53.59858, lon: 10.14206, distM: 2730 }
+    ],
+    wandsbek_edeka: [
+        { id: 'wandsbek_edeka_0', name: 'Bürgerweide', lat: 53.55662, lon: 10.02854, distM: 2450 },
+        { id: 'wandsbek_edeka_1', name: 'Mundsburger Damm', lat: 53.56671, lon: 10.02150, distM: 2460 },
+        { id: 'wandsbek_edeka_2', name: 'Bramfelder Chaussee', lat: 53.59335, lon: 10.05878, distM: 2630 },
+        { id: 'wandsbek_edeka_3', name: 'Rennbahnstraße', lat: 53.55421, lon: 10.08448, distM: 2450 },
+        { id: 'wandsbek_edeka_4', name: 'Ahrensburger Straße', lat: 53.57855, lon: 10.09368, distM: 2530 }
+    ],
+    selgros: [
+        { id: 'selgros_0', name: 'Billstedter Hauptstraße', lat: 53.53340, lon: 10.11523, distM: 2500 },
+        { id: 'selgros_1', name: 'Schiffbeker Weg', lat: 53.55472, lon: 10.11346, distM: 2580 },
+        { id: 'selgros_2', name: 'Möllner Landstraße', lat: 53.53834, lon: 10.11159, distM: 2520 },
+        { id: 'selgros_3', name: 'Glinder Straße', lat: 53.54524, lon: 10.11557, distM: 2170 },
+        { id: 'selgros_4', name: 'Bergedorfer Straße', lat: 53.52239, lon: 10.14637, distM: 2440 }
+    ],
+    altona: [
+        { id: 'altona_0', name: 'Hoheluftchaussee', lat: 53.58079, lon: 9.97338, distM: 2440 },
+        { id: 'altona_1', name: 'Stresemannstraße', lat: 53.55804, lon: 9.96372, distM: 2360 },
+        { id: 'altona_2', name: 'Kieler Straße', lat: 53.59389, lon: 9.92645, distM: 2440 },
+        { id: 'altona_3', name: 'Grindelallee', lat: 53.57157, lon: 9.97837, distM: 2620 },
+        { id: 'altona_4', name: 'Bahrenfelder Marktplatz', lat: 53.56493, lon: 9.90114, distM: 2650 }
+    ],
+    bergedorf_tuv: [
+        { id: 'bergedorf_tuv_0', name: 'Bergedorfer Straße', lat: 53.50719, lon: 10.18137, distM: 2450 },
+        { id: 'bergedorf_tuv_1', name: 'Wentorfer Straße', lat: 53.48851, lon: 10.23530, distM: 2180 },
+        { id: 'bergedorf_tuv_2', name: 'Holtenklinker Straße', lat: 53.47842, lon: 10.23652, distM: 2550 },
+        { id: 'bergedorf_tuv_3', name: 'Reinbeker Redder', lat: 53.51209, lon: 10.19719, distM: 2580 },
+        { id: 'bergedorf_tuv_4', name: 'Nettelnburger Landweg', lat: 53.47322, lon: 10.17639, distM: 2460 }
+    ],
+    billstedt: [
+        { id: 'billstedt_0', name: 'Rennbahnstraße', lat: 53.55959, lon: 10.08101, distM: 2670 },
+        { id: 'billstedt_1', name: 'Eiffestraße', lat: 53.55016, lon: 10.06664, distM: 2690 },
+        { id: 'billstedt_2', name: 'Horner Landstraße', lat: 53.55186, lon: 10.07357, distM: 2390 },
+        { id: 'billstedt_3', name: 'Glinder Straße', lat: 53.54656, lon: 10.14018, distM: 2560 },
+        { id: 'billstedt_4', name: 'Bergedorfer Straße', lat: 53.52734, lon: 10.13369, distM: 2430 }
+    ],
+    hamburg_mitte: [
+        { id: 'hamburg_mitte_0', name: 'An der Alster', lat: 53.56228, lon: 10.01504, distM: 2450 },
+        { id: 'hamburg_mitte_1', name: 'Willy-Brandt-Straße', lat: 53.54748, lon: 10.00220, distM: 2440 },
+        { id: 'hamburg_mitte_2', name: 'Wandsbeker Chaussee', lat: 53.56723, lon: 10.04456, distM: 2450 },
+        { id: 'hamburg_mitte_3', name: 'Sievekingsallee', lat: 53.55952, lon: 10.06722, distM: 2440 },
+        { id: 'hamburg_mitte_4', name: 'Kennedybrücke', lat: 53.55714, lon: 10.00202, distM: 2760 }
+    ]
+};
 
 function applyRegionPreset(val) {
     const rowEl = document.getElementById('addressInputRow');
     const addrEl = document.getElementById('addressInput');
+    const radEl = document.getElementById('region-radius');
+    if (radEl && !['0.5', '1.0', '1.5', '2.0'].includes(radEl.value)) radEl.value = '1.0';
     if (val === 'custom_address') {
         if (rowEl) rowEl.style.display = 'flex';
         if (addrEl) setTimeout(() => addrEl.focus(), 0);
+        if (typeof window.populateNavStreets === 'function') window.populateNavStreets();
         return;
     }
     if (val === 'custom') return;
@@ -1083,6 +1186,7 @@ function applyRegionPreset(val) {
     const [lat, lon] = val.split(',').map(s => s.trim());
     document.getElementById('coord-lat').value = lat;
     document.getElementById('coord-lon').value = lon;
+    if (typeof window.populateNavStreets === 'function') window.populateNavStreets();
 }
 
 document.getElementById('coord-lat').addEventListener('paste', (e) => {
@@ -2216,15 +2320,28 @@ if (shouldSkipLobby) {
                 }
             }
         }
-        if (savedRad) {
-            const radEl = document.getElementById('region-radius');
-            if (radEl) radEl.value = savedRad;
+        const radEl = document.getElementById('region-radius');
+        if (radEl) {
+            radEl.value = (savedRad && ['0.5', '1.0', '1.5', '2.0'].includes(savedRad)) ? savedRad : '1.0';
         }
     } catch (e) {}
     closeGameMenu();
     if (window.updateLobbyFlowUI) window.updateLobbyFlowUI();
     fetchOSMData().then(() => fetchHamburgSigns()).finally(() => {
         hideLoading();
+        try { sessionStorage.removeItem('hamburgSim_pendingNavCorridor'); } catch (e) {}
+        if (typeof window.populateNavStreets === 'function') window.populateNavStreets();
+        try {
+            const pendingNav = sessionStorage.getItem('hamburgSim_pendingNavDest');
+            if (pendingNav) {
+                sessionStorage.removeItem('hamburgSim_pendingNavDest');
+                const navSel = document.getElementById('nav-dest-select');
+                if (navSel && [...navSel.options].some(o => o.value === pendingNav)) {
+                    navSel.value = pendingNav;
+                    window.startNavToSelectedStreet();
+                }
+            }
+        } catch (e) {}
     });
 } else {
     hideLoading();
@@ -4862,12 +4979,11 @@ function hideDestAddressSuggestions() {
 window.populateNavStreets = function populateNavStreets() {
     const sel = document.getElementById('nav-dest-select');
     if (!sel) return;
-    const prevVal = sel.value;
     sel.innerHTML = '';
 
     const firstOpt = document.createElement('option');
     firstOpt.value = '';
-    firstOpt.textContent = '🏁 Varış Noktası Seç (≤ 2 km)...';
+    firstOpt.textContent = '🏁 Varış Noktası Seç (2–3 km)...';
     sel.appendChild(firstOpt);
 
     const customOpt = document.createElement('option');
@@ -4875,121 +4991,85 @@ window.populateNavStreets = function populateNavStreets() {
     customOpt.textContent = '🔍 Özel Varış Adresi Gir...';
     sel.appendChild(customOpt);
 
+    window.dynamicNavDestinations = [];
+    const presetSel = document.getElementById('region-preset');
+    const presetVal = presetSel ? presetSel.value : '';
+    const latVal = document.getElementById('coord-lat')?.value;
+    const lonVal = document.getElementById('coord-lon')?.value;
+    const presetKey = (presetVal !== 'custom_address') ? findPresetRegionKey(presetVal, latVal, lonVal) : null;
+
+    if (presetKey && PRESET_DESTINATIONS[presetKey]) {
+        PRESET_DESTINATIONS[presetKey].forEach((d) => {
+            const distLabel = d.distM >= 1000 ? `${(d.distM / 1000).toFixed(1)} km` : `${d.distM} m`;
+            const opt = document.createElement('option');
+            opt.value = d.id;
+            opt.textContent = `🏁 ${d.name} (~${distLabel})`;
+            sel.appendChild(opt);
+            window.dynamicNavDestinations.push({
+                id: d.id,
+                title: d.name,
+                desc: `Bölge hedefi (~${distLabel})`,
+                lat: d.lat,
+                lon: d.lon,
+                matchStreets: [d.name]
+            });
+        });
+        return;
+    }
+
+    // Özel Konum Gir modunda en yakın en fazla 5 bilindik caddeyi listele
     const originX = (typeof car !== 'undefined' && car) ? car.position.x : 0;
     const originZ = (typeof car !== 'undefined' && car) ? car.position.z : 0;
     const hasGraph = typeof roadGraph !== 'undefined' && roadGraph.size > 0;
-    const dynamicList = [];
+    if (!hasGraph) return;
 
-    if (hasGraph) {
-        const streetBest = new Map();
-        roadGraph.forEach(fromNode => {
-            (fromNode.neighbors || []).forEach(edge => {
-                if (!edge || !edge.name) return;
-                if (!['primary', 'secondary', 'tertiary', 'unclassified', 'residential'].includes(edge.highway)) return;
-                const toNode = roadGraph.get(edge.to);
-                if (!toNode) return;
-                const mx = (fromNode.x + toNode.x) * 0.5;
-                const mz = (fromNode.z + toNode.z) * 0.5;
-                const dM = Math.hypot(mx - originX, mz - originZ);
-                if (dM < 250 || dM > 2000) return;
-                const key = String(edge.name ?? '').trim().toLowerCase();
-                if (!key) return;
-                const isMajor = ['primary', 'secondary', 'tertiary'].includes(edge.highway);
-                const prev = streetBest.get(key);
-                if (!prev || (isMajor && !prev.isMajor) || (isMajor === prev.isMajor && dM < prev.distM)) {
-                    streetBest.set(key, {
-                        name: edge.name.trim(),
-                        highway: edge.highway,
-                        isMajor,
-                        distM: dM,
-                        x: mx,
-                        z: mz
-                    });
-                }
-            });
-        });
-
-        // Sabit sınav hedeflerinden yalnızca <= 2.0 km içindekileri ekle
-        EXAM_DESTINATIONS.forEach(dest => {
-            let minD = Infinity;
-            const sLow = String(dest.matchStreets && dest.matchStreets[0] ? dest.matchStreets[0] : '').toLowerCase();
-            if (sLow) {
-                roadGraph.forEach(nd => {
-                    (nd.neighbors || []).forEach(e => {
-                        if (e && e.name && String(e.name ?? '').toLowerCase().includes(sLow)) {
-                            const d = Math.hypot(nd.x - originX, nd.z - originZ);
-                            if (d < minD) minD = d;
-                        }
-                    });
-                });
-            }
-            if (minD <= 2000) {
-                dynamicList.push({
-                    id: dest.id,
-                    title: `${dest.title} (~${Math.round(minD)} m)`,
-                    desc: dest.desc,
-                    matchStreets: dest.matchStreets,
-                    isIntersection: dest.isIntersection,
-                    distM: minD,
-                    isPreset: true
+    const streetBest = new Map();
+    roadGraph.forEach(fromNode => {
+        (fromNode.neighbors || []).forEach(edge => {
+            if (!edge || !edge.name) return;
+            if (!['primary', 'secondary', 'tertiary', 'unclassified', 'residential'].includes(edge.highway)) return;
+            const toNode = roadGraph.get(edge.to);
+            if (!toNode) return;
+            const mx = (fromNode.x + toNode.x) * 0.5;
+            const mz = (fromNode.z + toNode.z) * 0.5;
+            const dM = Math.hypot(mx - originX, mz - originZ);
+            if (dM < 250 || dM > 1400) return;
+            const key = String(edge.name ?? '').trim().toLowerCase();
+            if (!key) return;
+            const isMajor = ['primary', 'secondary', 'tertiary'].includes(edge.highway);
+            const prev = streetBest.get(key);
+            if (!prev || (isMajor && !prev.isMajor) || (isMajor === prev.isMajor && dM < prev.distM)) {
+                streetBest.set(key, {
+                    name: edge.name.trim(),
+                    highway: edge.highway,
+                    isMajor,
+                    distM: dM,
+                    x: mx,
+                    z: mz
                 });
             }
         });
+    });
 
-        if (Array.isArray(window.navLandmarks)) {
-            const seenLm = new Set();
-            window.navLandmarks
-                .map(lm => ({ lm, dM: Math.hypot(lm.x - originX, lm.z - originZ) }))
-                .filter(x => x.dM >= 250 && x.dM <= 2000 && x.lm && x.lm.name)
-                .sort((a, b) => a.dM - b.dM)
-                .forEach((x, idx) => {
-                    const k = String(x.lm.name ?? '').trim().toLowerCase();
-                    if (seenLm.has(k) || dynamicList.length >= 25) return;
-                    seenLm.add(k);
-                    dynamicList.push({
-                        id: `dyn_poi_${idx}`,
-                        title: `${x.lm.icon || '📍'} ${x.lm.name} (~${Math.round(x.dM)} m)`,
-                        desc: 'Yakın Önemli Nokta (≤ 2 km)',
-                        targetX: x.lm.x,
-                        targetZ: x.lm.z,
-                        distM: x.dM
-                    });
-                });
-        }
+    const topFive = [...streetBest.values()]
+        .sort((a, b) => (a.isMajor === b.isMajor ? a.distM - b.distM : (a.isMajor ? -1 : 1)))
+        .slice(0, 5);
 
-        [...streetBest.values()]
-            .sort((a, b) => (a.isMajor === b.isMajor ? a.distM - b.distM : (a.isMajor ? -1 : 1)))
-            .slice(0, 18)
-            .forEach((st, idx) => {
-                dynamicList.push({
-                    id: `dyn_st_${idx}`,
-                    title: `🛣️ ${st.name} (~${Math.round(st.distM)} m)`,
-                    desc: `Yakın Cadde (${st.highway})`,
-                    matchStreets: [st.name],
-                    targetX: st.x,
-                    targetZ: st.z,
-                    distM: st.distM
-                });
-            });
-    }
-
-    window.dynamicNavDestinations = dynamicList.filter(d => !d.isPreset);
-
-    if (dynamicList.length > 0) {
-        const grp = document.createElement('optgroup');
-        grp.label = '⭐ Önerilen Yakın Varış Noktaları (≤ 2 km)';
-        dynamicList.sort((a, b) => a.distM - b.distM).forEach(dest => {
-            const opt = document.createElement('option');
-            opt.value = dest.id;
-            opt.textContent = dest.title;
-            grp.appendChild(opt);
+    topFive.forEach((s, idx) => {
+        const id = `dyn_top_${idx}`;
+        const opt = document.createElement('option');
+        opt.value = id;
+        opt.textContent = `🏁 ${s.name} (~${Math.round(s.distM)} m)`;
+        sel.appendChild(opt);
+        window.dynamicNavDestinations.push({
+            id,
+            title: s.name,
+            desc: `Yakın hedef (~${Math.round(s.distM)} m)`,
+            targetX: s.x,
+            targetZ: s.z,
+            matchStreets: [s.name]
         });
-        sel.appendChild(grp);
-    }
-
-    if (prevVal && (prevVal === 'custom_dest' || dynamicList.some(d => d.id === prevVal))) {
-        sel.value = prevVal;
-    }
+    });
 };
 window.populateNavStreets();
 
@@ -5307,8 +5387,8 @@ async function resolveAndStartCustomDest(queryText, chosenItem = null) {
 
     const startLL = getStartLatLon();
     const distKm = haversineKm(startLL.lat, startLL.lon, destLat, destLon);
-    if (distKm > 2.0) {
-        const msg = `⚠️ Seçilen yer başlangıç noktasına ${distKm.toFixed(1)} km uzakta. Lütfen en fazla 2 km çapında daha yakın bir yer seçin.`;
+    if (distKm > 3.2) {
+        const msg = `⚠️ Seçilen yer başlangıç noktasına ${distKm.toFixed(1)} km uzakta. Lütfen en fazla 3.2 km çapında daha yakın bir yer seçin.`;
         if (infoEl) infoEl.innerText = msg;
         showWarning(msg);
         return false;
@@ -5340,7 +5420,7 @@ async function resolveAndStartCustomDest(queryText, chosenItem = null) {
     });
 })();
 
-window.startNavToSelectedStreet = function startNavToSelectedStreet() {
+window.startNavToSelectedStreet = async function startNavToSelectedStreet() {
     const sel = document.getElementById('nav-dest-select');
     const val = sel ? sel.value : '';
     if (!val) {
@@ -5355,9 +5435,39 @@ window.startNavToSelectedStreet = function startNavToSelectedStreet() {
         } else {
             resolveAndStartCustomDest(q);
         }
+        closeGameMenu();
         return;
     }
-    window.selectExamDestination(val);
+
+    const presetSel = document.getElementById('region-preset');
+    const presetVal = presetSel ? presetSel.value : '';
+    const latVal = document.getElementById('coord-lat')?.value;
+    const lonVal = document.getElementById('coord-lon')?.value;
+    const targetPresetKey = (presetVal !== 'custom_address') ? findPresetRegionKey(presetVal, latVal, lonVal) : null;
+    let activeKey = null;
+    try { activeKey = sessionStorage.getItem('hamburgSim_activeRegionKey'); } catch (e) {}
+
+    if (targetPresetKey && (typeof roadGraph === 'undefined' || roadGraph.size === 0 || activeKey !== targetPresetKey || (window.ExamArena && window.ExamArena.active))) {
+        try {
+            sessionStorage.setItem('hamburgSim_pendingNavDest', val);
+            const destObj = (window.dynamicNavDestinations || []).find(d => d.id === val) || (PRESET_DESTINATIONS[targetPresetKey] || []).find(d => d.id === val);
+            if (destObj && Number.isFinite(destObj.lat) && Number.isFinite(destObj.lon)) {
+                sessionStorage.setItem('hamburgSim_pendingNavCorridor', JSON.stringify({ lat: destObj.lat, lon: destObj.lon }));
+            }
+        } catch (e) {}
+        await loadRegionFromServer();
+        return;
+    }
+
+    const found = (window.dynamicNavDestinations || []).find(d => d.id === val);
+    if (found && found.lat !== undefined && found.lon !== undefined && typeof latLonToXZ === 'function') {
+        const xz = latLonToXZ(found.lat, found.lon);
+        found.targetX = xz.x;
+        found.targetZ = xz.z;
+    }
+    if (window.selectExamDestination(val, found || null)) {
+        closeGameMenu();
+    }
 };
 
 animate();

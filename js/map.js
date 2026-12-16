@@ -4955,7 +4955,14 @@ async function fetchOSMData() {
                 }
             }
             let elems = Array.isArray(data) ? data : (data.elements || []);
-            if (activeRegionKey && activeRadius < 1.1 && typeof filterOsmElementsByRadius === 'function') {
+            let pendingDestCoords = null;
+            try {
+                const rawCorridor = sessionStorage.getItem('hamburgSim_pendingNavCorridor');
+                if (rawCorridor) pendingDestCoords = JSON.parse(rawCorridor);
+            } catch (e) {}
+            if (activeRegionKey && pendingDestCoords && Number.isFinite(pendingDestCoords.lat) && Number.isFinite(pendingDestCoords.lon) && typeof filterOsmElementsByCorridor === 'function') {
+                elems = filterOsmElementsByCorridor(elems, centerLat, centerLon, pendingDestCoords.lat, pendingDestCoords.lon, 0.28);
+            } else if (activeRegionKey && activeRadius <= 2.05 && typeof filterOsmElementsByRadius === 'function') {
                 elems = filterOsmElementsByRadius(elems, centerLat, centerLon, activeRadius);
             }
             if (elems.length > 0) {

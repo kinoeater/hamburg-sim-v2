@@ -514,25 +514,26 @@
                     <div id="addressSuggestions" style="display:none; flex-direction:column; gap:2px; margin-bottom:6px; max-height:130px; overflow-y:auto; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.45); border-radius:6px; padding:4px;"></div>
                     <div class="mode-row" style="margin-top:4px;">
                         <span style="font-size:12px; color:#cbd5e1;">Yarıçap:</span>
-                        <select id="region-radius" style="width:82px;" onchange="this.blur();">
-                            <option value="0.6">0.6 km</option>
+                        <select id="region-radius" style="width:92px; padding:5px 8px; border-radius:6px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.25); font-size:12px;" onchange="this.blur();">
+                            <option value="0.5">0.5 km</option>
                             <option value="1.0" selected>1.0 km</option>
+                            <option value="1.5">1.5 km</option>
                             <option value="2.0">2.0 km</option>
-                            <option value="3.0">3.0 km</option>
-                            <option value="5.0">5.0 km</option>
                         </select>
                     </div>
                     <input id="coord-lat" type="text" value="53.589691" placeholder="Lat" style="display:none;">
                     <input id="coord-lon" type="text" value="10.103539" placeholder="Lon" style="display:none;">
                 </div>
+                <div id="region-error-msg" style="display:none; margin-top:6px; padding:7px 10px; border-radius:8px; background:rgba(220,38,38,0.22); border:1px solid #ef4444; color:#fecaca; font-size:12px; font-weight:700;"></div>
+                <button id="btn-load-region" class="lobby-cta-btn" onclick="loadRegionFromServer(); this.blur();">🌍 Haritayı Yükle ve Başla</button>
                 <div id="nav-box" style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.15);">
                     <div style="font-size:12px; font-weight:bold; margin-bottom:5px; color:#38bdf8;">🧭 Rota Öğrenme (İsteğe Bağlı Varış Noktası)</div>
                     <select id="nav-dest-select" onchange="onNavDestSelectChange(this.value); this.blur();" style="width:100%; padding:5px; border-radius:5px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.2); font-size:12px; margin-bottom:5px;">
-                        <option value="">🏁 Varış Noktası Seç (≤ 2 km)...</option>
+                        <option value="">🏁 Varış Noktası Seç (2–3 km)...</option>
                         <option value="custom_dest">🔍 Özel Varış Adresi Gir...</option>
                     </select>
                     <div id="destAddressRow" style="display:none; margin-bottom:5px;">
-                        <input type="text" id="destAddressInput" placeholder="Varış adresi gir (en fazla 2 km)" style="width:100%; box-sizing:border-box; padding:5px 8px; border-radius:6px; border:1px solid rgba(255,255,255,0.22); background:#1e293b; color:#fff; font-size:12px;">
+                        <input type="text" id="destAddressInput" placeholder="Varış adresi gir (2–3 km)" style="width:100%; box-sizing:border-box; padding:5px 8px; border-radius:6px; border:1px solid rgba(255,255,255,0.22); background:#1e293b; color:#fff; font-size:12px;">
                     </div>
                     <div id="destAddressSuggestions" style="display:none; flex-direction:column; gap:2px; margin-bottom:5px; max-height:110px; overflow-y:auto; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.45); border-radius:6px; padding:4px;"></div>
                     <div style="display:flex; gap:5px; margin-bottom:6px;">
@@ -540,8 +541,6 @@
                         <button type="button" onclick="clearNavigation(); this.blur();" style="padding:5px 8px; border-radius:5px; background:#475569; color:#fff; border:none; font-size:12px; cursor:pointer;">İptal</button>
                     </div>
                 </div>
-                <div id="region-error-msg" style="display:none; margin-top:6px; padding:7px 10px; border-radius:8px; background:rgba(220,38,38,0.22); border:1px solid #ef4444; color:#fecaca; font-size:12px; font-weight:700;"></div>
-                <button id="btn-load-region" class="lobby-cta-btn" onclick="loadRegionFromServer(); this.blur();">🌍 Haritayı Yükle ve Başla</button>
             </div>
 
             <div id="car-radio-box" style="margin-top:2px;">
