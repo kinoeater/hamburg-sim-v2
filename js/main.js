@@ -2110,6 +2110,18 @@ renderer.domElement.addEventListener('pointerup', e => {
         }
     };
 
+    const _hudResetBtn = document.getElementById('hud-reset-btn');
+    if (_hudResetBtn) {
+        _hudResetBtn.addEventListener('click', () => {
+            if (window.SupermanMode && window.SupermanMode.active && typeof window.resetSimulationFromSuperman === 'function') {
+                window.resetSimulationFromSuperman();
+            } else if (typeof resetCar === 'function') {
+                resetCar();
+            }
+            _hudResetBtn.blur();
+        });
+    }
+
 let _supermanStreetTimer = 0;
 const _supermanNpcProxy = { position: { x: 0, y: 0, z: 0 } };
 
