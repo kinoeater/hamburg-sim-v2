@@ -2196,6 +2196,28 @@ function getBrandLabelMat(text, maxWallLen = 14) {
 const _brandTotemSideMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
 const _brandTotemPoleGeo = new THREE.BoxGeometry(0.32, 4.0, 0.22);
 
+let mapSceneGroup = null;
+function getMapSceneGroup() {
+    if (!mapSceneGroup && typeof scene !== 'undefined' && scene) {
+        mapSceneGroup = new THREE.Group();
+        mapSceneGroup.name = 'mapSceneGroup';
+        scene.add(mapSceneGroup);
+    }
+    return mapSceneGroup || scene;
+}
+function clearMapSceneGroup() {
+    if (!mapSceneGroup) return;
+    while (mapSceneGroup.children.length > 0) {
+        const ch = mapSceneGroup.children[0];
+        mapSceneGroup.remove(ch);
+        if (ch && typeof ch.traverse === 'function') {
+            ch.traverse(obj => {
+                if (obj.geometry && typeof obj.geometry.dispose === 'function') obj.geometry.dispose();
+            });
+        }
+    }
+}
+
 function createBrandLabel(text, x, y, z, rotY = 0, maxWallLen = 14) {
     const faceMat = getBrandLabelMat(text, maxWallLen);
     const maxW = Math.max(0.5, maxWallLen * 0.85);
@@ -2217,7 +2239,7 @@ function createBrandLabel(text, x, y, z, rotY = 0, maxWallLen = 14) {
     pole.position.y = 2.0;
 
     grp.add(pole, box);
-    scene.add(grp);
+    getMapSceneGroup().add(grp);
     return grp;
 }
 
@@ -2228,6 +2250,7 @@ function renderMap(elements) {
         centerLon = elements.center.lon;
     }
     elements = Array.isArray(elements) ? elements : (Array.isArray(elements?.elements) ? elements.elements : []);
+    clearMapSceneGroup();
     buildingGrid.clear();
     clearPoiSprites();
     window.mapElementPoiObjects = window.mapElementPoiObjects || [];
@@ -4342,21 +4365,24 @@ function renderMap(elements) {
     buildJunctionCornerFillets();
 
     if (useBuildingDetail) {
+        const mapTarget = getMapSceneGroup();
         ['brick_res', 'plaster_res', 'retail', 'office'].forEach(kind => {
             const mw = mergeBufferGeometries(detailWallBuckets[kind]);
-            if (mw) scene.add(new THREE.Mesh(mw, window.BuildingDetail.getFacadeMaterial(kind)));
+            if (mw) mapTarget.add(new THREE.Mesh(mw, window.BuildingDetail.getFacadeMaterial(kind)));
             const mr = mergeBufferGeometries(detailRoofBuckets[kind]);
-            if (mr) scene.add(new THREE.Mesh(mr, window.BuildingDetail.getRoofMaterial(kind)));
+            if (mr) mapTarget.add(new THREE.Mesh(mr, window.BuildingDetail.getRoofMaterial(kind)));
         });
-        window.BuildingDetail.buildRoofDetails(scene, roofEntries);
+        window.BuildingDetail.buildRoofDetails(mapTarget, roofEntries);
     } else {
+        const mapTarget = getMapSceneGroup();
         for (let p = 0; p < hamburgPalettes.length; p++) {
-            const mw = mergeBufferGeometries(wallBuckets[p]); if (mw) scene.add(new THREE.Mesh(mw, hamburgPalettes[p].wallMat));
-            const mr = mergeBufferGeometries(roofBuckets[p]); if (mr) scene.add(new THREE.Mesh(mr, hamburgPalettes[p].roofMat));
+            const mw = mergeBufferGeometries(wallBuckets[p]); if (mw) mapTarget.add(new THREE.Mesh(mw, hamburgPalettes[p].wallMat));
+            const mr = mergeBufferGeometries(roofBuckets[p]); if (mr) mapTarget.add(new THREE.Mesh(mr, hamburgPalettes[p].roofMat));
         }
-        const mMall = mergeBufferGeometries(mallWallGeos); if (mMall) scene.add(new THREE.Mesh(mMall, new THREE.MeshLambertMaterial({ color: 0xcbd5e1 })));
-        const mSchool = mergeBufferGeometries(schoolWallGeos); if (mSchool) scene.add(new THREE.Mesh(mSchool, new THREE.MeshLambertMaterial({ color: 0xfef3c7 })));
+        const mMall = mergeBufferGeometries(mallWallGeos); if (mMall) mapTarget.add(new THREE.Mesh(mMall, new THREE.MeshLambertMaterial({ color: 0xcbd5e1 })));
+        const mSchool = mergeBufferGeometries(schoolWallGeos); if (mSchool) mapTarget.add(new THREE.Mesh(mSchool, new THREE.MeshLambertMaterial({ color: 0xfef3c7 })));
     }
+    const mapTarget = getMapSceneGroup();
     const mWater = mergeBufferGeometries(waterGeos);
     if (mWater) {
         const waterMesh = new THREE.Mesh(mWater, new THREE.MeshLambertMaterial({
@@ -4368,31 +4394,31 @@ function renderMap(elements) {
             depthWrite: false
         }));
         waterMesh.renderOrder = 1;
-        scene.add(waterMesh);
+        mapTarget.add(waterMesh);
     }
     const mAsph = mergeBufferGeometries(roadBuckets.asphalt);
     if (mAsph) {
         const asphMesh = new THREE.Mesh(mAsph, asphaltMat);
         asphMesh.renderOrder = 2;
-        scene.add(asphMesh);
+        mapTarget.add(asphMesh);
     }
     const mWalk = mergeBufferGeometries(roadBuckets.walkway);
     if (mWalk) {
         const walkMesh = new THREE.Mesh(mWalk, walkwayMat);
         walkMesh.renderOrder = 0;
-        scene.add(walkMesh);
+        mapTarget.add(walkMesh);
     }
     const mCyc = mergeBufferGeometries(roadBuckets.cycleway);
     if (mCyc) {
         const cycMesh = new THREE.Mesh(mCyc, cyclewayMat);
         cycMesh.renderOrder = 1;
-        scene.add(cycMesh);
+        mapTarget.add(cycMesh);
     }
     const mMark = mergeBufferGeometries(roadMarkingGeos);
     if (mMark) {
         const markMesh = new THREE.Mesh(mMark, laneLineMat);
         markMesh.renderOrder = 3;
-        scene.add(markMesh);
+        mapTarget.add(markMesh);
     }
     const mFurt = mergeBufferGeometries(radfahrerfurtGeos);
     if (mFurt) {
@@ -4406,11 +4432,11 @@ function renderMap(elements) {
         });
         radfahrerfurtMesh = new THREE.Mesh(mFurt, furtMat);
         radfahrerfurtMesh.renderOrder = 3;
-        scene.add(radfahrerfurtMesh);
+        mapTarget.add(radfahrerfurtMesh);
     }
 
     const mBridge = mergeBufferGeometries(bridgeConcreteGeos);
-    if (mBridge) scene.add(new THREE.Mesh(mBridge, new THREE.MeshLambertMaterial({ color: 0x64748b, side: THREE.DoubleSide })));
+    if (mBridge) mapTarget.add(new THREE.Mesh(mBridge, new THREE.MeshLambertMaterial({ color: 0x64748b, side: THREE.DoubleSide })));
 
     resolvePOIsToFrontingStreets();
     markTrueEinbahnStreets();
@@ -5247,8 +5273,10 @@ async function fetchOSMData() {
                 renderMap(elems);
                 if (window.preferredSpawnCoords && window.preferredSpawnCoords.isCustomAddress && window.preferredSpawnCoords.label) {
                     setReadyInfo(`📍 ${window.preferredSpawnCoords.label}`);
+                    if (typeof window.showStartLocationToast === 'function') window.showStartLocationToast(window.preferredSpawnCoords.label);
                 } else {
                     setReadyInfo(activeRegionKey ? `Bölge: ${activeRegionKey}` : (regionId ? `Bölge: ${regionId}` : "Lokal: hamburg_osm.json"));
+                    if (typeof window.showStartLocationToast === 'function') window.showStartLocationToast();
                 }
                 return;
             }
@@ -5461,7 +5489,7 @@ async function fetchHamburgSigns() {
                 }
                 const plate = createOrientedSignPlate(signType, signVal, azimut, overrideRotY);
                 plate.position.set(pos.x, roadY + 3.18 + stackIdx * 1.62, pos.z);
-                scene.add(plate);
+                getMapSceneGroup().add(plate);
 
                 if (stackIdx === 0 && (signType === 'zone' || isEinbahnType(signType)) && count % 12 === 2) {
                     placeSittingCat(pos.x, roadY + (isEinbahnType(signType) ? 3.72 : 3.96), pos.z, azimut !== null ? -(azimut * Math.PI / 180) : 0, count);
@@ -5473,7 +5501,7 @@ async function fetchHamburgSigns() {
                 const poleInst = new THREE.InstancedMesh(signPoleGeo, signPoleMat, poleMatrices.length);
                 const dummy = new THREE.Object3D();
                 poleMatrices.forEach((pm, i) => { dummy.position.set(pm.x, pm.y, pm.z); dummy.updateMatrix(); poleInst.setMatrixAt(i, dummy.matrix); });
-                scene.add(poleInst);
+                getMapSceneGroup().add(poleInst);
             }
             if (count > 0) showWarning(`✅ ${count} resmi Hamburg tabelası yüklendi`);
         }

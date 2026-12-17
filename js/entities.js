@@ -742,19 +742,17 @@ function createTransitStationSign(x, z, kind = 'U', stationName = '') {
     }
 }
 
-// --- ÇEVRESEL NPC TRAFİK HAVUZU (T1.glb - T6.glb + RECHTS VOR LINKS) ---
+// --- ÇEVRESEL NPC TRAFİK HAVUZU (T1/T3/T4/T6.glb + RECHTS VOR LINKS) ---
 const trafficCars = [];
 const loadedTrafficTemplates = [];
 const TRAFFIC_POOL_COUNT = 12;
 const TRAFFIC_MODELS = [
     './models/traffic/T1.glb',
-    './models/traffic/T2.glb',
     './models/traffic/T3.glb',
     './models/traffic/T4.glb',
-    './models/traffic/T5.glb',
     './models/traffic/T6.glb'
 ];
-const TRAFFIC_YAW_OFFSETS = [0, Math.PI, 0, Math.PI, Math.PI, 0];
+const TRAFFIC_YAW_OFFSETS = [0, 0, Math.PI, 0];
 
 function createFallbackTrafficMesh(colorHex = 0x64748b) {
     const g = new THREE.Group();

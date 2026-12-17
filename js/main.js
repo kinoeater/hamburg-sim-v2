@@ -765,10 +765,71 @@ function resetCar() {
         camera.position.copy(car.position).add(camOff);
     }
     if (isFreeTrafficEnabled() && typeof trafficCars !== 'undefined') trafficCars.forEach((tc, idx) => respawnTrafficNearCar(tc, 30 + (idx % 5) * 14, 100));
+    if (typeof window.showStartLocationToast === 'function') window.showStartLocationToast();
 }
+
+function cleanStartLocationLabel(raw) {
+    return String(raw || '')
+        .replace(/^[^\w\p{L}]+/u, '')
+        .replace(/,\s*(Deutschland|Germany|Hamburg)\b/gi, '')
+        .replace(/,\s*\d{5}\b/g, '')
+        .replace(/\s*\(Çıkış\)\s*$/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+window.showStartLocationToast = function showStartLocationToast(explicitLabel) {
+    const toast = document.getElementById('start-location-toast');
+    if (!toast) return;
+    if (window.ExamArena && window.ExamArena.active) {
+        toast.classList.remove('is-visible');
+        return;
+    }
+
+    let label = cleanStartLocationLabel(explicitLabel);
+    if (!label && window.preferredSpawnCoords && window.preferredSpawnCoords.isCustomAddress && window.preferredSpawnCoords.label) {
+        label = cleanStartLocationLabel(window.preferredSpawnCoords.label);
+    }
+    if (!label) {
+        try {
+            const rawCustom = sessionStorage.getItem('hamburg_sim_custom_address');
+            if (rawCustom) {
+                const parsed = JSON.parse(rawCustom);
+                if (parsed && parsed.label) label = cleanStartLocationLabel(parsed.label);
+            }
+        } catch (e) {}
+    }
+    if (!label) {
+        const activeRegionBtn = document.querySelector('#region-btn-grid .region-grid-btn.active');
+        const activeCoords = activeRegionBtn ? activeRegionBtn.getAttribute('data-coords') : '';
+        if (activeRegionBtn && activeCoords !== 'custom_address') {
+            label = cleanStartLocationLabel(activeRegionBtn.textContent);
+        }
+    }
+    if (!label) {
+        const presetEl = document.getElementById('region-preset');
+        if (presetEl && presetEl.value && presetEl.value !== 'custom_address' && presetEl.value !== 'custom') {
+            const opt = presetEl.options[presetEl.selectedIndex];
+            if (opt) label = cleanStartLocationLabel(opt.textContent);
+        }
+    }
+    if (!label && typeof centerLat === 'number' && typeof centerLon === 'number') {
+        label = `${centerLat.toFixed(4)}, ${centerLon.toFixed(4)}`;
+    }
+    if (!label) return;
+
+    if (window._startLocationToastTimer) clearTimeout(window._startLocationToastTimer);
+    toast.textContent = `📍 Başlangıç: ${label}`;
+    toast.classList.add('is-visible');
+    window._startLocationToastTimer = setTimeout(() => {
+        toast.classList.remove('is-visible');
+    }, 7000);
+};
 
 // 3. Bölge Seçimi, Adres Arama (Nominatim) & Yükleme Kilidi
 let isRegionLoading = false;
+let activeMapLoadGen = 0;
+let activeMapLoadAbort = null;
 let selectedAddressCoords = null;
 
 const OVERPASS_MIRRORS = [
@@ -780,6 +841,17 @@ const OVERPASS_MIRRORS = [
 async function safeFetchJson(url, options = {}, timeoutMs = 20000) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    const extSignal = options && options.signal;
+    const onExtAbort = () => { if (controller) controller.abort(); };
+    if (extSignal) {
+        if (extSignal.aborted) {
+            if (timer) clearTimeout(timer);
+            const abortErr = new Error('İstek iptal edildi');
+            abortErr.name = 'AbortError';
+            throw abortErr;
+        }
+        extSignal.addEventListener('abort', onExtAbort, { once: true });
+    }
     try {
         const res = await fetch(url, { ...options, signal: controller ? controller.signal : undefined });
         const text = await res.text();
@@ -793,31 +865,43 @@ async function safeFetchJson(url, options = {}, timeoutMs = 20000) {
         return JSON.parse(trimmed);
     } finally {
         if (timer) clearTimeout(timer);
+        if (extSignal) extSignal.removeEventListener('abort', onExtAbort);
     }
 }
 
-async function fetchOverpassWithMirrors(lat, lon, radiusKm) {
-    const radiusM = Math.max(250, Math.min(3500, Math.round(Number(radiusKm) * 1000) || 1000));
+async function fetchOverpassWithMirrors(lat, lon, radiusKm, signal) {
+    const cappedKm = Math.min(1.0, Math.max(0.25, Number(radiusKm) || 1.0));
+    const radiusM = Math.round(cappedKm * 1000);
     const ql = `[out:json][timeout:20];(way["highway"](around:${radiusM},${lat},${lon});way["building"](around:${radiusM},${lat},${lon}););out geom;`;
-    let lastErr = null;
+    const errors = [];
     for (const mirror of OVERPASS_MIRRORS) {
+        if (signal && signal.aborted) {
+            const abortErr = new Error('İstek iptal edildi');
+            abortErr.name = 'AbortError';
+            throw abortErr;
+        }
+        let host = mirror;
+        try { host = new URL(mirror).hostname; } catch (e) {}
         try {
             const data = await safeFetchJson(mirror, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-                body: `data=${encodeURIComponent(ql)}`
+                body: `data=${encodeURIComponent(ql)}`,
+                signal
             }, 20000);
             if (data && Array.isArray(data.elements)) {
                 return {
-                    center: { lat: Number(lat), lon: Number(lon), radiusKm: Number(radiusKm) },
+                    center: { lat: Number(lat), lon: Number(lon), radiusKm: cappedKm },
                     elements: data.elements
                 };
             }
+            errors.push(`${host}: Boş veri`);
         } catch (err) {
-            lastErr = err;
+            const reason = err?.name === 'AbortError' ? 'Timeout' : (err?.message || 'Hata');
+            errors.push(`${host}: ${reason}`);
         }
     }
-    throw lastErr || new Error('Tüm Overpass sunucuları meşgul');
+    throw new Error(errors.length ? errors.join(' | ') : 'Tüm Overpass sunucuları meşgul');
 }
 
 async function loadLocalHamburgOsmFiltered(lat, lon, radiusKm) {
@@ -903,7 +987,7 @@ async function geocodeAddressPhoton(expandedQuery) {
         const lon = Number(coords[0]);
         const lat = Number(coords[1]);
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-        if (lat < 53.35 || lat > 53.78 || lon < 9.65 || lon > 10.40) continue;
+        if (lat < 53.38 || lat > 53.75 || lon < 9.70 || lon > 10.35) continue;
         const p = f.properties || {};
         const road = p.street || p.name || p.district || '';
         const num = p.housenumber || '';
@@ -1074,6 +1158,19 @@ const PRESET_REGION_FILES = {
     '53.545507,10.038933': 'hamburg_mitte'
 };
 
+function findNearestPresetRegion(lat, lon, maxDistKm = 1.4) {
+    const nLat = Number(lat), nLon = Number(lon);
+    if (!Number.isFinite(nLat) || !Number.isFinite(nLon)) return null;
+    let best = null;
+    for (const [coords, key] of Object.entries(PRESET_REGION_FILES)) {
+        const [pLat, pLon] = coords.split(',').map(Number);
+        const distKm = haversineKm(nLat, nLon, pLat, pLon);
+        if (distKm <= maxDistKm && (!best || distKm < best.distKm)) {
+            best = { key, distKm, lat: pLat, lon: pLon };
+        }
+    }
+    return best;
+}
 function findPresetRegionKey(presetVal, lat, lon) {
     if (presetVal && PRESET_REGION_FILES[presetVal]) return PRESET_REGION_FILES[presetVal];
     const nLat = Number(lat), nLon = Number(lon);
@@ -1273,7 +1370,12 @@ async function loadRegionFromServer() {
     if (window.ExamArena && window.ExamArena.active) {
         window.ExamArena.stop();
     }
-    if (isRegionLoading) return;
+    const myGen = ++activeMapLoadGen;
+    if (activeMapLoadAbort) {
+        try { activeMapLoadAbort.abort(); } catch (e) {}
+    }
+    activeMapLoadAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const mySignal = activeMapLoadAbort ? activeMapLoadAbort.signal : undefined;
     isRegionLoading = true;
     speed = 0; targetSpeed = 0;
     const btn = document.getElementById('btn-load-region');
@@ -1300,6 +1402,7 @@ async function loadRegionFromServer() {
             if (!selectedAddressCoords || selectedAddressCoords.query !== addrQuery) {
                 if (infoEl) infoEl.innerText = `🔍 Adres aranıyor: ${addrQuery}...`;
                 const results = await geocodeAddressNominatim(addrQuery);
+                if (myGen !== activeMapLoadGen) return;
                 if (!results.length) {
                     hideAddressSuggestions();
                     const fallbackMsg = `⚠️ '${addrQuery}' bulunamadı, bu nedenle sabit konum yükleniyor.`;
@@ -1346,13 +1449,17 @@ async function loadRegionFromServer() {
         const presetKey = isPresetMode ? findPresetRegionKey(regionPresetVal, lat, lon) : null;
 
         let mapData = null;
+        let dataSourceLabel = '';
         if (presetKey) {
+            try { sessionStorage.removeItem('hamburg_sim_custom_address'); } catch (e) {}
             const regionPath = `./data/regions/${presetKey}.json`;
             try {
-                mapData = await safeFetchJson(regionPath, { cache: 'no-store' }, 20000);
+                mapData = await safeFetchJson(regionPath, { cache: 'no-store', signal: mySignal }, 20000);
             } catch (fileErr) {
+                if (myGen !== activeMapLoadGen) return;
                 throw new Error(`Hazır bölge dosyası bulunamadı veya okunamadı (${regionPath})`);
             }
+            if (myGen !== activeMapLoadGen) return;
             const carSel = document.getElementById('car-model-select');
             try {
                 sessionStorage.setItem('hamburgSim_skipLobby', '1');
@@ -1365,13 +1472,37 @@ async function loadRegionFromServer() {
             return;
         } else {
             try { sessionStorage.removeItem('hamburgSim_activeRegionKey'); } catch (e) {}
-            // Özel konum/adres: önce yerel hamburg_osm.json, yoksa Overpass aynaları
-            mapData = await loadLocalHamburgOsmFiltered(lat, lon, radiusKm);
+            const nearPreset = findNearestPresetRegion(lat, lon, 1.4);
+            if (nearPreset) {
+                const regionPath = `./data/regions/${nearPreset.key}.json`;
+                try {
+                    const localData = await safeFetchJson(regionPath, { cache: 'no-store', signal: mySignal }, 20000);
+                    if (myGen !== activeMapLoadGen) return;
+                    if (localData) {
+                        mapData = localData;
+                        dataSourceLabel = `Yerel bölge (${nearPreset.key})`;
+                    }
+                } catch (e) {
+                    if (myGen !== activeMapLoadGen) return;
+                    mapData = null;
+                }
+            }
             if (!mapData) {
-                mapData = await fetchOverpassWithMirrors(lat, lon, radiusKm);
+                mapData = await loadLocalHamburgOsmFiltered(lat, lon, radiusKm);
+                if (myGen !== activeMapLoadGen) return;
+                if (mapData) dataSourceLabel = 'Yerel harita (hamburg_osm.json)';
+            }
+            if (!mapData) {
+                const overRadius = Math.min(1.0, Number(radiusKm) || 1.0);
+                if (infoEl) infoEl.innerText = `🌐 Canlı Overpass'tan indiriliyor (${overRadius} km)...`;
+                showLoading(`🌐 Canlı Overpass'tan indiriliyor (${overRadius} km)...`);
+                mapData = await fetchOverpassWithMirrors(lat, lon, overRadius, mySignal);
+                if (myGen !== activeMapLoadGen) return;
+                dataSourceLabel = 'Canlı Overpass';
             }
         }
 
+        if (myGen !== activeMapLoadGen) return;
         if (window.ExamArena && window.ExamArena.active) {
             window.ExamArena.stop();
         }
@@ -1380,9 +1511,24 @@ async function loadRegionFromServer() {
             throw new Error('Seçilen bölgede yol verisi bulunamadı');
         }
         if (typeof renderMap === 'function') {
-            centerLat = Number(lat);
-            centerLon = Number(lon);
-            renderMap(elementsList);
+            if (mapData && !Array.isArray(mapData) && mapData.center && Number.isFinite(Number(mapData.center.lat)) && Number.isFinite(Number(mapData.center.lon))) {
+                centerLat = Number(mapData.center.lat);
+                centerLon = Number(mapData.center.lon);
+            } else {
+                centerLat = Number(lat);
+                centerLon = Number(lon);
+            }
+            if (customAddressLabel) {
+                window.preferredSpawnCoords = {
+                    lat: Number(lat),
+                    lon: Number(lon),
+                    isCustomAddress: true,
+                    label: customAddressLabel
+                };
+            } else {
+                window.preferredSpawnCoords = null;
+            }
+            renderMap(mapData);
             if (typeof resetCar === 'function') {
                 resetCar();
             } else if (typeof initialSpawn !== 'undefined' && initialSpawn && initialSpawn.edge && typeof updateRoadHUD === 'function') {
@@ -1395,10 +1541,17 @@ async function loadRegionFromServer() {
         }
         hideLoading();
         closeGameMenu();
-        const doneMsg = customAddressLabel ? `✅ Harita yüklendi: ${customAddressLabel}` : '✅ Hamburg haritası yüklendi!';
+        const srcTag = dataSourceLabel ? ` [${dataSourceLabel}]` : '';
+        const doneMsg = customAddressLabel
+            ? `✅ Harita yüklendi: ${customAddressLabel}${srcTag}`
+            : `✅ Hamburg haritası yüklendi!${srcTag}`;
         if (infoEl) infoEl.innerText = doneMsg;
         showWarning(doneMsg);
+        if (typeof window.showStartLocationToast === 'function') {
+            window.showStartLocationToast(customAddressLabel || '');
+        }
     } catch (err) {
+        if (myGen !== activeMapLoadGen) return;
         hideLoading();
         const errReason = (err?.name === 'AbortError')
             ? 'Zaman aşımı (Overpass sunucusu yanıt vermedi)'
@@ -1409,8 +1562,10 @@ async function loadRegionFromServer() {
         showWarning(fallbackMsg);
         if (infoEl) infoEl.innerText = fallbackMsg;
     } finally {
-        isRegionLoading = false;
-        if (btn) { btn.disabled = false; btn.innerText = '🌍 Haritayı Yükle ve Başla'; }
+        if (myGen === activeMapLoadGen) {
+            isRegionLoading = false;
+            if (btn) { btn.disabled = false; btn.innerText = '🌍 Haritayı Yükle ve Başla'; }
+        }
     }
 }
 
