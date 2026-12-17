@@ -196,18 +196,27 @@ function attachBusToStop(stopEntry) {
     if (!stopEntry.hasBus) return;
     if (stopEntry.busGroup) scene.remove(stopEntry.busGroup);
     const busHolder = new THREE.Group();
-    busHolder.add(loadedBusTemplate ? loadedBusTemplate.clone(true) : createProceduralHvvBus());
+    const busVisual = loadedBusTemplate ? loadedBusTemplate.clone(true) : createProceduralHvvBus();
+    busHolder.add(busVisual);
+
+    const bBox = new THREE.Box3().setFromObject(busVisual);
+    const bSize = bBox.getSize(new THREE.Vector3());
+    const leftX = bBox.max.x - 0.36;
+    const rightX = bBox.min.x + 0.36;
+    const by = bBox.min.y + Math.max(0.45, bSize.y * 0.28);
+    const bzFront = bBox.max.z - 0.06;
+    const bzRear = bBox.min.z + 0.06;
 
     const leftBlinkers = [], rightBlinkers = [];
-    const blinkGeo = new THREE.SphereGeometry(0.22, 6, 6);
-    [[1.18, 1.15, 5.35], [1.18, 1.15, -5.35]].forEach(([bx, by, bz]) => {
+    const blinkGeo = new THREE.SphereGeometry(0.11, 8, 8);
+    [[leftX, by, bzFront], [leftX, by, bzRear]].forEach(([px, py, pz]) => {
         const m = new THREE.MeshBasicMaterial({ color: 0x331800 });
-        const b = new THREE.Mesh(blinkGeo, m); b.position.set(bx, by, bz);
+        const b = new THREE.Mesh(blinkGeo, m); b.position.set(px, py, pz);
         busHolder.add(b); leftBlinkers.push(m);
     });
-    [[-1.18, 1.15, 5.35], [-1.18, 1.15, -5.35]].forEach(([bx, by, bz]) => {
+    [[rightX, by, bzFront], [rightX, by, bzRear]].forEach(([px, py, pz]) => {
         const m = new THREE.MeshBasicMaterial({ color: 0x331800 });
-        const b = new THREE.Mesh(blinkGeo, m); b.position.set(bx, by, bz);
+        const b = new THREE.Mesh(blinkGeo, m); b.position.set(px, py, pz);
         busHolder.add(b); rightBlinkers.push(m);
     });
 
@@ -528,7 +537,7 @@ function initCarAndBusModels() {
     }
     loadCarModel(sel ? sel.value : './models/2019_volvo_s60.glb');
 
-    gltfLoader.load('./models/bus.glb', (gltf) => {
+    gltfLoader.load('./models/traffic/japanese_bus_toei_bus_tokyo.glb', (gltf) => {
         const b = gltf.scene;
         const sz = new THREE.Box3().setFromObject(b).getSize(new THREE.Vector3());
         b.scale.setScalar(11.2 / (Math.max(sz.x, sz.y, sz.z) || 1));

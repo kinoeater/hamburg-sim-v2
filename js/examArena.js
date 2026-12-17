@@ -747,10 +747,10 @@ window.ExamArena = (function () {
         }
 
         const northSpecs = [
-            { path: './models/traffic/2026_mercedes-benz_cla_sedan_ev.glb', x: -4.75, z: -28, type: 'straight', speed: 8.8 },
+            { path: './models/2026_mercedes-benz_cla_sedan_ev.glb', x: -4.75, z: -28, type: 'straight', speed: 8.8 },
             { path: './models/traffic/2025_volkswagen_golf_r.glb', x: -8.25, z: -46, type: 'right', speed: 7.4 },
-            { path: './models/traffic/bus.glb', x: -4.75, z: -66, type: 'straight', speed: 7.2 },
-            { path: './models/traffic/porsche_911_carrera_4s.glb', x: -1.25, z: -84, type: 'left_east', speed: 7.0 },
+            { path: './models/traffic/japanese_bus_toei_bus_tokyo.glb', x: -4.75, z: -66, type: 'straight', speed: 7.2 },
+            { path: './models/porsche_911_carrera_4s.glb', x: -1.25, z: -84, type: 'left_east', speed: 7.0 },
             { path: './models/traffic/mercedes_benz_190.glb', x: -4.75, z: -102, type: 'straight', speed: 8.6 }
         ];
         northSpecs.forEach((sp) => {
@@ -771,7 +771,7 @@ window.ExamArena = (function () {
         });
 
         [
-            { path: './models/traffic/renault_9_broadway.glb', x: 4.75, z: 26, speed: 8.5 },
+            { path: './models/renault_9_broadway.glb', x: 4.75, z: 26, speed: 8.5 },
             { path: './models/traffic/2015_mercedes-benz_cla_45_amg_racing_series.glb', x: 8.25, z: 42, speed: 9.0 }
         ].forEach((sp) => {
             const m = makeVeh(sp.path);
