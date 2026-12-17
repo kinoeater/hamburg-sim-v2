@@ -924,21 +924,46 @@ async function geocodeAddressPhoton(expandedQuery) {
 async function geocodeAddressNominatim(rawQuery) {
     const expanded = expandGermanAddressAbbrev(rawQuery);
     if (!expanded) return [];
-    const q = String(expanded).toLowerCase().includes('hamburg')
-        ? expanded
-        : `${expanded}, Hamburg, Deutschland`;
-    const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&countrycodes=de&viewbox=9.70,53.75,10.35,53.38&bounded=1&q=${encodeURIComponent(q)}`;
-    let results = [];
-    try {
-        const data = await safeFetchJson(url, { headers: { Accept: 'application/json' } }, 25000);
-        results = Array.isArray(data)
-            ? data.slice(0, 5).map(item => ({ ...item, _provider: 'Nominatim' }))
-            : [];
-    } catch (e) {
-        // Nominatim erişilemezse Photon yedeğine geç
+
+    const queryNominatim = async (text, bounded) => {
+        const q = String(text).toLowerCase().includes('hamburg')
+            ? text
+            : `${text}, Hamburg, Germany`;
+        const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&countrycodes=de&viewbox=9.70,53.75,10.35,53.38&bounded=${bounded ? 1 : 0}&q=${encodeURIComponent(q)}`;
+        try {
+            const data = await safeFetchJson(url, { headers: { Accept: 'application/json' } }, 25000);
+            return Array.isArray(data)
+                ? data.slice(0, 5).map(item => ({ ...item, _provider: 'Nominatim' }))
+                : [];
+        } catch (e) {
+            return [];
+        }
+    };
+
+    let results = await queryNominatim(expanded, true);
+    if (results.length === 0) {
+        results = await queryNominatim(expanded, false);
+    }
+
+    const streetOnly = expanded
+        .replace(/\b\d+[a-zA-Z]?(?:\s*-\s*\d+[a-zA-Z]?)?\b/g, '')
+        .replace(/[,\s]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    if (results.length === 0 && streetOnly && streetOnly !== expanded) {
+        results = await queryNominatim(streetOnly, true);
+        if (results.length === 0) {
+            results = await queryNominatim(streetOnly, false);
+        }
     }
     if (results.length > 0) return results;
-    return await geocodeAddressPhoton(expanded);
+
+    let photonRes = await geocodeAddressPhoton(expanded);
+    if ((!photonRes || photonRes.length === 0) && streetOnly && streetOnly !== expanded) {
+        photonRes = await geocodeAddressPhoton(streetOnly);
+    }
+    return photonRes || [];
 }
 
 function hideAddressSuggestions() {
@@ -1354,7 +1379,9 @@ async function loadRegionFromServer() {
             centerLat = Number(lat);
             centerLon = Number(lon);
             renderMap(elementsList);
-            if (typeof initialSpawn !== 'undefined' && initialSpawn && initialSpawn.edge && typeof updateRoadHUD === 'function') {
+            if (typeof resetCar === 'function') {
+                resetCar();
+            } else if (typeof initialSpawn !== 'undefined' && initialSpawn && initialSpawn.edge && typeof updateRoadHUD === 'function') {
                 updateRoadHUD(initialSpawn.edge);
             }
             if (typeof fetchHamburgSigns === 'function') fetchHamburgSigns().catch(() => {});
@@ -1364,10 +1391,15 @@ async function loadRegionFromServer() {
         }
         hideLoading();
         closeGameMenu();
-        showWarning(customAddressLabel ? `✅ Harita yüklendi: ${customAddressLabel}` : '✅ Hamburg haritası yüklendi!');
+        const doneMsg = customAddressLabel ? `✅ Harita yüklendi: ${customAddressLabel}` : '✅ Hamburg haritası yüklendi!';
+        if (infoEl) infoEl.innerText = doneMsg;
+        showWarning(doneMsg);
     } catch (err) {
         hideLoading();
-        const fallbackMsg = `⚠️ Harita yüklenemedi: ${err?.message || 'Sunucular meşgul'}. Lütfen tekrar deneyin.`;
+        const errReason = (err?.name === 'AbortError')
+            ? 'Zaman aşımı (Overpass sunucusu yanıt vermedi)'
+            : (err?.message || 'Sunucular meşgul');
+        const fallbackMsg = `⚠️ Harita yüklenemedi: ${errReason}. Lütfen tekrar deneyin.`;
         const errBanner = document.getElementById('region-error-msg');
         if (errBanner) { errBanner.style.display = 'block'; errBanner.innerText = fallbackMsg; }
         showWarning(fallbackMsg);
