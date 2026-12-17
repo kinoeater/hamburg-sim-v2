@@ -1,0 +1,810 @@
+(function () {
+    'use strict';
+
+    const MIN_ALTITUDE = 2.5;
+    const MAX_ALTITUDE = 180.0;
+    const STREET_SCAN_ALTITUDE = 14.0;
+    const BASE_SPEED = 25.0;   // m/s (~90 km/h)
+    const TURBO_SPEED = 75.0;  // m/s (~270 km/h)
+    const PHASE1_DUR = 1.4;    // Crouch & tension
+    const PHASE2_END = 2.2;    // Rocket launch to ~18m
+
+    const keysHeld = new Set();
+    const touchState = {
+        fwd: false,
+        back: false,
+        left: false,
+        right: false,
+        up: false,
+        down: false,
+        turbo: false
+    };
+
+    const state = {
+        active: false,
+        phase: 'idle', // 'takeoff' | 'flying' | 'landing' | 'grounded'
+        takeoffTimer: 0,
+        takeoffPhase1: PHASE1_DUR,
+        takeoffPhase2: PHASE2_END,
+        altitudeLock: false,
+        pos: { x: 0, y: 0, z: 0 },
+        yaw: 0,
+        speed: 0,
+        velY: 0,
+        bankAngle: 0,
+        flightPitch: 0,
+        startPos: { x: 0, y: 0, z: 0 },
+        camPos: { x: 0, y: 0, z: 0 },
+        camInitialized: false,
+        savedFollowCamera: true
+    };
+
+    // Three.js scene objects (disposed on exit)
+    let sceneRef = null;
+    let rootGroup = null;
+    let bodyPivot = null;
+    let torsoPivot = null;
+    let legL = null;
+    let legR = null;
+    let armLPivot = null;
+    let armRPivot = null;
+    let capeMesh = null;
+    let capeBasePos = null;
+    let shockRing = null;
+    let rocks = [];
+    let disposableGeos = [];
+    let disposableMats = [];
+
+    // Web Audio (0 KB procedural)
+    let audioCtx = null;
+
+    function ensureAudioCtx() {
+        try {
+            if (!audioCtx) {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                if (!AC) return null;
+                audioCtx = new AC();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume().catch(() => {});
+            }
+            return audioCtx;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function playTakeoffTensionSFX() {
+        try {
+            const ctx = ensureAudioCtx();
+            if (!ctx) return;
+            const now = ctx.currentTime;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            const filter = ctx.createBiquadFilter();
+
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(48, now);
+            osc.frequency.exponentialRampToValueAtTime(92, now + PHASE1_DUR);
+
+            filter.type = 'lowpass';
+            filter.frequency.setValueAtTime(140, now);
+            filter.frequency.exponentialRampToValueAtTime(420, now + PHASE1_DUR);
+
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.exponentialRampToValueAtTime(0.14, now + 0.35);
+            gain.gain.setValueAtTime(0.14, now + PHASE1_DUR - 0.1);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + PHASE1_DUR);
+
+            osc.connect(filter);
+            filter.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now);
+            osc.stop(now + PHASE1_DUR + 0.05);
+        } catch (_) { /* silent fallback */ }
+    }
+
+    function playSonicLaunchSFX() {
+        try {
+            const ctx = ensureAudioCtx();
+            if (!ctx) return;
+            const now = ctx.currentTime;
+
+            // Sub-bass sonic boom
+            const boom = ctx.createOscillator();
+            const boomGain = ctx.createGain();
+            boom.type = 'sine';
+            boom.frequency.setValueAtTime(125, now);
+            boom.frequency.exponentialRampToValueAtTime(30, now + 0.55);
+            boomGain.gain.setValueAtTime(0.32, now);
+            boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+            boom.connect(boomGain);
+            boomGain.connect(ctx.destination);
+            boom.start(now);
+            boom.stop(now + 0.65);
+
+            // Filtered noise whoosh
+            const len = Math.floor(ctx.sampleRate * 0.9);
+            const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+            const data = buf.getChannelData(0);
+            for (let i = 0; i < len; i++) {
+                data[i] = (Math.random() * 2 - 1);
+            }
+            const noise = ctx.createBufferSource();
+            noise.buffer = buf;
+
+            const bp = ctx.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.setValueAtTime(300, now);
+            bp.frequency.exponentialRampToValueAtTime(1800, now + 0.25);
+            bp.frequency.exponentialRampToValueAtTime(450, now + 0.85);
+            bp.Q.value = 1.4;
+
+            const nGain = ctx.createGain();
+            nGain.gain.setValueAtTime(0.01, now);
+            nGain.gain.exponentialRampToValueAtTime(0.22, now + 0.12);
+            nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.88);
+
+            noise.connect(bp);
+            bp.connect(nGain);
+            nGain.connect(ctx.destination);
+            noise.start(now);
+            noise.stop(now + 0.9);
+        } catch (_) { /* silent fallback */ }
+    }
+
+    function trackGeo(g) { disposableGeos.push(g); return g; }
+    function trackMat(m) { disposableMats.push(m); return m; }
+
+    function buildHeroAndEffects(scene) {
+        cleanupSceneObjects();
+        sceneRef = scene;
+
+        rootGroup = new THREE.Group();
+        bodyPivot = new THREE.Group();
+        torsoPivot = new THREE.Group();
+        rootGroup.add(bodyPivot);
+        bodyPivot.add(torsoPivot);
+
+        const suitMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x1e3a8a }));
+        const darkSuitMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x0f172a }));
+        const skinMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xe5b899 }));
+        const hairMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x111827 }));
+        const redMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xdc2626 }));
+        const goldMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xfbbf24 }));
+        const capeMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xdc2626, side: THREE.DoubleSide }));
+
+        // Torso
+        const torso = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.52, 0.72, 0.28)), suitMat);
+        torso.position.y = 1.12;
+        torsoPivot.add(torso);
+
+        // Chest emblem
+        const emblem = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.16, 0.04)), goldMat);
+        emblem.position.set(0, 1.24, 0.15);
+        torsoPivot.add(emblem);
+        const emblemCore = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.10, 0.045)), redMat);
+        emblemCore.position.set(0, 1.24, 0.155);
+        torsoPivot.add(emblemCore);
+
+        // Belt
+        const belt = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.54, 0.09, 0.30)), redMat);
+        belt.position.y = 0.78;
+        torsoPivot.add(belt);
+
+        // Head & Hair
+        const head = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.17, 12, 10)), skinMat);
+        head.position.y = 1.66;
+        torsoPivot.add(head);
+
+        const hair = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.178, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55)), hairMat);
+        hair.position.set(0, 1.68, -0.02);
+        hair.rotation.x = -0.18;
+        torsoPivot.add(hair);
+
+        // Arms (pivoted at shoulders)
+        armRPivot = new THREE.Group();
+        armRPivot.position.set(-0.34, 1.42, 0);
+        const armR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.66, 0.16)), suitMat);
+        armR.position.y = -0.28;
+        const fistR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.14, 0.14)), skinMat);
+        fistR.position.y = -0.64;
+        armRPivot.add(armR, fistR);
+        torsoPivot.add(armRPivot);
+
+        armLPivot = new THREE.Group();
+        armLPivot.position.set(0.34, 1.42, 0);
+        const armL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.66, 0.16)), suitMat);
+        armL.position.y = -0.28;
+        const fistL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.14, 0.14)), skinMat);
+        fistL.position.y = -0.64;
+        armLPivot.add(armL, fistL);
+        torsoPivot.add(armLPivot);
+
+        // Legs
+        legL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.19, 0.74, 0.21)), darkSuitMat);
+        legL.position.set(0.14, 0.37, 0);
+        const bootL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.20, 0.22, 0.25)), redMat);
+        bootL.position.set(0, -0.28, 0.02);
+        legL.add(bootL);
+        bodyPivot.add(legL);
+
+        legR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.19, 0.74, 0.21)), darkSuitMat);
+        legR.position.set(-0.14, 0.37, 0);
+        const bootR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.20, 0.22, 0.25)), redMat);
+        bootR.position.set(0, -0.28, 0.02);
+        legR.add(bootR);
+        bodyPivot.add(legR);
+
+        // Red Cape (dynamic sine-wave vertices)
+        const capeGeo = trackGeo(new THREE.PlaneGeometry(0.68, 1.38, 4, 10));
+        capeGeo.translate(0, -0.69, 0);
+        capeBasePos = new Float32Array(capeGeo.attributes.position.array);
+        capeMesh = new THREE.Mesh(capeGeo, capeMat);
+        capeMesh.position.set(0, 1.44, -0.16);
+        capeMesh.rotation.x = 0.16;
+        torsoPivot.add(capeMesh);
+
+        // Ground Shock Ring
+        const ringGeo = trackGeo(new THREE.RingGeometry(0.65, 0.98, 32));
+        const ringMat = trackMat(new THREE.MeshBasicMaterial({
+            color: 0xbae6fd,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.7
+        }));
+        shockRing = new THREE.Mesh(ringGeo, ringMat);
+        shockRing.rotation.x = -Math.PI / 2;
+        shockRing.position.set(state.startPos.x, state.startPos.y + 0.06, state.startPos.z);
+        scene.add(shockRing);
+
+        // ~18 Levitating Gravel / Pebbles
+        const rockGeo = trackGeo(new THREE.DodecahedronGeometry(0.16, 0));
+        const rockMat = trackMat(new THREE.MeshLambertMaterial({
+            color: 0x64748b,
+            transparent: true,
+            opacity: 0.95
+        }));
+        rocks = [];
+        for (let i = 0; i < 18; i++) {
+            const ang = (i / 18) * Math.PI * 2 + (i % 3) * 0.2;
+            const rad = 1.4 + (i % 5) * 0.65;
+            const m = new THREE.Mesh(rockGeo, rockMat);
+            const s = 0.6 + (i % 4) * 0.25;
+            m.scale.set(s, s * 0.75, s);
+            const rx = state.startPos.x + Math.cos(ang) * rad;
+            const rz = state.startPos.z + Math.sin(ang) * rad;
+            m.position.set(rx, state.startPos.y + 0.1, rz);
+            scene.add(m);
+            rocks.push({
+                mesh: m,
+                ang,
+                baseX: rx,
+                baseZ: rz,
+                baseY: state.startPos.y + 0.1,
+                liftSpeed: 0.55 + (i % 4) * 0.32,
+                spinX: (i % 2 === 0 ? 1 : -1) * (1.2 + (i % 3) * 0.6),
+                spinY: (i % 3 === 0 ? -1 : 1) * 1.4
+            });
+        }
+
+        rootGroup.position.set(state.pos.x, state.pos.y, state.pos.z);
+        rootGroup.rotation.y = state.yaw;
+        scene.add(rootGroup);
+    }
+
+    function cleanupSceneObjects() {
+        if (sceneRef) {
+            if (rootGroup) sceneRef.remove(rootGroup);
+            if (shockRing) sceneRef.remove(shockRing);
+            rocks.forEach(r => { if (r.mesh) sceneRef.remove(r.mesh); });
+        }
+        disposableGeos.forEach(g => { try { g.dispose(); } catch (_) {} });
+        disposableMats.forEach(m => { try { m.dispose(); } catch (_) {} });
+        disposableGeos = [];
+        disposableMats = [];
+        rocks = [];
+        rootGroup = null;
+        bodyPivot = null;
+        torsoPivot = null;
+        legL = null;
+        legR = null;
+        armLPivot = null;
+        armRPivot = null;
+        capeMesh = null;
+        capeBasePos = null;
+        shockRing = null;
+    }
+
+    function updateCapeWave(timeSec, speedMag) {
+        if (!capeMesh || !capeBasePos) return;
+        const posAttr = capeMesh.geometry.attributes.position;
+        const arr = posAttr.array;
+        const amp = Math.min(0.32, 0.06 + speedMag * 0.004);
+        const freq = 5.5 + Math.min(14, speedMag * 0.22);
+        for (let i = 0; i < arr.length; i += 3) {
+            const bx = capeBasePos[i];
+            const by = capeBasePos[i + 1];
+            const bz = capeBasePos[i + 2];
+            const distDown = Math.max(0, -by); // 0 at shoulders, 1.38 at hem
+            const wave = Math.sin(timeSec * freq - distDown * 4.2 + bx * 2.0) * amp * (distDown / 1.38);
+            arr[i] = bx;
+            arr[i + 1] = by;
+            arr[i + 2] = bz - wave - (speedMag * 0.004 * distDown);
+        }
+        posAttr.needsUpdate = true;
+    }
+
+    function enter(opts) {
+        if (state.active) return;
+        const scene = opts && opts.scene;
+        const car = opts && opts.car;
+        if (!scene || !car) return;
+
+        state.active = true;
+        state.phase = 'takeoff';
+        state.takeoffTimer = 0;
+        state.takeoffPhase1 = PHASE1_DUR;
+        state.takeoffPhase2 = PHASE2_END;
+        state.speed = 0;
+        state.velY = 0;
+        state.bankAngle = 0;
+        state.flightPitch = 0;
+        state.altitudeLock = false;
+        state.camInitialized = false;
+
+        state.startPos = { x: car.position.x, y: car.position.y, z: car.position.z };
+        state.pos = { x: car.position.x, y: car.position.y, z: car.position.z };
+        state.yaw = car.rotation.y;
+
+        buildHeroAndEffects(scene);
+        playTakeoffTensionSFX();
+
+        document.body.classList.add('superman-active');
+        syncHUD();
+    }
+
+    function startTakeoffFromGround() {
+        if (!state.active || state.phase !== 'grounded') return;
+        state.phase = 'takeoff';
+        state.takeoffTimer = 0;
+        state.takeoffPhase1 = 0.65;
+        state.takeoffPhase2 = 1.35;
+        state.speed = 0;
+        state.velY = 0;
+        state.bankAngle = 0;
+        state.flightPitch = 0;
+        state.startPos = { x: state.pos.x, y: 0, z: state.pos.z };
+        state.pos.y = 0;
+        if (shockRing) {
+            shockRing.visible = true;
+            shockRing.position.set(state.startPos.x, 0.06, state.startPos.z);
+            shockRing.scale.set(1, 1, 1);
+            shockRing.material.opacity = 0.7;
+        }
+        rocks.forEach((r, i) => {
+            const ang = r.ang;
+            const rad = 1.4 + (i % 5) * 0.65;
+            r.baseX = state.startPos.x + Math.cos(ang) * rad;
+            r.baseZ = state.startPos.z + Math.sin(ang) * rad;
+            r.baseY = 0.1;
+            const s = 0.6 + (i % 4) * 0.25;
+            r.mesh.scale.set(s, s * 0.75, s);
+            r.mesh.position.set(r.baseX, r.baseY, r.baseZ);
+            r.mesh.visible = true;
+        });
+        playTakeoffTensionSFX();
+        syncHUD();
+    }
+
+    function startLanding() {
+        if (!state.active || (state.phase !== 'flying' && state.phase !== 'takeoff')) return;
+        state.phase = 'landing';
+        state.altitudeLock = false;
+        syncHUD();
+    }
+
+    function toggleLandTakeoff() {
+        if (!state.active) return;
+        if (state.phase === 'grounded') {
+            startTakeoffFromGround();
+        } else if (state.phase === 'flying') {
+            startLanding();
+        }
+    }
+
+    function exit() {
+        if (!state.active) return;
+        state.active = false;
+        state.phase = 'idle';
+        keysHeld.clear();
+        Object.keys(touchState).forEach(k => { touchState[k] = false; });
+
+        cleanupSceneObjects();
+        document.body.classList.remove('superman-active');
+        syncHUD();
+    }
+
+    function toggleAltitudeLock() {
+        state.altitudeLock = !state.altitudeLock;
+        syncHUD();
+    }
+
+    function syncHUD() {
+        const hudEl = document.getElementById('superman-hud');
+        if (hudEl) {
+            hudEl.classList.toggle('is-active', state.active);
+        }
+        const altEl = document.getElementById('superman-alt');
+        if (altEl) altEl.textContent = `${Math.max(0, Math.round(state.pos.y))} m`;
+
+        const spdEl = document.getElementById('superman-spd');
+        if (spdEl) spdEl.textContent = `${Math.round(Math.abs(state.speed) * 3.6)} km/h`;
+
+        const lockBtn = document.getElementById('superman-lock-btn');
+        if (lockBtn) {
+            lockBtn.classList.toggle('is-active', state.altitudeLock);
+            lockBtn.textContent = state.altitudeLock ? '🔒 İrtifa Kilidi (14m)' : '🔓 İrtifa Kilidi';
+        }
+
+        const landBtn = document.getElementById('superman-land-btn');
+        if (landBtn) {
+            const isGrounded = state.phase === 'grounded';
+            landBtn.textContent = isGrounded ? '⬆ Uç' : '⬇ İn';
+            landBtn.classList.toggle('is-grounded', isGrounded);
+        }
+    }
+
+    function update(dt, camera, totalTime) {
+        if (!state.active || !rootGroup || !camera) return;
+
+        let camShakeX = 0;
+        let camShakeY = 0;
+
+        const joy = window.simJoystick || { x: 0, y: 0 };
+        const joyX = typeof joy.x === 'number' ? joy.x : 0;
+        const joyY = typeof joy.y === 'number' ? joy.y : 0;
+
+        if (state.phase === 'takeoff') {
+            const prevT = state.takeoffTimer;
+            state.takeoffTimer += dt;
+            const t = state.takeoffTimer;
+            const p1Dur = state.takeoffPhase1 || PHASE1_DUR;
+            const p2End = state.takeoffPhase2 || PHASE2_END;
+
+            if (t < p1Dur) {
+                // Phase 1: Crouch & Tension
+                const p = t / p1Dur;
+                bodyPivot.position.y = -0.32 * Math.sin(p * Math.PI * 0.5);
+                torsoPivot.rotation.x = 0.28 * p;
+                legL.rotation.x = -0.35 * p;
+                legR.rotation.x = -0.35 * p;
+                armRPivot.rotation.x = -0.45 * p;
+                armLPivot.rotation.x = 0.25 * p;
+
+                const shakeAmp = 0.03 + 0.08 * p;
+                camShakeX = (Math.random() - 0.5) * 2 * shakeAmp;
+                camShakeY = (Math.random() - 0.5) * 2 * shakeAmp;
+
+                if (shockRing) {
+                    const ringScale = 1 + p * 3.6;
+                    shockRing.scale.set(ringScale, ringScale, 1);
+                    shockRing.material.opacity = 0.75 * (1 - p * 0.35);
+                }
+                rocks.forEach(r => {
+                    r.mesh.position.y = r.baseY + r.liftSpeed * p * 1.4;
+                    r.mesh.rotation.x += r.spinX * dt;
+                    r.mesh.rotation.y += r.spinY * dt;
+                });
+                updateCapeWave(totalTime || t, 4);
+            } else if (t < p2End) {
+                // Phase 2: Rocket Launch
+                if (prevT < p1Dur) {
+                    playSonicLaunchSFX();
+                }
+                const p = (t - p1Dur) / (p2End - p1Dur);
+                const ease = 1 - Math.pow(1 - p, 3);
+                state.pos.y = state.startPos.y + ease * 18.0;
+                state.speed = BASE_SPEED * 0.5 * ease;
+
+                bodyPivot.position.y = -0.32 * (1 - ease);
+                torsoPivot.rotation.x = 0.28 * (1 - ease);
+                legL.rotation.x = -0.35 * (1 - ease);
+                legR.rotation.x = -0.35 * (1 - ease);
+
+                state.flightPitch = -1.28 * ease;
+                bodyPivot.rotation.x = -state.flightPitch;
+                armRPivot.rotation.x = -Math.PI * 0.95 * ease;
+                armLPivot.rotation.x = 0.15 * ease;
+
+                if (shockRing) {
+                    const ringScale = 4.6 + p * 8.0;
+                    shockRing.scale.set(ringScale, ringScale, 1);
+                    shockRing.material.opacity = Math.max(0, 0.5 * (1 - p));
+                }
+                rocks.forEach(r => {
+                    const blast = 1 + p * 12;
+                    r.mesh.position.x = state.startPos.x + Math.cos(r.ang) * blast * 2.2;
+                    r.mesh.position.z = state.startPos.z + Math.sin(r.ang) * blast * 2.2;
+                    r.mesh.position.y += dt * 4;
+                    r.mesh.scale.multiplyScalar(0.94);
+                });
+                updateCapeWave(totalTime || t, 28);
+            } else {
+                // Transition complete -> Free Fly
+                state.phase = 'flying';
+                if (shockRing) shockRing.visible = false;
+                rocks.forEach(r => { r.mesh.visible = false; });
+                bodyPivot.position.y = 0;
+                torsoPivot.rotation.x = 0;
+                legL.rotation.x = 0;
+                legR.rotation.x = 0;
+                syncHUD();
+            }
+        } else if (state.phase === 'landing') {
+            // Smooth descent to y = 0 & upright pose
+            state.speed *= Math.exp(-8 * dt);
+            state.pos.y = Math.max(0, state.pos.y - Math.max(7.5, state.pos.y * 2.8) * dt);
+            state.bankAngle += (0 - state.bankAngle) * (1 - Math.exp(-10 * dt));
+            state.flightPitch += (0 - state.flightPitch) * (1 - Math.exp(-10 * dt));
+            bodyPivot.rotation.x = state.flightPitch;
+            bodyPivot.rotation.z = state.bankAngle;
+            armRPivot.rotation.x += (0 - armRPivot.rotation.x) * (1 - Math.exp(-10 * dt));
+            armLPivot.rotation.x += (0 - armLPivot.rotation.x) * (1 - Math.exp(-10 * dt));
+            legL.rotation.x = 0;
+            legR.rotation.x = 0;
+            updateCapeWave(totalTime || 0, Math.abs(state.speed) + 1);
+
+            if (Math.abs(camera.fov - 60) > 0.05) {
+                camera.fov += (60 - camera.fov) * (1 - Math.exp(-6 * dt));
+                camera.updateProjectionMatrix();
+            }
+
+            if (state.pos.y <= 0.05) {
+                state.pos.y = 0;
+                state.speed = 0;
+                state.velY = 0;
+                state.flightPitch = 0;
+                state.bankAngle = 0;
+                bodyPivot.rotation.set(0, 0, 0);
+                armRPivot.rotation.x = 0;
+                armLPivot.rotation.x = 0;
+                state.phase = 'grounded';
+                syncHUD();
+            }
+        } else if (state.phase === 'grounded') {
+            // Standing on ground: look around (360° yaw) + slow walk
+            const fwd = (keysHeld.has('w') || keysHeld.has('arrowup')) ? 1 : 0;
+            const back = (keysHeld.has('s') || keysHeld.has('arrowdown')) ? 1 : 0;
+            const left = (keysHeld.has('a') || keysHeld.has('arrowleft')) ? 1 : 0;
+            const right = (keysHeld.has('d') || keysHeld.has('arrowright')) ? 1 : 0;
+
+            const turnInput = (left - right) - joyX;
+            state.yaw += turnInput * 2.1 * dt;
+
+            let walkInput = fwd - back;
+            if (Math.abs(joyY) > 0.01) walkInput = joyY;
+            const walkSpeed = 4.6;
+            const targetSpd = Math.max(-1, Math.min(1, walkInput)) * walkSpeed;
+            state.speed += (targetSpd - state.speed) * (1 - Math.exp(-10 * dt));
+            state.pos.x += Math.sin(state.yaw) * state.speed * dt;
+            state.pos.z += Math.cos(state.yaw) * state.speed * dt;
+            state.pos.y = 0;
+
+            const walkSwing = Math.abs(state.speed) > 0.35
+                ? Math.sin((totalTime || 0) * 9.5) * 0.42 * Math.min(1, Math.abs(state.speed) / walkSpeed)
+                : 0;
+            legL.rotation.x = walkSwing;
+            legR.rotation.x = -walkSwing;
+            armRPivot.rotation.x = -walkSwing * 0.6;
+            armLPivot.rotation.x = walkSwing * 0.6;
+            bodyPivot.rotation.set(0, 0, 0);
+            updateCapeWave(totalTime || 0, 0.8 + Math.abs(state.speed) * 0.5);
+
+            if (Math.abs(camera.fov - 60) > 0.05) {
+                camera.fov += (60 - camera.fov) * (1 - Math.exp(-6 * dt));
+                camera.updateProjectionMatrix();
+            }
+
+            if (keysHeld.has(' ')) {
+                startTakeoffFromGround();
+            }
+        } else {
+            // Free Fly / Street Scan
+            const fwd = (keysHeld.has('w') || keysHeld.has('arrowup')) ? 1 : 0;
+            const back = (keysHeld.has('s') || keysHeld.has('arrowdown')) ? 1 : 0;
+            const left = (keysHeld.has('a') || keysHeld.has('arrowleft')) ? 1 : 0;
+            const right = (keysHeld.has('d') || keysHeld.has('arrowright')) ? 1 : 0;
+            const up = (keysHeld.has(' ') || touchState.up) ? 1 : 0;
+            const down = (keysHeld.has('shift') || keysHeld.has('c') || touchState.down) ? 1 : 0;
+            const turbo = keysHeld.has('e') || touchState.turbo;
+
+            const turnDir = Math.max(-1, Math.min(1, (left - right) - joyX));
+            state.yaw += turnDir * 2.1 * dt;
+
+            const maxSpd = turbo ? TURBO_SPEED : BASE_SPEED;
+            let targetSpd = 0;
+            if (Math.abs(joyY) > 0.01) {
+                targetSpd = joyY >= 0 ? joyY * maxSpd : joyY * BASE_SPEED * 0.55;
+            } else if (fwd && !back) {
+                targetSpd = maxSpd;
+            } else if (back && !fwd) {
+                targetSpd = -BASE_SPEED * 0.55;
+            } else if (turbo) {
+                targetSpd = maxSpd;
+            }
+
+            state.speed += (targetSpd - state.speed) * (1 - Math.exp(-5.5 * dt));
+
+            state.pos.x += Math.sin(state.yaw) * state.speed * dt;
+            state.pos.z += Math.cos(state.yaw) * state.speed * dt;
+
+            // Vertical movement or Altitude Lock (~14m)
+            if (state.altitudeLock && !up && !down) {
+                state.pos.y += (STREET_SCAN_ALTITUDE - state.pos.y) * (1 - Math.exp(-4.5 * dt));
+                state.velY = 0;
+            } else {
+                const targetVelY = (up - down) * (turbo ? 24 : 15);
+                state.velY += (targetVelY - state.velY) * (1 - Math.exp(-7 * dt));
+                state.pos.y = state.pos.y + state.velY * dt;
+                if (down && state.pos.y <= MIN_ALTITUDE) {
+                    startLanding();
+                } else {
+                    state.pos.y = Math.max(MIN_ALTITUDE, Math.min(MAX_ALTITUDE, state.pos.y));
+                }
+            }
+
+            // Banking & forward pitch
+            const targetBank = -turnDir * 0.48;
+            state.bankAngle += (targetBank - state.bankAngle) * (1 - Math.exp(-8 * dt));
+
+            const speedRatio = Math.min(1, Math.abs(state.speed) / BASE_SPEED);
+            const targetPitch = 0.28 + 1.12 * speedRatio;
+            state.flightPitch += (targetPitch - state.flightPitch) * (1 - Math.exp(-6 * dt));
+
+            bodyPivot.rotation.x = state.flightPitch;
+            bodyPivot.rotation.z = state.bankAngle;
+            armRPivot.rotation.x = -Math.PI * (0.4 + 0.58 * speedRatio);
+            armLPivot.rotation.x = 0.15 * speedRatio;
+
+            updateCapeWave(totalTime || 0, Math.abs(state.speed) + 4);
+
+            const targetFov = turbo && Math.abs(state.speed) > BASE_SPEED ? 76 : (60 + Math.min(8, Math.abs(state.speed) * 0.15));
+            if (Math.abs(camera.fov - targetFov) > 0.05) {
+                camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-5 * dt));
+                camera.updateProjectionMatrix();
+            }
+        }
+
+        rootGroup.position.set(state.pos.x, state.pos.y, state.pos.z);
+        rootGroup.rotation.y = state.yaw;
+
+        // Camera tracking (eye-level over-shoulder when grounded, cinematic 3rd-person in flight)
+        const isGroundedCam = state.phase === 'grounded';
+        const followDist = isGroundedCam ? 3.2 : (7.2 + Math.abs(state.speed) * 0.065);
+        const followHeight = isGroundedCam ? 2.05 : (state.phase === 'takeoff' ? 2.4 : (2.6 + Math.abs(state.speed) * 0.015));
+        const desiredCamX = state.pos.x - Math.sin(state.yaw) * followDist + camShakeX;
+        const desiredCamY = Math.max(1.6, state.pos.y + followHeight + camShakeY);
+        const desiredCamZ = state.pos.z - Math.cos(state.yaw) * followDist;
+
+        if (!state.camInitialized) {
+            state.camPos.x = desiredCamX;
+            state.camPos.y = desiredCamY;
+            state.camPos.z = desiredCamZ;
+            state.camInitialized = true;
+        } else {
+            const camLerp = 1 - Math.exp(-(isGroundedCam ? 12 : 9) * dt);
+            state.camPos.x += (desiredCamX - state.camPos.x) * camLerp;
+            state.camPos.y += (desiredCamY - state.camPos.y) * camLerp;
+            state.camPos.z += (desiredCamZ - state.camPos.z) * camLerp;
+        }
+
+        camera.position.set(state.camPos.x, state.camPos.y, state.camPos.z);
+        const lookAhead = isGroundedCam ? 10.0 : (state.phase === 'takeoff' ? 1.5 : (4.0 + Math.abs(state.speed) * 0.08));
+        const lookY = isGroundedCam ? (state.pos.y + 1.85) : (state.pos.y + 0.8);
+        camera.lookAt(
+            state.pos.x + Math.sin(state.yaw) * lookAhead,
+            lookY,
+            state.pos.z + Math.cos(state.yaw) * lookAhead
+        );
+
+        syncHUD();
+    }
+
+    // --- Input Listeners ---
+    function isInputFocused() {
+        const tag = document.activeElement ? document.activeElement.tagName : '';
+        return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    }
+
+    function bindEvents() {
+        window.addEventListener('keydown', (e) => {
+            if (!state.active) return;
+            if (isInputFocused()) return;
+            const k = String(e.key || '').toLowerCase();
+            if (!k) return;
+            if (k === 'escape') {
+                e.preventDefault();
+                if (typeof window.exitSupermanMode === 'function') window.exitSupermanMode();
+                return;
+            }
+            if (k === 'l') {
+                e.preventDefault();
+                toggleLandTakeoff();
+                return;
+            }
+            if (['w', 'a', 's', 'd', 'e', 'c', 'shift', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+                e.preventDefault();
+                keysHeld.add(k);
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (!state.active) return;
+            const k = String(e.key || '').toLowerCase();
+            keysHeld.delete(k);
+        });
+
+        window.addEventListener('blur', () => {
+            keysHeld.clear();
+            Object.keys(touchState).forEach(k => { touchState[k] = false; });
+        });
+
+        const lockBtn = document.getElementById('superman-lock-btn');
+        if (lockBtn) {
+            lockBtn.addEventListener('click', () => {
+                toggleAltitudeLock();
+                lockBtn.blur();
+            });
+        }
+
+        const exitBtn = document.getElementById('superman-exit-btn');
+        if (exitBtn) {
+            exitBtn.addEventListener('click', () => {
+                if (typeof window.exitSupermanMode === 'function') window.exitSupermanMode();
+                exitBtn.blur();
+            });
+        }
+
+        const landBtn = document.getElementById('superman-land-btn');
+        if (landBtn) {
+            landBtn.addEventListener('click', () => {
+                toggleLandTakeoff();
+                landBtn.blur();
+            });
+        }
+
+        const mobBtns = document.querySelectorAll('#superman-mobile-controls [data-fly]');
+        mobBtns.forEach(btn => {
+            const action = btn.getAttribute('data-fly');
+            if (!action || !(action in touchState)) return;
+            const setPressed = (on) => {
+                touchState[action] = on;
+                btn.classList.toggle('is-pressed', on);
+            };
+            btn.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                setPressed(true);
+            });
+            ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => {
+                btn.addEventListener(ev, () => setPressed(false));
+            });
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bindEvents);
+    } else {
+        bindEvents();
+    }
+
+    window.SupermanMode = {
+        get active() { return state.active; },
+        get position() { return state.pos; },
+        enter,
+        exit,
+        update,
+        toggleAltitudeLock,
+        toggleLandTakeoff
+    };
+})();

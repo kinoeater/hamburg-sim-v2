@@ -1610,6 +1610,60 @@ renderer.domElement.addEventListener('pointerup', e => {
     }
 });
 
+window.enterSupermanMode = function () {
+    if (!window.SupermanMode || typeof window.SupermanMode.enter !== 'function') return;
+    if (typeof closeGameMenu === 'function') closeGameMenu();
+    speed = 0;
+    targetSpeed = 0;
+    isReverseKeyHeld = false;
+    heldDriveKeys.clear();
+    freeCamKeys.clear();
+    window._preSupermanFollowCam = followCamera;
+    window.SupermanMode.enter({ scene, car });
+};
+
+window.exitSupermanMode = function () {
+    if (!window.SupermanMode || typeof window.SupermanMode.exit !== 'function') return;
+    window.SupermanMode.exit();
+    followCamera = (window._preSupermanFollowCam !== undefined) ? window._preSupermanFollowCam : true;
+    controls.enabled = !followCamera;
+    if (car) {
+        camYaw = car.rotation.y;
+        if (followCamera) {
+            camera.position.set(
+                car.position.x - Math.sin(camYaw) * 10,
+                car.position.y + 4.5,
+                car.position.z - Math.cos(camYaw) * 10
+            );
+            camera.lookAt(car.position.x, car.position.y + 1.5, car.position.z);
+        }
+    }
+    camera.fov = 60;
+    camera.updateProjectionMatrix();
+};
+
+function updateSupermanStreetHUD(sx, sz) {
+    if (typeof roadGraph === 'undefined' || !roadGraph || !streetHudEl) return;
+    let bestName = '';
+    let bestD2 = 160 * 160;
+    roadGraph.forEach((node) => {
+        if (!node || !node.neighbors) return;
+        const dx = node.x - sx;
+        const dz = node.z - sz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestD2 && node.neighbors.length) {
+            const nb = node.neighbors[0];
+            if (nb && nb.name) {
+                bestD2 = d2;
+                bestName = nb.name;
+            }
+        }
+    });
+    if (bestName && streetHudEl.innerText !== bestName) {
+        streetHudEl.innerText = bestName;
+    }
+}
+
 window.addEventListener('keydown', (e) => {
     if (typeof window.isSimulationPaused === 'function' && window.isSimulationPaused()) {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -1621,6 +1675,7 @@ window.addEventListener('keydown', (e) => {
     if (isRegionLoading) return;
     const activeTag = document.activeElement ? document.activeElement.tagName : '';
     if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') return;
+    if (window.SupermanMode && window.SupermanMode.active) return;
     if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'n' || e.key === 'N')) {
         e.preventDefault();
         toggleMinimap();
@@ -3547,6 +3602,7 @@ function updateAutoAuditDriver(dt) {
 }
 
 function reportExamViolation(severity, code, message) {
+    if (window.SupermanMode && window.SupermanMode.active) return;
     if (window.AutoAudit && window.AutoAudit.active) {
         window.AutoAudit.recordViolation(code);
     }
@@ -4126,6 +4182,14 @@ function animate() {
         });
     }
 
+    const isSuperman = !!(window.SupermanMode && window.SupermanMode.active);
+    if (isSuperman) {
+        if (isFreeTrafficEnabled() && window.Cyclists) window.Cyclists.update(dt, typeof trafficLights !== 'undefined' ? trafficLights : []);
+        if (typeof window.updateSBahnTrains === 'function') window.updateSBahnTrains(dt);
+        if (window.SupermanMode.position) {
+            updateSupermanStreetHUD(window.SupermanMode.position.x, window.SupermanMode.position.z);
+        }
+    } else {
     const mustStopForPed = isFreeTrafficEnabled() ? checkZebraAndPedestrians() : false;
     const mustStopForCat = checkCrossingCats();
     const busState = checkNearbyBuses();
@@ -4260,6 +4324,7 @@ function animate() {
             if (targetSpeed > maxArenaMs) targetSpeed = maxArenaMs;
             if (speed > maxArenaMs) speed = Math.max(maxArenaMs, speed - 8.0 * dt);
         }
+        const joyX = (window.simJoystick && typeof window.simJoystick.x === 'number') ? window.simJoystick.x : 0;
         const steerL = (heldDriveKeys.has('a') || heldDriveKeys.has('arrowleft')) ? 1 : 0;
         const steerR = (heldDriveKeys.has('d') || heldDriveKeys.has('arrowright')) ? 1 : 0;
         window.ExamArena.update(dt, {
@@ -4267,9 +4332,9 @@ function animate() {
             turnSignal,
             leftSignal: turnSignal === 'left' || turnIntent === 'left',
             turnIntent,
-            steerInput: steerL - steerR,
-            rightLaneChoice: heldDriveKeys.has('d') || heldDriveKeys.has('arrowright'),
-            leftLaneChoice: heldDriveKeys.has('a') || heldDriveKeys.has('arrowleft'),
+            steerInput: Math.max(-1, Math.min(1, (steerL - steerR) - joyX)),
+            rightLaneChoice: heldDriveKeys.has('d') || heldDriveKeys.has('arrowright') || joyX > 0.35,
+            leftLaneChoice: heldDriveKeys.has('a') || heldDriveKeys.has('arrowleft') || joyX < -0.35,
             onCancelTurnSignal: () => { turnSignal = null; },
             onStopImmediate: () => { speed = 0; targetSpeed = 0; },
             reportViolation: typeof reportExamViolation === 'function' ? reportExamViolation : null,
@@ -4278,6 +4343,14 @@ function animate() {
     }
 
     if (!(window.ExamArena && window.ExamArena.active) && currentFromId && currentToId) {
+        const joyX = (window.simJoystick && typeof window.simJoystick.x === 'number') ? window.simJoystick.x : 0;
+        const nextJoyZone = joyX < -0.35 ? 'left' : (joyX > 0.35 ? 'right' : (Math.abs(joyX) <= 0.18 ? 'straight' : (window._joyTurnZone || 'straight')));
+        if (nextJoyZone !== (window._joyTurnZone || 'straight')) {
+            window._joyTurnZone = nextJoyZone;
+            if (nextJoyZone === 'left' || nextJoyZone === 'right') {
+                setTurnIntent(nextJoyZone, 'joystick');
+            }
+        }
         if (!activeTurnAnim) {
             edgeDist = Math.max(0, edgeDist + speed * dt);
         }
@@ -4939,7 +5012,10 @@ function animate() {
             if (lblEl) lblEl.innerText = txt;
         }
     }
-    if (followCamera) {
+    }
+    if (isSuperman) {
+        window.SupermanMode.update(dt, camera, totalTime);
+    } else if (followCamera) {
         if (camYaw === null) camYaw = car.rotation.y;
         camYaw += normalizeAngle(car.rotation.y - camYaw) * (1 - Math.exp(-7 * dt));
         if (shoulderLookMinTimer > 0) shoulderLookMinTimer = Math.max(0, shoulderLookMinTimer - dt);
@@ -4987,18 +5063,21 @@ function animate() {
         controls.update();
     }
 
-    const targetFov = Math.abs(speed) > 8.3
-        ? 60 + Math.min(8, Math.max(0, Math.abs(speed) - 8.3) * 0.35)
-        : 60;
-    if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov += (targetFov - camera.fov) * Math.min(1, 3 * dt);
-        camera.updateProjectionMatrix();
+    if (!isSuperman) {
+        const targetFov = Math.abs(speed) > 8.3
+            ? 60 + Math.min(8, Math.max(0, Math.abs(speed) - 8.3) * 0.35)
+            : 60;
+        if (Math.abs(camera.fov - targetFov) > 0.05) {
+            camera.fov += (targetFov - camera.fov) * Math.min(1, 3 * dt);
+            camera.updateProjectionMatrix();
+        }
     }
 
-    if (typeof updateExamDestinationHUD === 'function' && car) updateExamDestinationHUD();
-    if (typeof window.updateNavigationHUD === 'function' && car) window.updateNavigationHUD(car);
-    if (typeof window.updateHamburgPoiVisibility === 'function' && car) window.updateHamburgPoiVisibility(car.position.x, car.position.z);
-    if (window.HumanNPCs && car) window.HumanNPCs.update(dt, car);
+    const activeFocusPos = isSuperman && window.SupermanMode.position ? window.SupermanMode.position : (car ? car.position : null);
+    if (!isSuperman && typeof updateExamDestinationHUD === 'function' && car) updateExamDestinationHUD();
+    if (!isSuperman && typeof window.updateNavigationHUD === 'function' && car) window.updateNavigationHUD(car);
+    if (typeof window.updateHamburgPoiVisibility === 'function' && activeFocusPos) window.updateHamburgPoiVisibility(activeFocusPos.x, activeFocusPos.z);
+    if (window.HumanNPCs && activeFocusPos) window.HumanNPCs.update(dt, isSuperman ? { position: activeFocusPos } : car);
     if (minimapVisible) renderMinimap();
 
     if (window.AutoAudit && window.AutoAudit.active) {
