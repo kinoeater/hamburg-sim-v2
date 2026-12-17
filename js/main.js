@@ -5428,13 +5428,13 @@ const minimapCanvas = (() => {
     c.height = MINIMAP_SIZE;
     c.style.cssText = [
         'position:fixed',
-        'top:52px',
+        'top:102px',
         'left:10px',
         'z-index:1200',
-        'width:260px',
-        'height:260px',
-        'max-width:min(260px, 46vw)',
-        'max-height:min(260px, 46vw)',
+        'width:240px',
+        'height:240px',
+        'max-width:min(240px, 44vw)',
+        'max-height:min(240px, 44vw)',
         'border-radius:12px',
         'background:rgba(15,23,42,0.85)',
         'border:2px solid rgba(255,255,255,0.25)',
@@ -5457,21 +5457,22 @@ const minimapHintEl = (() => {
     el.setAttribute('aria-label', 'Harita ve Rota');
     el.innerHTML = '<svg class="hud-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg><span class="btn-label" id="minimap-hint-label">Harita</span>';
     el.style.cssText = [
-        'position:fixed',
-        'top:10px',
-        'left:112px',
-        'z-index:1201',
         'padding:6px 10px',
         'border-radius:8px',
         'background:rgba(15,23,42,0.82)',
         'color:#cbd5e1',
         'border:1px solid rgba(255,255,255,0.2)',
-        'font:600 11px/1.2 system-ui,-apple-system,sans-serif',
+        'font:600 12px/1.2 system-ui,-apple-system,sans-serif',
         'cursor:pointer',
-        'user-select:none'
+        'user-select:none',
+        'display:inline-flex',
+        'align-items:center',
+        'gap:5px'
     ].join(';');
     el.addEventListener('click', () => toggleMinimap());
-    if (document.body) document.body.appendChild(el);
+    const slot = document.getElementById('minimap-hint-slot');
+    if (slot) slot.appendChild(el);
+    else if (document.body) document.body.appendChild(el);
     return el;
 })();
 

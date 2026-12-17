@@ -402,19 +402,79 @@
         <div id="loading-text">⏳ Harita ve trafik levhaları yükleniyor...</div>
     </div>
 
-    <div id="info" class="collapsed">
-        <button id="info-toggle-btn" aria-label="Menü" onclick="toggleInfoPanel(); this.blur();"><svg class="hud-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg><span class="btn-label"> Menü</span></button>
-    </div>
+    <div id="left-hud-dock">
+        <div id="left-hud-top-row" class="left-hud-top-row">
+            <div id="info" class="collapsed">
+                <button id="info-toggle-btn" aria-label="Menü" onclick="toggleInfoPanel(); this.blur();"><svg class="hud-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg><span class="btn-label"> Menü</span></button>
+            </div>
+            <div id="minimap-hint-slot"></div>
+            <div id="superman-hud" aria-hidden="true">
+                <button type="button" id="superman-exit-btn" class="superman-hud-btn superman-exit-btn">🔄 Reset</button>
+            </div>
+        </div>
 
-    <button id="cassette-hud-btn" type="button" class="cassette-badge cassette-badge-icon" aria-label="Oto Teyp" title="Oto Teyp (M: Çal/Duraklat)">
-        <svg class="cassette-mini-svg" viewBox="0 0 28 18" width="24" height="16" aria-hidden="true">
-            <rect x="1" y="1" width="26" height="16" rx="2" fill="#1e222a" stroke="#64748b" stroke-width="1.2"/>
-            <rect x="4" y="3" width="20" height="4.5" rx="0.8" fill="#d97706"/>
-            <circle class="mini-reel mini-reel-l" cx="9" cy="11.5" r="2.3" fill="#0f172a" stroke="#fbbf24" stroke-width="1"/>
-            <circle class="mini-reel mini-reel-r" cx="19" cy="11.5" r="2.3" fill="#0f172a" stroke="#fbbf24" stroke-width="1"/>
-            <rect x="11.5" y="10.2" width="5" height="2.6" rx="0.5" fill="#090d16"/>
-        </svg>
-    </button>
+        <div id="cassette-hud-btn" class="cassette-headunit" aria-label="Oto Teyp">
+            <div class="headunit-face">
+                <button id="cassette-hud-prev" type="button" class="hu-btn" title="Önceki Parça / Kaset" aria-label="Önceki">&#9664;&#9664;</button>
+                <button id="cassette-hud-play" type="button" class="hu-btn hu-btn-play" title="Çal / Duraklat (M)" aria-label="Çal">&#9654;</button>
+                <button id="cassette-hud-next" type="button" class="hu-btn" title="Sonraki Parça / Kaset" aria-label="Sonraki">&#9654;&#9654;</button>
+                <div class="hu-lcd" id="cassette-hud-lcd-area" role="button" tabindex="0" title="Menüyü Aç / Kapat">
+                    <span class="hu-lcd-tag" id="cassette-hud-tag">STOP</span>
+                    <span class="hu-lcd-track-vp"><span class="hu-lcd-track" id="cassette-hud-track">Gece Otobanı '93</span></span>
+                </div>
+                <button id="cassette-drawer-toggle" type="button" class="hu-drawer-toggle" aria-expanded="false" aria-controls="cassette-inline-drawer" title="Müzik Ekle / Kaset Rafı">&#9662;</button>
+            </div>
+            <div id="cassette-inline-drawer" class="hu-drawer" aria-hidden="true">
+                <div class="hu-drawer-cassette">
+                    <svg class="cassette-svg hu-cassette-svg" viewBox="0 0 260 120" aria-hidden="true">
+                        <rect x="6" y="6" width="248" height="108" rx="9" fill="#23262e" stroke="#475569" stroke-width="2"/>
+                        <circle cx="16" cy="16" r="2.5" fill="#64748b"/>
+                        <circle cx="244" cy="16" r="2.5" fill="#64748b"/>
+                        <circle cx="16" cy="104" r="2.5" fill="#64748b"/>
+                        <circle cx="244" cy="104" r="2.5" fill="#64748b"/>
+                        <rect x="22" y="14" width="216" height="32" rx="3" fill="#f3ebd3"/>
+                        <rect x="22" y="14" width="216" height="7" rx="2" fill="#0284c7"/>
+                        <line x1="28" y1="38" x2="232" y2="38" stroke="#cbd5e1" stroke-width="1"/>
+                        <text id="cassette-inline-svg-label" x="130" y="34" text-anchor="middle" fill="#1e293b" font-size="11.5" font-weight="700" font-family="'Courier New', monospace">Gece Otobanı '93</text>
+                        <rect x="44" y="54" width="172" height="34" rx="5" fill="#0d1117" stroke="#334155" stroke-width="1.5"/>
+                        <rect x="98" y="62" width="64" height="18" rx="2" fill="#111827" stroke="#475569" stroke-width="1"/>
+                        <line x1="78" y1="71" x2="182" y2="71" stroke="#78350f" stroke-width="3" opacity="0.7"/>
+                        <g transform="translate(76 71)">
+                            <g class="cassette-reel">
+                                <circle r="13" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.5"/>
+                                <circle r="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/>
+                                <line x1="0" y1="-11" x2="0" y2="-6" stroke="#f8fafc" stroke-width="2"/>
+                                <line x1="9.5" y1="5.5" x2="5.2" y2="3" stroke="#f8fafc" stroke-width="2"/>
+                                <line x1="-9.5" y1="5.5" x2="-5.2" y2="3" stroke="#f8fafc" stroke-width="2"/>
+                            </g>
+                        </g>
+                        <g transform="translate(184 71)">
+                            <g class="cassette-reel">
+                                <circle r="13" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.5"/>
+                                <circle r="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/>
+                                <line x1="0" y1="-11" x2="0" y2="-6" stroke="#f8fafc" stroke-width="2"/>
+                                <line x1="9.5" y1="5.5" x2="5.2" y2="3" stroke="#f8fafc" stroke-width="2"/>
+                                <line x1="-9.5" y1="5.5" x2="-5.2" y2="3" stroke="#f8fafc" stroke-width="2"/>
+                            </g>
+                        </g>
+                        <polygon points="58,114 68,95 192,95 202,114" fill="#17191f" stroke="#334155" stroke-width="1.2"/>
+                        <circle cx="88" cy="105" r="3" fill="#090d16" stroke="#475569" stroke-width="1"/>
+                        <circle cx="172" cy="105" r="3" fill="#090d16" stroke="#475569" stroke-width="1"/>
+                    </svg>
+                </div>
+                <div class="hu-drawer-vol">
+                    <span>SES</span>
+                    <input id="cassette-inline-vol" type="range" min="0" max="100" step="1" value="45" aria-label="Ses">
+                </div>
+                <div id="cassette-inline-shelf" class="hu-drawer-shelf"></div>
+                <div class="hu-drawer-add">
+                    <input id="cassette-inline-yt-name" type="text" maxlength="32" placeholder="Parça / Kaset Adı" autocomplete="off">
+                    <input id="cassette-inline-yt-url" type="url" placeholder="YouTube Video / Playlist Linki" autocomplete="off">
+                    <button id="cassette-inline-yt-add" type="button" class="hu-add-btn">+ Müzik Ekle &amp; Çal</button>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <button id="superman-hud-btn" type="button" class="superman-badge" aria-label="Superman Modu" title="Superman Modu (Başlat / Çık)">
         <span class="superman-badge-title">Superman</span>
@@ -1061,9 +1121,6 @@
     <script src="js/cyclists.js"></script>
     <script src="js/left_turn_scenario.js"></script>
     <script src="js/examArena.js"></script>
-    <div id="superman-hud" aria-hidden="true">
-        <button type="button" id="superman-exit-btn" class="superman-hud-btn superman-exit-btn">🔄 Reset</button>
-    </div>
 
     <div id="sim-joystick-wrap" role="application" aria-label="Yön ve Uçuş Joystick">
         <div class="sim-joystick-knob"></div>

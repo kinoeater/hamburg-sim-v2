@@ -490,8 +490,15 @@
             return !!(cassetteHudBtnRef && cassetteHudBtnRef.classList.contains('is-playing'));
         },
 
+        isAutoplayAllowed() {
+            if (window.CarCassette && typeof window.CarCassette.isAutoplayEnabled === 'function') {
+                return !!window.CarCassette.isAutoplayEnabled();
+            }
+            return true;
+        },
+
         targetVolume() {
-            if (!state.themeEnabled || this.isCassettePlaying()) return 0.0001;
+            if (!state.themeEnabled || !this.isAutoplayAllowed() || this.isCassettePlaying()) return 0.0001;
             return 0.17;
         },
 
@@ -521,7 +528,7 @@
         },
 
         playTakeoffMotif() {
-            if (!state.themeEnabled || this.isCassettePlaying()) return;
+            if (!state.themeEnabled || !this.isAutoplayAllowed() || this.isCassettePlaying()) return;
             try {
                 const ctx = this.ensureNodes();
                 if (!ctx) return;
@@ -536,6 +543,7 @@
         },
 
         startLoop() {
+            if (!state.themeEnabled || !this.isAutoplayAllowed()) return;
             try {
                 const ctx = this.ensureNodes();
                 if (!ctx) return;
@@ -543,12 +551,13 @@
                 this.step = 0;
                 this.accumSec = 10; // trigger first beat immediately on next tick
                 this.masterGain.gain.setTargetAtTime(this.targetVolume(), ctx.currentTime, 0.25);
+                notifyThemeChanged();
             } catch (_) {}
         },
 
         tickFrame(dt) {
             if (!this.running || !state.themeEnabled || !state.active || state.phase !== 'flying') return;
-            if (this.isCassettePlaying()) {
+            if (!this.isAutoplayAllowed() || this.isCassettePlaying()) {
                 try {
                     if (this.masterGain && audioCtx) {
                         this.masterGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.08);
@@ -596,8 +605,24 @@
                     this.masterGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, fade ? 0.25 : 0.05);
                 }
             } catch (_) {}
+            notifyThemeChanged();
         }
     };
+
+    function notifyThemeChanged() {
+        try {
+            window.dispatchEvent(new CustomEvent('superman-theme-changed'));
+        } catch (_) {}
+    }
+
+    window.addEventListener('cassette-autoplay-changed', (e) => {
+        const allowed = !(e && e.detail && e.detail.autoplay === false);
+        if (!allowed) {
+            flightTheme.stopLoop(true);
+        } else if (state.active && state.phase === 'flying' && state.themeEnabled) {
+            flightTheme.startLoop();
+        }
+    });
 
     function trackGeo(g) { disposableGeos.push(g); return g; }
     function trackMat(m) { disposableMats.push(m); return m; }
@@ -896,14 +921,20 @@
         syncHUD();
     }
 
-    function toggleThemeEnabled() {
-        state.themeEnabled = !state.themeEnabled;
+    function setThemeEnabled(enabled) {
+        state.themeEnabled = !!enabled;
         if (state.themeEnabled && state.active && state.phase === 'flying') {
             flightTheme.startLoop();
         } else if (!state.themeEnabled) {
             flightTheme.stopLoop(true);
+        } else {
+            notifyThemeChanged();
         }
         syncHUD();
+    }
+
+    function toggleThemeEnabled() {
+        setThemeEnabled(!state.themeEnabled);
     }
 
     function toggleThemeStyle() {
@@ -1395,6 +1426,10 @@
         get stage() { return state.stage; },
         get position() { return state.pos; },
         get yaw() { return state.yaw; },
+        isFlying: () => !!(state.active && state.phase === 'flying'),
+        isThemeEnabled: () => !!state.themeEnabled,
+        isThemePlaying: () => !!(state.active && state.themeEnabled && flightTheme.running && !flightTheme.isCassettePlaying()),
+        setThemeEnabled,
         setStage,
         enter,
         exit,

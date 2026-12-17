@@ -41,6 +41,8 @@
         cassettes: [],
         activeId: SYNTH_TAPES[0].id,
         playing: false,
+        pausedSupermanTheme: false,
+        autoplay: true,
         volume: 45,
         panelOpen: false,
         drawerOpen: false,
@@ -53,6 +55,7 @@
         let savedUser = [];
         let savedActive = SYNTH_TAPES[0].id;
         let savedVol = 45;
+        let savedAutoplay = true;
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
             if (raw) {
@@ -64,11 +67,15 @@
                 if (typeof parsed.volume === 'number' && !Number.isNaN(parsed.volume)) {
                     savedVol = Math.max(0, Math.min(100, Math.round(parsed.volume)));
                 }
+                if (typeof parsed.autoplay === 'boolean') {
+                    savedAutoplay = parsed.autoplay;
+                }
             }
         } catch (_) { /* ignore storage errors */ }
 
         state.cassettes = [...SYNTH_TAPES, ...savedUser];
         state.volume = savedVol;
+        state.autoplay = savedAutoplay;
         if (state.cassettes.some(c => c.id === savedActive)) {
             state.activeId = savedActive;
         } else {
@@ -90,6 +97,7 @@
             localStorage.setItem(STORAGE_KEY, JSON.stringify({
                 activeId: state.activeId,
                 volume: state.volume,
+                autoplay: state.autoplay,
                 userCassettes
             }));
         } catch (_) { /* ignore storage errors */ }
@@ -483,23 +491,65 @@
         renderUI();
     }
 
+    function isSupermanThemeActive() {
+        return !state.playing && !!(window.SupermanMode && typeof window.SupermanMode.isThemePlaying === 'function' && window.SupermanMode.isThemePlaying());
+    }
+
+    function canResumeSupermanTheme() {
+        return !!(state.pausedSupermanTheme && !state.playing && window.SupermanMode && window.SupermanMode.active && typeof window.SupermanMode.isFlying === 'function' && window.SupermanMode.isFlying());
+    }
+
     function togglePlayPause() {
         synthEngine.playMechClick('tap');
         if (state.playing) {
             pauseCurrentCassette();
+        } else if (isSupermanThemeActive()) {
+            state.pausedSupermanTheme = true;
+            if (window.SupermanMode && typeof window.SupermanMode.setThemeEnabled === 'function') {
+                window.SupermanMode.setThemeEnabled(false);
+            }
+            renderUI();
+        } else if (canResumeSupermanTheme()) {
+            state.pausedSupermanTheme = false;
+            if (window.SupermanMode && typeof window.SupermanMode.setThemeEnabled === 'function') {
+                window.SupermanMode.setThemeEnabled(true);
+            }
+            renderUI();
         } else {
+            state.pausedSupermanTheme = false;
             playCurrentCassette();
         }
+    }
+
+    function setAutoplay(enabled) {
+        state.autoplay = !!enabled;
+        savePersistedState();
+        if (!state.autoplay && state.playing) {
+            pauseCurrentCassette();
+        } else {
+            renderUI();
+        }
+        try {
+            window.dispatchEvent(new CustomEvent('cassette-autoplay-changed', {
+                detail: { autoplay: state.autoplay }
+            }));
+        } catch (_) {}
+    }
+
+    function toggleAutoplay() {
+        synthEngine.playMechClick('tap');
+        setAutoplay(!state.autoplay);
     }
 
     function selectCassette(id, autoPlay = true) {
         const target = state.cassettes.find(c => c.id === id);
         if (!target) return;
         synthEngine.playMechClick('insert');
+        state.pausedSupermanTheme = false;
         state.activeId = target.id;
         state.statusDetail = target.name;
         savePersistedState();
-        if (autoPlay) {
+        if (autoPlay && state.autoplay) {
             playCurrentCassette();
         } else {
             stopAllEngines(null);
@@ -519,7 +569,7 @@
         if (!state.cassettes.length) return;
         const curIdx = state.cassettes.findIndex(c => c.id === state.activeId);
         const nextIdx = (curIdx + dir + state.cassettes.length) % state.cassettes.length;
-        selectCassette(state.cassettes[nextIdx].id, state.playing);
+        selectCassette(state.cassettes[nextIdx].id, state.playing && state.autoplay);
     }
 
     function setVolume(val) {
@@ -548,7 +598,7 @@
             locked: false
         });
         savePersistedState();
-        selectCassette(id, true);
+        selectCassette(id, state.autoplay);
         return true;
     }
 
@@ -589,8 +639,7 @@
         renderUI();
     }
 
-    function renderShelf() {
-        const listEl = document.getElementById('cassette-shelf-list');
+    function renderShelfInto(listEl) {
         if (!listEl) return;
         listEl.innerHTML = '';
 
@@ -627,32 +676,57 @@
         });
     }
 
+    function renderShelf() {
+        renderShelfInto(document.getElementById('cassette-shelf-list'));
+        renderShelfInto(document.getElementById('cassette-inline-shelf'));
+    }
+
     function renderUI() {
         const active = getActiveCassette();
         const activeName = active ? active.name : 'Oto Teyp';
         const lcdTitle = state.statusDetail || activeName;
+        const supermanPlaying = isSupermanThemeActive();
+        const effectivePlaying = state.playing || supermanPlaying;
+        const displayTitle = supermanPlaying ? 'Superman Tema' : lcdTitle;
+        const displayTag = supermanPlaying ? 'FLY' : (state.statusTag || (state.playing ? 'PLAY' : 'STOP'));
 
         const hudBtn = document.getElementById('cassette-hud-btn');
         if (hudBtn) {
-            hudBtn.classList.toggle('is-playing', state.playing);
+            hudBtn.classList.toggle('is-playing', effectivePlaying);
             hudBtn.classList.toggle('is-open', state.panelOpen);
-            const hudName = hudBtn.querySelector('.cassette-badge-name');
-            const viewportEl = hudBtn.querySelector('.cassette-badge-viewport');
-            const marqueeEl = hudBtn.querySelector('.cassette-badge-marquee');
-            const badgeText = state.playing ? lcdTitle : 'Oto Teyp';
-            if (hudName) hudName.textContent = badgeText;
-            if (marqueeEl) {
-                marqueeEl.classList.remove('needs-scroll');
-                if (state.playing) {
-                    const needsScroll = viewportEl
-                        ? (marqueeEl.scrollWidth > viewportEl.clientWidth + 2 || badgeText.length > 11)
-                        : (badgeText.length > 11);
-                    if (needsScroll) {
-                        void marqueeEl.offsetWidth;
-                        marqueeEl.classList.add('needs-scroll');
-                    }
+            const hudTag = document.getElementById('cassette-hud-tag');
+            if (hudTag) hudTag.textContent = displayTag;
+
+            const hudPlay = document.getElementById('cassette-hud-play');
+            if (hudPlay) {
+                hudPlay.classList.toggle('is-active', effectivePlaying);
+                hudPlay.innerHTML = effectivePlaying ? '&#10074;&#10074;' : '&#9654;';
+                hudPlay.setAttribute('aria-label', effectivePlaying ? 'Duraklat' : 'Çal');
+            }
+
+            const hudTrack = document.getElementById('cassette-hud-track');
+            const hudVp = hudBtn.querySelector('.hu-lcd-track-vp');
+            if (hudTrack) {
+                hudTrack.textContent = displayTitle;
+                hudTrack.classList.remove('needs-scroll');
+                const needsScroll = hudVp
+                    ? (hudTrack.scrollWidth > hudVp.clientWidth + 2 || displayTitle.length > 14)
+                    : (displayTitle.length > 14);
+                if (needsScroll) {
+                    void hudTrack.offsetWidth;
+                    hudTrack.classList.add('needs-scroll');
                 }
             }
+        }
+
+        const inlineSvgLabel = document.getElementById('cassette-inline-svg-label');
+        if (inlineSvgLabel) {
+            inlineSvgLabel.textContent = (supermanPlaying ? 'Superman Tema' : activeName).slice(0, 26);
+        }
+
+        const inlineVol = document.getElementById('cassette-inline-vol');
+        if (inlineVol && Number(inlineVol.value) !== state.volume) {
+            inlineVol.value = String(state.volume);
         }
 
         const deck = document.getElementById('cassette-deck-panel');
@@ -699,6 +773,16 @@
         loadPersistedState();
 
         const hudBtn = document.getElementById('cassette-hud-btn');
+        const hudPrev = document.getElementById('cassette-hud-prev');
+        const hudPlay = document.getElementById('cassette-hud-play');
+        const hudNext = document.getElementById('cassette-hud-next');
+        const hudLcdArea = document.getElementById('cassette-hud-lcd-area');
+        const drawerToggle = document.getElementById('cassette-drawer-toggle');
+        const inlineDrawer = document.getElementById('cassette-inline-drawer');
+        const inlineVol = document.getElementById('cassette-inline-vol');
+        const inlineYtName = document.getElementById('cassette-inline-yt-name');
+        const inlineYtUrl = document.getElementById('cassette-inline-yt-url');
+        const inlineYtAdd = document.getElementById('cassette-inline-yt-add');
         const prevBtn = document.getElementById('cassette-btn-prev');
         const playBtn = document.getElementById('cassette-btn-play');
         const nextBtn = document.getElementById('cassette-btn-next');
@@ -709,11 +793,42 @@
         const ytAddBtn = document.getElementById('cassette-yt-add-btn');
         const panel = document.getElementById('cassette-deck-panel');
 
-        if (hudBtn) {
-            hudBtn.addEventListener('click', () => {
-                synthEngine.playMechClick('tap');
-                setPanelOpen(!state.panelOpen);
-                hudBtn.blur();
+        const toggleInlineDrawer = () => {
+            if (!inlineDrawer) return;
+            synthEngine.playMechClick('eject');
+            const open = !inlineDrawer.classList.contains('is-open');
+            inlineDrawer.classList.toggle('is-open', open);
+            inlineDrawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+            if (drawerToggle) {
+                drawerToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+                drawerToggle.textContent = open ? '▴' : '▾';
+                drawerToggle.blur();
+            }
+        };
+
+        if (hudPrev) hudPrev.addEventListener('click', () => { stepTrackOrCassette(-1); hudPrev.blur(); });
+        if (hudPlay) hudPlay.addEventListener('click', () => { togglePlayPause(); hudPlay.blur(); });
+        if (hudNext) hudNext.addEventListener('click', () => { stepTrackOrCassette(1); hudNext.blur(); });
+        if (hudLcdArea) hudLcdArea.addEventListener('click', toggleInlineDrawer);
+        if (drawerToggle && inlineDrawer) drawerToggle.addEventListener('click', toggleInlineDrawer);
+        window.addEventListener('superman-theme-changed', renderUI);
+        if (inlineVol) {
+            inlineVol.addEventListener('input', (e) => setVolume(e.target.value));
+            bindInputKeyGuard(inlineVol);
+        }
+        bindInputKeyGuard(inlineYtName);
+        bindInputKeyGuard(inlineYtUrl);
+        if (inlineYtAdd) {
+            inlineYtAdd.addEventListener('click', () => {
+                const ok = addYouTubeCassette(
+                    inlineYtName ? inlineYtName.value : '',
+                    inlineYtUrl ? inlineYtUrl.value : ''
+                );
+                if (ok) {
+                    if (inlineYtName) inlineYtName.value = '';
+                    if (inlineYtUrl) inlineYtUrl.value = '';
+                }
+                inlineYtAdd.blur();
             });
         }
         if (panel) {
@@ -764,6 +879,8 @@
     window.CarCassette = {
         togglePlayPause,
         isPlaying: () => !!state.playing,
+        isAutoplayEnabled: () => !!state.autoplay,
+        setAutoplay,
         openPanel: () => setPanelOpen(true),
         closePanel: () => setPanelOpen(false)
     };
