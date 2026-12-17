@@ -23,6 +23,7 @@
     const state = {
         active: false,
         phase: 'idle', // 'takeoff' | 'flying' | 'landing' | 'grounded'
+        stage: 'hazir', // 'hazir' | 'hedef-sorusu' | 'kalkis-comelme' | 'kalkis-firlama' | 'ucus' | 'yerde' | 'arabaya-donus'
         takeoffTimer: 0,
         takeoffPhase1: PHASE1_DUR,
         takeoffPhase2: PHASE2_END,
@@ -42,6 +43,24 @@
         joyLiftTriggered: false,
         joyLandTriggered: false
     };
+
+    const hudCache = {
+        active: null,
+        alt: null,
+        spd: null,
+        stage: null,
+        lock: null,
+        grounded: null,
+        theme: null,
+        themeStyle: null
+    };
+    let cassetteHudBtnRef = null;
+
+    function setStage(nextStage) {
+        if (state.stage === nextStage) return;
+        state.stage = nextStage;
+        try { console.info('[SupermanStage]', nextStage); } catch (_) {}
+    }
 
     // Three.js scene objects (disposed on exit)
     let sceneRef = null;
@@ -157,14 +176,46 @@
         } catch (_) { /* silent fallback */ }
     }
 
-    // --- Web Audio Automatic Flight Theme (0 KB Procedural) ---
+    // --- Web Audio Automatic Flight Theme (0 KB Procedural, frame-driven, voice-capped) ---
+    const MAX_THEME_VOICES = 8;
+    const THEME_PRESETS = {
+        hero: {
+            stepSec: 0.34,
+            bass: [65.41, 65.41, 98.0, 65.41, 87.31, 87.31, 98.0, 73.42],
+            chords: [
+                [130.81, 196.0, 261.63, 329.63],
+                [174.61, 220.0, 261.63, 349.23],
+                [196.0, 246.94, 293.66, 392.0],
+                [146.83, 220.0, 293.66, 349.23]
+            ],
+            melody: [
+                523.25, 0, 783.99, 1046.5,
+                987.77, 783.99, 659.25, 783.99,
+                698.46, 0, 880.0, 1046.5,
+                783.99, 659.25, 587.33, 0
+            ]
+        },
+        space: {
+            stepSec: 0.48,
+            bass: [73.42, 73.42, 65.41, 65.41, 58.27, 58.27, 65.41, 65.41],
+            chords: [
+                [146.83, 220.0, 293.66],
+                [130.81, 196.0, 261.63],
+                [116.54, 174.61, 233.08],
+                [130.81, 196.0, 293.66]
+            ],
+            melody: [587.33, 0, 880.0, 783.99, 659.25, 0, 587.33, 523.25, 587.33, 0, 880.0, 1174.66, 1046.5, 880.0, 783.99, 0]
+        }
+    };
+
     const flightTheme = {
         masterGain: null,
         filter: null,
         delay: null,
-        timer: null,
         step: 0,
+        accumSec: 0,
         running: false,
+        activeVoices: 0,
 
         ensureNodes() {
             const ctx = ensureAudioCtx();
@@ -181,7 +232,7 @@
                 this.delay = ctx.createDelay(1.0);
                 this.delay.delayTime.value = 0.28;
                 const fb = ctx.createGain();
-                fb.gain.value = 0.26;
+                fb.gain.value = 0.22;
                 this.delay.connect(fb);
                 fb.connect(this.delay);
 
@@ -195,25 +246,34 @@
 
         targetVolume() {
             if (!state.themeEnabled) return 0.0001;
-            const cassettePlaying = !!document.querySelector('#cassette-hud-btn.is-playing');
+            if (!cassetteHudBtnRef) cassetteHudBtnRef = document.getElementById('cassette-hud-btn');
+            const cassettePlaying = !!(cassetteHudBtnRef && cassetteHudBtnRef.classList.contains('is-playing'));
             return cassettePlaying ? 0.09 : 0.17;
         },
 
         playTone(freq, dur, type, vol, delaySec = 0) {
-            const ctx = this.ensureNodes();
-            if (!ctx || !this.filter || !freq) return;
-            const now = ctx.currentTime + delaySec;
-            const osc = ctx.createOscillator();
-            const g = ctx.createGain();
-            osc.type = type;
-            osc.frequency.setValueAtTime(freq, now);
-            g.gain.setValueAtTime(0.0001, now);
-            g.gain.exponentialRampToValueAtTime(vol, now + 0.05);
-            g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-            osc.connect(g);
-            g.connect(this.filter);
-            osc.start(now);
-            osc.stop(now + dur + 0.04);
+            if (this.activeVoices >= MAX_THEME_VOICES) return;
+            try {
+                const ctx = this.ensureNodes();
+                if (!ctx || !this.filter || !freq) return;
+                const now = ctx.currentTime + delaySec;
+                const osc = ctx.createOscillator();
+                const g = ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, now);
+                g.gain.setValueAtTime(0.0001, now);
+                g.gain.exponentialRampToValueAtTime(vol, now + 0.05);
+                g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+                osc.connect(g);
+                g.connect(this.filter);
+                this.activeVoices++;
+                osc.onended = () => {
+                    this.activeVoices = Math.max(0, this.activeVoices - 1);
+                    try { osc.disconnect(); g.disconnect(); } catch (_) {}
+                };
+                osc.start(now);
+                osc.stop(now + dur + 0.04);
+            } catch (_) {}
         },
 
         playTakeoffMotif() {
@@ -225,91 +285,60 @@
                 const notes = state.themeStyle === 'space'
                     ? [293.66, 440.0, 587.33, 880.0]
                     : [261.63, 392.0, 523.25, 659.25];
-                notes.forEach((f, idx) => {
-                    this.playTone(f, 0.65, 'triangle', 0.24, idx * 0.16);
-                });
+                for (let idx = 0; idx < notes.length; idx++) {
+                    this.playTone(notes[idx], 0.65, 'triangle', 0.24, idx * 0.16);
+                }
             } catch (_) {}
         },
 
         startLoop() {
-            if (this.running) return;
             try {
                 const ctx = this.ensureNodes();
                 if (!ctx) return;
                 this.running = true;
                 this.step = 0;
+                this.accumSec = 10; // trigger first beat immediately on next tick
                 this.masterGain.gain.setTargetAtTime(this.targetVolume(), ctx.currentTime, 0.25);
+            } catch (_) {}
+        },
 
-                const presets = {
-                    hero: {
-                        stepMs: 340,
-                        bass: [65.41, 65.41, 98.0, 65.41, 87.31, 87.31, 98.0, 73.42],
-                        chords: [
-                            [130.81, 196.0, 261.63, 329.63], // Cmaj
-                            [174.61, 220.0, 261.63, 349.23], // Fmaj
-                            [196.0, 246.94, 293.66, 392.0],  // Gmaj
-                            [146.83, 220.0, 293.66, 349.23]  // Dm7
-                        ],
-                        melody: [
-                            523.25, 0, 783.99, 1046.5,
-                            987.77, 783.99, 659.25, 783.99,
-                            698.46, 0, 880.0, 1046.5,
-                            783.99, 659.25, 587.33, 0
-                        ]
-                    },
-                    space: {
-                        stepMs: 480,
-                        bass: [73.42, 73.42, 65.41, 65.41, 58.27, 58.27, 65.41, 65.41],
-                        chords: [
-                            [146.83, 220.0, 293.66],
-                            [130.81, 196.0, 261.63],
-                            [116.54, 174.61, 233.08],
-                            [130.81, 196.0, 293.66]
-                        ],
-                        melody: [587.33, 0, 880.0, 783.99, 659.25, 0, 587.33, 523.25, 587.33, 0, 880.0, 1174.66, 1046.5, 880.0, 783.99, 0]
-                    }
-                };
-
-                const tick = () => {
-                    if (!this.running || !state.active || state.phase !== 'flying') return;
-                    const cfg = presets[state.themeStyle] || presets.hero;
-                    const s = this.step % 16;
-                    if (ctx && this.masterGain) {
-                        this.masterGain.gain.setTargetAtTime(this.targetVolume(), ctx.currentTime, 0.2);
-                    }
-                    // Steady rhythmic march bass root & fifths
-                    if (s % 2 === 0 && cfg.bass) {
-                        const bFreq = cfg.bass[Math.floor(s / 2) % cfg.bass.length];
-                        this.playTone(bFreq, 0.32, 'triangle', 0.24);
-                        if (s % 4 === 0) {
-                            this.playTone(bFreq * 1.5, 0.22, 'sine', 0.14);
-                        }
-                    }
-                    // Bright filtered chord progression
+        tickFrame(dt) {
+            if (!this.running || !state.themeEnabled || !state.active || state.phase !== 'flying') return;
+            const cfg = THEME_PRESETS[state.themeStyle] || THEME_PRESETS.hero;
+            this.accumSec += dt;
+            if (this.accumSec < cfg.stepSec) return;
+            this.accumSec = 0;
+            try {
+                const ctx = this.ensureNodes();
+                if (!ctx) return;
+                if (this.masterGain) {
+                    this.masterGain.gain.setTargetAtTime(this.targetVolume(), ctx.currentTime, 0.2);
+                }
+                const s = this.step % 16;
+                if (s % 2 === 0 && cfg.bass) {
+                    const bFreq = cfg.bass[Math.floor(s / 2) % cfg.bass.length];
+                    this.playTone(bFreq, 0.32, 'triangle', 0.24);
                     if (s % 4 === 0) {
-                        const ch = cfg.chords[(s / 4) % cfg.chords.length];
-                        ch.forEach(f => this.playTone(f, 1.25, 'sawtooth', 0.065));
+                        this.playTone(bFreq * 1.5, 0.22, 'sine', 0.14);
                     }
-                    // Ascending fifth / octave heroic fanfare melody
-                    const m = cfg.melody[s % cfg.melody.length];
-                    if (m > 0) {
-                        this.playTone(m, 0.55, 'triangle', 0.17);
+                }
+                if (s % 4 === 0) {
+                    const ch = cfg.chords[(s / 4) % cfg.chords.length];
+                    for (let i = 0; i < ch.length; i++) {
+                        this.playTone(ch[i], 1.15, 'sawtooth', 0.06);
                     }
-                    this.step++;
-                };
-
-                tick();
-                const ms = (presets[state.themeStyle] || presets.hero).stepMs;
-                this.timer = setInterval(tick, ms);
+                }
+                const m = cfg.melody[s % cfg.melody.length];
+                if (m > 0) {
+                    this.playTone(m, 0.55, 'triangle', 0.17);
+                }
+                this.step++;
             } catch (_) {}
         },
 
         stopLoop(fade = true) {
             this.running = false;
-            if (this.timer) {
-                clearInterval(this.timer);
-                this.timer = null;
-            }
+            this.accumSec = 0;
             try {
                 if (this.masterGain && audioCtx) {
                     this.masterGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, fade ? 0.25 : 0.05);
@@ -530,7 +559,8 @@
             state.yaw = car.rotation.y;
             buildHeroAndEffects(scene);
             if (shockRing) shockRing.visible = false;
-            rocks.forEach(r => { r.mesh.visible = false; });
+            for (let i = 0; i < rocks.length; i++) rocks[i].mesh.visible = false;
+            setStage('yerde');
         } else {
             state.startPos = { x: car.position.x, y: car.position.y, z: car.position.z };
             state.pos = { x: car.position.x, y: car.position.y, z: car.position.z };
@@ -538,6 +568,7 @@
             buildHeroAndEffects(scene);
             playTakeoffTensionSFX();
             flightTheme.playTakeoffMotif();
+            setStage('kalkis-comelme');
         }
 
         document.body.classList.add('superman-active');
@@ -575,6 +606,7 @@
         });
         playTakeoffTensionSFX();
         flightTheme.playTakeoffMotif();
+        setStage('kalkis-comelme');
         syncHUD();
     }
 
@@ -597,6 +629,7 @@
 
     function exit() {
         if (!state.active) return;
+        setStage('arabaya-donus');
         state.active = false;
         state.phase = 'idle';
         keysHeld.clear();
@@ -633,48 +666,74 @@
     }
 
     function syncHUD() {
-        const hudEl = document.getElementById('superman-hud');
-        if (hudEl) {
-            hudEl.classList.toggle('is-active', state.active);
-        }
-        const altEl = document.getElementById('superman-alt');
-        if (altEl) altEl.textContent = `${Math.max(0, Math.round(state.pos.y))} m`;
-
-        const spdEl = document.getElementById('superman-spd');
-        if (spdEl) spdEl.textContent = `${Math.round(Math.abs(state.speed) * 3.6)} km/h`;
-
-        const lockBtn = document.getElementById('superman-lock-btn');
-        if (lockBtn) {
-            lockBtn.classList.toggle('is-active', state.altitudeLock);
-            lockBtn.textContent = state.altitudeLock ? '🔒 İrtifa Kilidi (14m)' : '🔓 İrtifa Kilidi';
+        if (hudCache.active !== state.active) {
+            hudCache.active = state.active;
+            const hudEl = document.getElementById('superman-hud');
+            if (hudEl) hudEl.classList.toggle('is-active', state.active);
+            const badgeBtn = document.getElementById('superman-hud-btn');
+            if (badgeBtn) badgeBtn.classList.toggle('is-active', state.active);
         }
 
-        const landBtn = document.getElementById('superman-land-btn');
-        if (landBtn) {
-            const isGrounded = state.phase === 'grounded';
-            landBtn.textContent = isGrounded ? '⬆ Uç' : '⬇ İn';
-            landBtn.classList.toggle('is-grounded', isGrounded);
+        const altVal = `${Math.max(0, Math.round(state.pos.y))} m`;
+        if (hudCache.alt !== altVal) {
+            hudCache.alt = altVal;
+            const altEl = document.getElementById('superman-alt');
+            if (altEl) altEl.textContent = altVal;
         }
 
-        const themeBtn = document.getElementById('superman-theme-btn');
-        if (themeBtn) {
-            themeBtn.classList.toggle('is-active', state.themeEnabled);
-            themeBtn.textContent = state.themeEnabled ? '🎵 Tema: Açık' : '🔇 Tema: Kapalı';
+        const spdVal = `${Math.round(Math.abs(state.speed) * 3.6)} km/h`;
+        if (hudCache.spd !== spdVal) {
+            hudCache.spd = spdVal;
+            const spdEl = document.getElementById('superman-spd');
+            if (spdEl) spdEl.textContent = spdVal;
         }
 
-        const themeStyleBtn = document.getElementById('superman-theme-style-btn');
-        if (themeStyleBtn) {
-            themeStyleBtn.textContent = state.themeStyle === 'hero' ? '🎺 Kahraman' : '🌌 Uzay';
+        if (hudCache.stage !== state.stage) {
+            hudCache.stage = state.stage;
+            const stEl = document.getElementById('superman-stage');
+            if (stEl) stEl.textContent = state.stage;
         }
 
-        const badgeBtn = document.getElementById('superman-hud-btn');
-        if (badgeBtn) {
-            badgeBtn.classList.toggle('is-active', state.active);
+        if (hudCache.lock !== state.altitudeLock) {
+            hudCache.lock = state.altitudeLock;
+            const lockBtn = document.getElementById('superman-lock-btn');
+            if (lockBtn) {
+                lockBtn.classList.toggle('is-active', state.altitudeLock);
+                lockBtn.textContent = state.altitudeLock ? '🔒 İrtifa Kilidi (14m)' : '🔓 İrtifa Kilidi';
+            }
+        }
+
+        const isGrounded = state.phase === 'grounded';
+        if (hudCache.grounded !== isGrounded) {
+            hudCache.grounded = isGrounded;
+            const landBtn = document.getElementById('superman-land-btn');
+            if (landBtn) {
+                landBtn.textContent = isGrounded ? '⬆ Uç' : '⬇ İn';
+                landBtn.classList.toggle('is-grounded', isGrounded);
+            }
+        }
+
+        if (hudCache.theme !== state.themeEnabled) {
+            hudCache.theme = state.themeEnabled;
+            const themeBtn = document.getElementById('superman-theme-btn');
+            if (themeBtn) {
+                themeBtn.classList.toggle('is-active', state.themeEnabled);
+                themeBtn.textContent = state.themeEnabled ? '🎵 Tema: Açık' : '🔇 Tema: Kapalı';
+            }
+        }
+
+        if (hudCache.themeStyle !== state.themeStyle) {
+            hudCache.themeStyle = state.themeStyle;
+            const themeStyleBtn = document.getElementById('superman-theme-style-btn');
+            if (themeStyleBtn) {
+                themeStyleBtn.textContent = state.themeStyle === 'hero' ? '🎺 Kahraman' : '🌌 Uzay';
+            }
         }
     }
 
-    function update(dt, camera, totalTime) {
+    function update(rawDt, camera, totalTime) {
         if (!state.active || !rootGroup || !camera) return;
+        const dt = Math.min(Math.max(rawDt || 0, 0), 0.05);
 
         let camShakeX = 0;
         let camShakeY = 0;
@@ -691,6 +750,7 @@
             const p2End = state.takeoffPhase2 || PHASE2_END;
 
             if (t < p1Dur) {
+                setStage('kalkis-comelme');
                 // Phase 1: Crouch & Tension
                 const p = t / p1Dur;
                 bodyPivot.position.y = -0.32 * Math.sin(p * Math.PI * 0.5);
@@ -709,13 +769,15 @@
                     shockRing.scale.set(ringScale, ringScale, 1);
                     shockRing.material.opacity = 0.75 * (1 - p * 0.35);
                 }
-                rocks.forEach(r => {
+                for (let i = 0; i < rocks.length; i++) {
+                    const r = rocks[i];
                     r.mesh.position.y = r.baseY + r.liftSpeed * p * 1.4;
                     r.mesh.rotation.x += r.spinX * dt;
                     r.mesh.rotation.y += r.spinY * dt;
-                });
+                }
                 updateCapeWave(totalTime || t, 4);
             } else if (t < p2End) {
+                setStage('kalkis-firlama');
                 // Phase 2: Rocket Launch
                 if (prevT < p1Dur) {
                     playSonicLaunchSFX();
@@ -740,19 +802,21 @@
                     shockRing.scale.set(ringScale, ringScale, 1);
                     shockRing.material.opacity = Math.max(0, 0.5 * (1 - p));
                 }
-                rocks.forEach(r => {
+                for (let i = 0; i < rocks.length; i++) {
+                    const r = rocks[i];
                     const blast = 1 + p * 12;
                     r.mesh.position.x = state.startPos.x + Math.cos(r.ang) * blast * 2.2;
                     r.mesh.position.z = state.startPos.z + Math.sin(r.ang) * blast * 2.2;
                     r.mesh.position.y += dt * 4;
                     r.mesh.scale.multiplyScalar(0.94);
-                });
+                }
                 updateCapeWave(totalTime || t, 28);
             } else {
                 // Transition complete -> Free Fly
                 state.phase = 'flying';
+                setStage('ucus');
                 if (shockRing) shockRing.visible = false;
-                rocks.forEach(r => { r.mesh.visible = false; });
+                for (let i = 0; i < rocks.length; i++) rocks[i].mesh.visible = false;
                 bodyPivot.position.y = 0;
                 torsoPivot.rotation.x = 0;
                 legL.rotation.x = 0;
@@ -789,6 +853,7 @@
                 armRPivot.rotation.x = 0;
                 armLPivot.rotation.x = 0;
                 state.phase = 'grounded';
+                setStage('yerde');
                 syncHUD();
             }
         } else if (state.phase === 'grounded') {
@@ -903,6 +968,7 @@
             armLPivot.rotation.x = 0.15 * speedRatio;
 
             updateCapeWave(totalTime || 0, Math.abs(state.speed) + 4);
+            flightTheme.tickFrame(dt);
 
             const targetFov = turbo && Math.abs(state.speed) > BASE_SPEED ? 76 : (60 + Math.min(8, Math.abs(state.speed) * 0.15));
             if (Math.abs(camera.fov - targetFov) > 0.05) {
@@ -1063,7 +1129,9 @@
 
     window.SupermanMode = {
         get active() { return state.active; },
+        get stage() { return state.stage; },
         get position() { return state.pos; },
+        setStage,
         enter,
         exit,
         update,

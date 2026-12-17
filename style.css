@@ -1284,6 +1284,10 @@ body.exam-arena-active #exam-arena-guide {
     font-size: 12px;
     font-family: 'Courier New', monospace;
 }
+.superman-stage-pill strong {
+    color: #fde047;
+    font-size: 11px;
+}
 .superman-hud-btn {
     padding: 5px 10px;
     border-radius: 7px;

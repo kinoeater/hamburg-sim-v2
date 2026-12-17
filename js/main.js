@@ -1717,23 +1717,29 @@ renderer.domElement.addEventListener('pointerup', e => {
         camera.updateProjectionMatrix();
     };
 
-function updateSupermanStreetHUD(sx, sz) {
+let _supermanStreetTimer = 0;
+const _supermanNpcProxy = { position: { x: 0, y: 0, z: 0 } };
+
+function updateSupermanStreetHUD(sx, sz, dt = 0) {
+    _supermanStreetTimer += dt;
+    if (_supermanStreetTimer < 0.4) return;
+    _supermanStreetTimer = 0;
     if (typeof roadGraph === 'undefined' || !roadGraph || !streetHudEl) return;
     let bestName = '';
     let bestD2 = 160 * 160;
-    roadGraph.forEach((node) => {
-        if (!node || !node.neighbors) return;
+    for (const node of roadGraph.values()) {
+        if (!node || !node.neighbors || !node.neighbors.length) continue;
         const dx = node.x - sx;
         const dz = node.z - sz;
         const d2 = dx * dx + dz * dz;
-        if (d2 < bestD2 && node.neighbors.length) {
+        if (d2 < bestD2) {
             const nb = node.neighbors[0];
             if (nb && nb.name) {
                 bestD2 = d2;
                 bestName = nb.name;
             }
         }
-    });
+    }
     if (bestName && streetHudEl.innerText !== bestName) {
         streetHudEl.innerText = bestName;
     }
@@ -4263,7 +4269,7 @@ function animate() {
         if (isFreeTrafficEnabled() && window.Cyclists) window.Cyclists.update(dt, typeof trafficLights !== 'undefined' ? trafficLights : []);
         if (typeof window.updateSBahnTrains === 'function') window.updateSBahnTrains(dt);
         if (window.SupermanMode.position) {
-            updateSupermanStreetHUD(window.SupermanMode.position.x, window.SupermanMode.position.z);
+            updateSupermanStreetHUD(window.SupermanMode.position.x, window.SupermanMode.position.z, dt);
         }
     } else {
     const mustStopForPed = isFreeTrafficEnabled() ? checkZebraAndPedestrians() : false;
@@ -5186,7 +5192,16 @@ function animate() {
     if (!isSuperman && typeof updateExamDestinationHUD === 'function' && car) updateExamDestinationHUD();
     if (!isSuperman && typeof window.updateNavigationHUD === 'function' && car) window.updateNavigationHUD(car);
     if (typeof window.updateHamburgPoiVisibility === 'function' && activeFocusPos) window.updateHamburgPoiVisibility(activeFocusPos.x, activeFocusPos.z);
-    if (window.HumanNPCs && activeFocusPos) window.HumanNPCs.update(dt, isSuperman ? { position: activeFocusPos } : car);
+    if (window.HumanNPCs && activeFocusPos) {
+        if (isSuperman) {
+            _supermanNpcProxy.position.x = activeFocusPos.x;
+            _supermanNpcProxy.position.y = activeFocusPos.y;
+            _supermanNpcProxy.position.z = activeFocusPos.z;
+            window.HumanNPCs.update(dt, _supermanNpcProxy);
+        } else {
+            window.HumanNPCs.update(dt, car);
+        }
+    }
     if (minimapVisible) renderMinimap();
 
     if (window.AutoAudit && window.AutoAudit.active) {
