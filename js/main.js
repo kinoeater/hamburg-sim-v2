@@ -872,7 +872,7 @@ async function safeFetchJson(url, options = {}, timeoutMs = 20000) {
 async function fetchOverpassWithMirrors(lat, lon, radiusKm, signal) {
     const cappedKm = Math.min(1.0, Math.max(0.25, Number(radiusKm) || 1.0));
     const radiusM = Math.round(cappedKm * 1000);
-    const ql = `[out:json][timeout:20];(way["highway"](around:${radiusM},${lat},${lon});way["building"](around:${radiusM},${lat},${lon}););out geom;`;
+    const ql = `[out:json][timeout:20];(way["highway"](around:${radiusM},${lat},${lon});way["building"](around:${radiusM},${lat},${lon});way["railway"~"^(rail|light_rail|subway|tram)$"](around:${radiusM},${lat},${lon});way["leisure"="playground"](around:${radiusM},${lat},${lon});node["leisure"="playground"](around:${radiusM},${lat},${lon});node["railway"="subway_entrance"](around:${radiusM},${lat},${lon});node["station"="subway"](around:${radiusM},${lat},${lon}););out geom;`;
     const errors = [];
     for (const mirror of OVERPASS_MIRRORS) {
         if (signal && signal.aborted) {
@@ -4537,6 +4537,7 @@ function animate() {
         }
 
         if (isFreeTrafficEnabled() && window.Cyclists) window.Cyclists.update(dt, typeof trafficLights !== 'undefined' ? trafficLights : []);
+        if (typeof window.updateSBahnTrains === 'function') window.updateSBahnTrains(dt);
         updateUpcomingPriority();
 
         const inRoundabout = Boolean(currentEdge && currentEdge.isRoundabout);

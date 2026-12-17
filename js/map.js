@@ -729,6 +729,34 @@ function resolveOffRoadPosition(x, z, clearance = 1.4) {
 }
 window.resolveOffRoadPosition = resolveOffRoadPosition;
 
+function isPointOnDrivableRoad(x, z, extraMargin = 0.35) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+    const nonCarTypes = new Set(['footway', 'cycleway', 'path', 'pedestrian', 'steps']);
+    const list = getNearbySegments(x, z);
+    for (let i = 0; i < list.length; i++) {
+        const s = list[i];
+        if (!s || nonCarTypes.has(s.highway)) continue;
+        if (distToSegment(x, z, s).dist < s.halfW + extraMargin) return true;
+    }
+    return false;
+}
+
+function pushUpwardQuadWithUV(posArr, normArr, uvArr, l0x, l0z, r0x, r0z, l1x, l1z, r1x, r1z, y, v0, v1) {
+    const emitTri = (ax, az, au, av, bx, bz, bu, bv, cx, cz, cu, cv) => {
+        const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+        if (ny < 0) {
+            posArr.push(ax, y, az, cx, y, cz, bx, y, bz);
+            uvArr.push(au, av, cu, cv, bu, bv);
+        } else {
+            posArr.push(ax, y, az, bx, y, bz, cx, y, cz);
+            uvArr.push(au, av, bu, bv, cu, cv);
+        }
+        normArr.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    };
+    emitTri(l0x, l0z, 0, v0, r0x, r0z, 1, v0, l1x, l1z, 0, v1);
+    emitTri(r0x, r0z, 1, v0, r1x, r1z, 1, v1, l1x, l1z, 0, v1);
+}
+
 function isOnAnyRoad(px, pz, margin = 0.6, excludeWayId) {
     const list = getNearbySegments(px, pz);
     for (let i = 0; i < list.length; i++) {
@@ -2293,6 +2321,16 @@ function clearMapSceneGroup() {
         if (ch && typeof ch.traverse === 'function') {
             ch.traverse(obj => {
                 if (obj.geometry && typeof obj.geometry.dispose === 'function') obj.geometry.dispose();
+                if (obj.material) {
+                    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+                    mats.forEach(m => {
+                        if (!m || (m.userData && m.userData.sharedResource)) return;
+                        if (m.map && !(m.map.userData && m.map.userData.sharedResource) && typeof m.map.dispose === 'function') {
+                            m.map.dispose();
+                        }
+                        if (typeof m.dispose === 'function') m.dispose();
+                    });
+                }
             });
         }
     }
@@ -2331,6 +2369,7 @@ function renderMap(elements) {
     }
     elements = Array.isArray(elements) ? elements : (Array.isArray(elements?.elements) ? elements.elements : []);
     clearMapSceneGroup();
+    window.sbahnTrains = [];
     buildingGrid.clear();
     clearPoiSprites();
     window.mapElementPoiObjects = window.mapElementPoiObjects || [];
@@ -2382,24 +2421,57 @@ function renderMap(elements) {
     if (typeof clearPoiSprites === 'function') clearPoiSprites();
     officialSignCoords.length = 0;
     elevatedBridgeFootprints.length = 0;
-    const asphaltMat = new THREE.MeshLambertMaterial({
-        color: 0x2f2f2f,
-        side: THREE.DoubleSide,
-        depthTest: true,
-        depthWrite: true,
-        polygonOffset: false
-    });
-    const walkwayTex = (() => {
-        const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+    const asphaltMat = (() => {
+        if (window.__sharedAsphaltMat) return window.__sharedAsphaltMat;
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 256;
         const ctx = c.getContext('2d');
-        ctx.fillStyle = '#9aa0a6'; ctx.fillRect(0, 0, 64, 64);
-        ctx.strokeStyle = '#7e848a'; ctx.lineWidth = 2;
-        ctx.strokeRect(0, 0, 32, 32); ctx.strokeRect(32, 32, 32, 32);
-        const t = new THREE.CanvasTexture(c);
-        t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.5, 0.5);
-        return t;
+        ctx.fillStyle = '#2f3136';
+        ctx.fillRect(0, 0, 256, 256);
+        let s = 424242;
+        const rand = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+        for (let i = 0; i < 4200; i++) {
+            const v = rand() > 0.5 ? 58 : 38;
+            ctx.fillStyle = `rgba(${v},${v},${v + 2},0.32)`;
+            ctx.fillRect(rand() * 256, rand() * 256, 2, 2);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(0.35, 0.35);
+        tex.anisotropy = 4;
+        tex.userData = { sharedResource: true };
+        const mat = new THREE.MeshLambertMaterial({
+            color: 0xffffff,
+            map: tex,
+            side: THREE.DoubleSide,
+            depthTest: true,
+            depthWrite: true,
+            polygonOffset: false
+        });
+        mat.userData = { sharedResource: true };
+        window.__sharedAsphaltMat = mat;
+        return mat;
     })();
-    const walkwayMat = new THREE.MeshLambertMaterial({ map: walkwayTex });
+    const walkwayMat = (() => {
+        if (window.__sharedWalkwayMat) return window.__sharedWalkwayMat;
+        const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#9aa0a6'; ctx.fillRect(0, 0, 128, 128);
+        ctx.strokeStyle = '#7e848a'; ctx.lineWidth = 2;
+        for (let y = 0; y < 128; y += 32) {
+            for (let x = 0; x < 128; x += 32) {
+                ctx.strokeRect(x, y, 32, 32);
+            }
+        }
+        const t = new THREE.CanvasTexture(c);
+        t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.35, 0.35);
+        t.userData = { sharedResource: true };
+        const mat = new THREE.MeshLambertMaterial({ map: t, side: THREE.DoubleSide, depthTest: true, depthWrite: true });
+        mat.userData = { sharedResource: true };
+        window.__sharedWalkwayMat = mat;
+        return mat;
+    })();
     const cyclewayMat = new THREE.MeshLambertMaterial({
         color: 0xa63434,
         depthTest: true,
@@ -2409,8 +2481,14 @@ function renderMap(elements) {
     const wallBuckets = hamburgPalettes.map(() => []);
     const roofBuckets = hamburgPalettes.map(() => []);
     const useBuildingDetail = typeof window.BuildingDetail !== 'undefined';
-    const detailWallBuckets = { brick_res: [], plaster_res: [], retail: [], office: [] };
-    const detailRoofBuckets = { brick_res: [], plaster_res: [], retail: [], office: [] };
+    const detailWallBuckets = {
+        brick_rotklinker: [], brick_red: [], plaster_cream: [], plaster_grey: [],
+        retail_green: [], retail_navy: [], office: []
+    };
+    const detailRoofBuckets = {
+        brick_rotklinker: [], brick_red: [], plaster_cream: [], plaster_grey: [],
+        retail_green: [], retail_navy: [], office: []
+    };
     const roofEntries = [];
     const roadBuckets = { asphalt: [], walkway: [], cycleway: [] };
     const waterGeos = [];
@@ -2427,6 +2505,8 @@ function renderMap(elements) {
     const labeledStreets = new Set(), labeledPOIs = new Set();
     const pendingBaustelles = [], fallbackBusCandidates = [];
     const pendingRoofSigns = [], pendingGasStations = [], pendingTransit = [], pendingBrandFacadeSigns = [], pendingElementPois3D = [];
+    const subwayStations = [], subwayEntrances = [], pendingPlaygrounds = [], playgroundGroundGeos = [], playgroundWoodGeos = [];
+    const railwayTrackGeos = [], rawTrainSegments = [], pendingRailwayWays = [];
     const pendingStreetPoiLabels = [];
     const mallWallGeos = [], schoolWallGeos = [];
     const nodeElev = computeNodeElevations(elements);
@@ -3064,7 +3144,16 @@ function renderMap(elements) {
     elements.forEach(el => {
         if (el.type === 'node') {
             const tags = el.tags || {}, pos = latLonToXZ(el.lat, el.lon);
+            if ((tags.station === 'subway' || (tags.railway === 'station' && tags.subway === 'yes')) && tags.name) {
+                subwayStations.push({ x: pos.x, z: pos.z, name: String(tags.name).trim() });
+            }
             if (isUndergroundFeature(tags)) return;
+            if (tags.railway === 'subway_entrance') {
+                subwayEntrances.push({ x: pos.x, z: pos.z });
+            }
+            if (tags.leisure === 'playground') {
+                pendingPlaygrounds.push({ x: pos.x, z: pos.z, id: el.id || 0 });
+            }
             const poiKind = classifySensitiveTags(tags);
             if (poiKind) {
                 sensitivePOIs.push({ x: pos.x, z: pos.z, kind: poiKind, addrStreet: tags['addr:street'] || '' });
@@ -3195,6 +3284,32 @@ function renderMap(elements) {
             Boolean(wayLm && wayLm.kind === 'market');
 
         const wayPoi3D = extractPoi3DFromTags(tags);
+        if ((tags.station === 'subway' || (tags.railway === 'station' && tags.subway === 'yes')) && tags.name) {
+            subwayStations.push({ x: midPt.x, z: midPt.z, name: String(tags.name).trim() });
+        }
+        if (tags.leisure === 'playground' && !isUndergroundFeature(tags) && wayPts.length >= 3) {
+            const pgShape = new THREE.Shape();
+            wayPts.forEach((pt, idx) => {
+                if (idx === 0) pgShape.moveTo(pt.x, -pt.z);
+                else pgShape.lineTo(pt.x, -pt.z);
+            });
+            pgShape.closePath();
+            const pgFloor = new THREE.ShapeGeometry(pgShape);
+            pgFloor.rotateX(-Math.PI / 2);
+            pgFloor.translate(0, -0.02, 0);
+            playgroundGroundGeos.push(pgFloor);
+            for (let i = 0; i < wayPts.length; i++) {
+                const a = wayPts[i], b = wayPts[(i + 1) % wayPts.length];
+                const dx = b.x - a.x, dz = b.z - a.z;
+                const segLen = Math.hypot(dx, dz);
+                if (segLen < 0.4) continue;
+                const borderGeo = new THREE.BoxGeometry(0.22, 0.18, segLen);
+                borderGeo.rotateY(Math.atan2(dx, dz));
+                borderGeo.translate((a.x + b.x) * 0.5, 0.03, (a.z + b.z) * 0.5);
+                playgroundWoodGeos.push(borderGeo);
+            }
+            pendingPlaygrounds.push({ x: midPt.x, z: midPt.z, id: el.id || 0 });
+        }
         const isFuelWay = !wayPoi3D && wayLm && wayLm.kind === 'fuel';
         if (isFuelWay) {
             pendingGasStations.push({ x: midPt.x, z: midPt.z, label: wayLm.label, bg: wayLm.bg, fg: wayLm.fg });
@@ -3245,7 +3360,8 @@ function renderMap(elements) {
             const bTag = bType;
             const shopTag = String(el.tags.shop || '').toLowerCase();
             const amTag = String(el.tags.amenity || '').toLowerCase();
-            const h = Math.abs((Number(el.id) || Math.round(midPt.x * 13 + midPt.z * 7)) * 37) % 100;
+            const wid = Number(el.id) || Math.round(midPt.x * 13 + midPt.z * 7);
+            const h = Math.abs(((wid ^ (wid >> 13)) * 2654435761) >>> 0) % 100;
             const hasAnyTag = (arr) => arr.some(t => bTag === t || shopTag === t || amTag === t);
             const isRetailB = hasAnyTag(['retail', 'commercial', 'supermarket', 'mall', 'department_store']) || !!(wayLm && (wayLm.kind === 'mall' || wayLm.kind === 'market'));
             const isPublicB = hasAnyTag(['school', 'kindergarten', 'university', 'college', 'hospital', 'clinic', 'public', 'civic', 'government', 'townhall', 'police', 'fire_station']) || !!(wayPoi && (wayPoi === 'schule' || wayPoi === 'kita' || wayPoi === 'krankenhaus'));
@@ -3253,13 +3369,13 @@ function renderMap(elements) {
 
             let bKind;
             if (isRetailB) {
-                bKind = h < 85 ? 'retail' : (h < 95 ? 'office' : 'brick_res');
+                bKind = h < 45 ? 'retail_green' : (h < 88 ? 'retail_navy' : 'office');
             } else if (isPublicB) {
-                bKind = h < 60 ? 'plaster_res' : (h < 90 ? 'office' : 'brick_res');
+                bKind = h < 45 ? 'plaster_cream' : (h < 78 ? 'office' : 'brick_rotklinker');
             } else if (isOfficeB) {
-                bKind = h < 80 ? 'office' : (h < 95 ? 'plaster_res' : 'brick_res');
+                bKind = h < 72 ? 'office' : (h < 90 ? 'plaster_grey' : 'brick_rotklinker');
             } else {
-                bKind = h < 80 ? 'brick_res' : 'plaster_res';
+                bKind = h < 35 ? 'brick_rotklinker' : (h < 62 ? 'brick_red' : (h < 82 ? 'plaster_cream' : 'plaster_grey'));
             }
 
             const wg = new THREE.ExtrudeGeometry(shape, { depth: wallH, bevelEnabled: false });
@@ -3390,6 +3506,17 @@ function renderMap(elements) {
             });
         } else if (wayBrandLabel && !buildingSuppressed) {
             pendingBrandFacadeSigns.push({ isNode: false, label: wayBrandLabel, cx: midPt.x, cz: midPt.z, bHeight, pts: wayPts });
+        }
+
+        const rwType = String(tags.railway || '').toLowerCase();
+        if (['rail', 'light_rail', 'subway', 'tram', 'narrow_gauge'].includes(rwType) && !isUndergroundFeature(tags)) {
+            const isBridgeRw = tags.bridge === 'yes' || tags.bridge === 'viaduct' || Number(tags.layer) > 0;
+            const isOvergroundSubway = rwType !== 'subway' || isBridgeRw || String(tags.location || '').toLowerCase() === 'overground';
+            if (isOvergroundSubway && wayPts.length >= 2) {
+                const halfW = rwType === 'tram' ? 1.2 : 1.6;
+                const isMainTrainLine = !['yard', 'siding', 'spur'].includes(String(tags.service || '').toLowerCase()) && (rwType === 'rail' || rwType === 'light_rail' || (rwType === 'subway' && isBridgeRw));
+                pendingRailwayWays.push({ pts: wayPts, halfW, isMainTrainLine });
+            }
         }
 
         if (el.tags && (el.tags.highway || el.tags.cycleway || el.tags.bicycle === 'designated')) {
@@ -4447,7 +4574,7 @@ function renderMap(elements) {
 
     if (useBuildingDetail) {
         const mapTarget = getMapSceneGroup();
-        ['brick_res', 'plaster_res', 'retail', 'office'].forEach(kind => {
+        Object.keys(detailWallBuckets).forEach(kind => {
             const mw = mergeBufferGeometries(detailWallBuckets[kind]);
             if (mw) mapTarget.add(new THREE.Mesh(mw, window.BuildingDetail.getFacadeMaterial(kind)));
             const mr = mergeBufferGeometries(detailRoofBuckets[kind]);
@@ -4483,11 +4610,364 @@ function renderMap(elements) {
         asphMesh.renderOrder = 2;
         mapTarget.add(asphMesh);
     }
+    // Sürülebilir zemin yollarının kenarına tek birleştirilmiş kaldırım + bordür bandı ekle
+    const walkSkipTypes = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link', 'service']);
+    const yWalkway = RENDER_LAYERS.CYCLEWAY - 0.025; // -0.035 (bisiklet yolu ve asfaltın altında, çimenin üstünde)
+    for (let i = 0; i < drivableSegments.length; i++) {
+        const seg = drivableSegments[i];
+        if (!seg || seg.isBridge || walkSkipTypes.has(seg.highway)) continue;
+        const dx = seg.x2 - seg.x1, dz = seg.z2 - seg.z1;
+        const len = Math.hypot(dx, dz);
+        if (len < 1.0) continue;
+        const nx = -dz / len, nz = dx / len;
+        const hw = seg.halfW + 2.2;
+        const p1x = seg.x1 + nx * hw, p1z = seg.z1 + nz * hw;
+        const p2x = seg.x1 - nx * hw, p2z = seg.z1 - nz * hw;
+        const p3x = seg.x2 + nx * hw, p3z = seg.z2 + nz * hw;
+        const p4x = seg.x2 - nx * hw, p4z = seg.z2 - nz * hw;
+        const wPos = [];
+        pushUpwardTri(wPos, p1x, p1z, p2x, p2z, p3x, p3z, yWalkway);
+        pushUpwardTri(wPos, p2x, p2z, p4x, p4z, p3x, p3z, yWalkway);
+        const wg = new THREE.BufferGeometry();
+        wg.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
+        wg.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+        wg.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, hw * 2, 0, 0, len, hw * 2, 0, hw * 2, len, 0, len], 2));
+        roadBuckets.walkway.push(wg);
+    }
+    const pgRedGeos = [], pgBlueGeos = [], pgMetalGeos = [];
+    const placedPlaygrounds = [];
+    const pushBoxTo = (arr, w, h, d, lx, ly, lz, ox, oz, rotY) => {
+        const g = new THREE.BoxGeometry(w, h, d);
+        g.translate(lx, ly, lz);
+        if (rotY) g.rotateY(rotY);
+        g.translate(ox, 0, oz);
+        arr.push(g);
+    };
+    const pushAFrameLeg = (arr, lx, lz, tiltZ, ox, oz, rotY) => {
+        const g = new THREE.BoxGeometry(0.11, 2.35, 0.11);
+        g.rotateZ(tiltZ);
+        g.translate(lx, 1.12, lz);
+        if (rotY) g.rotateY(rotY);
+        g.translate(ox, 0, oz);
+        arr.push(g);
+    };
+
+    pendingPlaygrounds.forEach(pg => {
+        if (placedPlaygrounds.some(p => Math.hypot(p.x - pg.x, p.z - pg.z) < 24)) return;
+        const safePg = resolveOffRoadPosition(pg.x, pg.z, 1.8);
+        if (!safePg || isInsideAnyBuilding(safePg.x, safePg.z, 0.2) || isNearElevatedBridgeOrRamp(safePg.x, safePg.z, 2.0)) return;
+        placedPlaygrounds.push(safePg);
+        const ox = safePg.x, oz = safePg.z;
+        const hash = Math.abs(((Number(pg.id) || Math.round(ox * 7 + oz * 13)) * 2654435761) >>> 0);
+        const rotY = (hash % 360) * Math.PI / 180;
+        const slideColorArr = (hash % 2 === 0) ? pgRedGeos : pgBlueGeos;
+
+        // Node parklar için de görünür kum zemini + ahşap bordür ekle (way parklar zaten poligon zemine sahip)
+        const basePad = new THREE.BoxGeometry(6.8, 0.06, 6.8);
+        if (rotY) basePad.rotateY(rotY);
+        basePad.translate(ox, -0.02, oz);
+        playgroundGroundGeos.push(basePad);
+        pushBoxTo(playgroundWoodGeos, 7.0, 0.16, 0.20, 0, 0.04, -3.4, ox, oz, rotY);
+        pushBoxTo(playgroundWoodGeos, 7.0, 0.16, 0.20, 0, 0.04, 3.4, ox, oz, rotY);
+        pushBoxTo(playgroundWoodGeos, 0.20, 0.16, 6.8, -3.4, 0.04, 0, ox, oz, rotY);
+        pushBoxTo(playgroundWoodGeos, 0.20, 0.16, 6.8, 3.4, 0.04, 0, ox, oz, rotY);
+
+        // 1. Ahşap A-çerçeve salıncak
+        pushAFrameLeg(playgroundWoodGeos, -0.38, -1.45, -0.26, ox - 1.6, oz - 1.2, rotY);
+        pushAFrameLeg(playgroundWoodGeos, 0.38, -1.45, 0.26, ox - 1.6, oz - 1.2, rotY);
+        pushAFrameLeg(playgroundWoodGeos, -0.38, 1.45, -0.26, ox - 1.6, oz - 1.2, rotY);
+        pushAFrameLeg(playgroundWoodGeos, 0.38, 1.45, 0.26, ox - 1.6, oz - 1.2, rotY);
+        pushBoxTo(playgroundWoodGeos, 0.16, 0.16, 3.1, 0, 2.35, 0, ox - 1.6, oz - 1.2, rotY);
+        pushBoxTo(pgMetalGeos, 0.05, 1.65, 0.05, 0, 1.50, -0.48, ox - 1.6, oz - 1.2, rotY);
+        pushBoxTo(pgMetalGeos, 0.05, 1.65, 0.05, 0, 1.50, 0.48, ox - 1.6, oz - 1.2, rotY);
+        pushBoxTo(pgRedGeos, 0.40, 0.09, 1.15, 0, 0.68, 0, ox - 1.6, oz - 1.2, rotY);
+
+        // 2. Kaydırak (platform + merdiven + eğimli oluk)
+        pushBoxTo(playgroundWoodGeos, 1.05, 1.55, 1.05, 0, 0.78, 0, ox + 1.5, oz - 0.8, rotY);
+        const chute = new THREE.BoxGeometry(0.68, 0.11, 2.45);
+        chute.rotateX(0.56);
+        chute.translate(0, 0.82, 1.38);
+        if (rotY) chute.rotateY(rotY);
+        chute.translate(ox + 1.5, 0, oz - 0.8);
+        slideColorArr.push(chute);
+
+        // 3. Alçak ahşap kum havuzu
+        pushBoxTo(playgroundWoodGeos, 2.4, 0.24, 0.18, 0, 0.12, -1.1, ox, oz + 1.8, rotY);
+        pushBoxTo(playgroundWoodGeos, 2.4, 0.24, 0.18, 0, 0.12, 1.1, ox, oz + 1.8, rotY);
+        pushBoxTo(playgroundWoodGeos, 0.18, 0.24, 2.2, -1.11, 0.12, 0, ox, oz + 1.8, rotY);
+        pushBoxTo(playgroundWoodGeos, 0.18, 0.24, 2.2, 1.11, 0.12, 0, ox, oz + 1.8, rotY);
+        const sandFill = new THREE.BoxGeometry(2.05, 0.08, 2.05);
+        if (rotY) sandFill.rotateY(rotY);
+        sandFill.translate(ox, 0.04, oz + 1.8);
+        playgroundGroundGeos.push(sandFill);
+
+        // 4. Park bankı
+        pushBoxTo(playgroundWoodGeos, 1.65, 0.08, 0.48, 0, 0.46, 0, ox - 1.4, oz + 1.8, rotY);
+        pushBoxTo(playgroundWoodGeos, 1.65, 0.38, 0.08, 0, 0.72, -0.20, ox - 1.4, oz + 1.8, rotY);
+        pushBoxTo(pgMetalGeos, 0.08, 0.46, 0.44, -0.68, 0.23, 0, ox - 1.4, oz + 1.8, rotY);
+        pushBoxTo(pgMetalGeos, 0.08, 0.46, 0.44, 0.68, 0.23, 0, ox - 1.4, oz + 1.8, rotY);
+    });
+
+    const getSharedPgMat = (key, color, doubleSide = false) => {
+        window.__sharedPgMats = window.__sharedPgMats || {};
+        if (!window.__sharedPgMats[key]) {
+            const m = new THREE.MeshLambertMaterial({ color, side: doubleSide ? THREE.DoubleSide : THREE.FrontSide });
+            m.userData = { sharedResource: true };
+            window.__sharedPgMats[key] = m;
+        }
+        return window.__sharedPgMats[key];
+    };
+    const mPgGround = mergeBufferGeometries(playgroundGroundGeos);
+    if (mPgGround) { const pgm = new THREE.Mesh(mPgGround, getSharedPgMat('sand', 0xd8c29d, true)); pgm.renderOrder = 0; mapTarget.add(pgm); }
+    const mPgWood = mergeBufferGeometries(playgroundWoodGeos);
+    if (mPgWood) mapTarget.add(new THREE.Mesh(mPgWood, getSharedPgMat('wood', 0x7c5333)));
+    const mPgRed = mergeBufferGeometries(pgRedGeos);
+    if (mPgRed) mapTarget.add(new THREE.Mesh(mPgRed, getSharedPgMat('red', 0xdc2626)));
+    const mPgBlue = mergeBufferGeometries(pgBlueGeos);
+    if (mPgBlue) mapTarget.add(new THREE.Mesh(mPgBlue, getSharedPgMat('blue', 0x0284c7)));
+    const mPgMetal = mergeBufferGeometries(pgMetalGeos);
+    if (mPgMetal) mapTarget.add(new THREE.Mesh(mPgMetal, getSharedPgMat('metal', 0x334155)));
+
     const mWalk = mergeBufferGeometries(roadBuckets.walkway);
     if (mWalk) {
         const walkMesh = new THREE.Mesh(mWalk, walkwayMat);
         walkMesh.renderOrder = 0;
         mapTarget.add(walkMesh);
+    }
+
+    const yGroundRail = 0.045;
+    pendingRailwayWays.forEach(rw => {
+        const { pts, halfW, isMainTrainLine } = rw;
+        let cumDist = 0;
+        const tPos = [], tNorm = [], tUv = [];
+        for (let i = 0; i < pts.length - 1; i++) {
+            const a = pts[i], b = pts[i + 1];
+            const dx = b.x - a.x, dz = b.z - a.z;
+            const segLen = Math.hypot(dx, dz);
+            if (segLen < 0.25) continue;
+            const ux = dx / segLen, uz = dz / segLen;
+            const nx = -uz, nz = ux;
+
+            if (isMainTrainLine) {
+                rawTrainSegments.push({ x1: a.x, z1: a.z, x2: b.x, z2: b.z, y: yGroundRail, len: segLen, ux, uz });
+            }
+
+            const steps = Math.max(1, Math.ceil(segLen / 2.5));
+            const subLen = segLen / steps;
+            for (let s = 0; s < steps; s++) {
+                const t0 = s / steps, t1 = (s + 1) / steps;
+                const p0x = a.x + dx * t0, p0z = a.z + dz * t0;
+                const p1x = a.x + dx * t1, p1z = a.z + dz * t1;
+                const mx = (p0x + p1x) * 0.5, mz = (p0z + p1z) * 0.5;
+                const v0 = cumDist / 2.0;
+                const v1 = (cumDist + subLen) / 2.0;
+                cumDist += subLen;
+
+                if (
+                    isPointOnDrivableRoad(p0x, p0z, 0.4) ||
+                    isPointOnDrivableRoad(mx, mz, 0.4) ||
+                    isPointOnDrivableRoad(p1x, p1z, 0.4)
+                ) {
+                    continue;
+                }
+
+                pushUpwardQuadWithUV(
+                    tPos, tNorm, tUv,
+                    p0x + nx * halfW, p0z + nz * halfW,
+                    p0x - nx * halfW, p0z - nz * halfW,
+                    p1x + nx * halfW, p1z + nz * halfW,
+                    p1x - nx * halfW, p1z - nz * halfW,
+                    yGroundRail, v0, v1
+                );
+            }
+        }
+        if (tPos.length > 0) {
+            const tg = new THREE.BufferGeometry();
+            tg.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3));
+            tg.setAttribute('normal', new THREE.Float32BufferAttribute(tNorm, 3));
+            tg.setAttribute('uv', new THREE.Float32BufferAttribute(tUv, 2));
+            railwayTrackGeos.push(tg);
+        }
+    });
+
+    const mRail = mergeBufferGeometries(railwayTrackGeos);
+    if (mRail) {
+        if (!window.__sharedRailwayMat) {
+            const rc = document.createElement('canvas');
+            rc.width = 256; rc.height = 256;
+            const rctx = rc.getContext('2d');
+            rctx.fillStyle = '#57534e';
+            rctx.fillRect(0, 0, 256, 256);
+            let rs = 9191;
+            const rrand = () => { rs = (rs * 1664525 + 1013904223) >>> 0; return rs / 4294967296; };
+            for (let i = 0; i < 2400; i++) {
+                rctx.fillStyle = rrand() > 0.5 ? 'rgba(168,162,158,0.35)' : 'rgba(41,37,36,0.4)';
+                rctx.fillRect(rrand() * 256, rrand() * 256, 3, 3);
+            }
+            for (let y = 0; y < 256; y += 32) {
+                rctx.fillStyle = '#3f2e21';
+                rctx.fillRect(28, y + 6, 200, 14);
+            }
+            [68, 178].forEach(rx => {
+                rctx.fillStyle = '#475569';
+                rctx.fillRect(rx - 2, 0, 14, 256);
+                rctx.fillStyle = '#cbd5e1';
+                rctx.fillRect(rx + 2, 0, 6, 256);
+            });
+            const rtex = new THREE.CanvasTexture(rc);
+            rtex.wrapS = THREE.RepeatWrapping;
+            rtex.wrapT = THREE.RepeatWrapping;
+            rtex.anisotropy = 4;
+            rtex.userData = { sharedResource: true };
+            const rmat = new THREE.MeshLambertMaterial({ map: rtex, side: THREE.DoubleSide, depthTest: true, depthWrite: true });
+            rmat.userData = { sharedResource: true };
+            window.__sharedRailwayMat = rmat;
+        }
+        const railMesh = new THREE.Mesh(mRail, window.__sharedRailwayMat);
+        railMesh.renderOrder = 2;
+        mapTarget.add(railMesh);
+    }
+
+    if (rawTrainSegments.length > 0) {
+        const usedSeg = new Uint8Array(rawTrainSegments.length);
+        const routes = [];
+        for (let i = 0; i < rawTrainSegments.length; i++) {
+            if (usedSeg[i]) continue;
+            usedSeg[i] = 1;
+            const s0 = rawTrainSegments[i];
+            const pts = [{ x: s0.x1, y: s0.y, z: s0.z1 }, { x: s0.x2, y: s0.y, z: s0.z2 }];
+            let headDir = { ux: s0.ux, uz: s0.uz };
+            let tailDir = { ux: s0.ux, uz: s0.uz };
+
+            let extended = true;
+            while (extended) {
+                extended = false;
+                const endPt = pts[pts.length - 1];
+                let bestIdx = -1, bestRev = false, bestDist = 2.0;
+                for (let j = 0; j < rawTrainSegments.length; j++) {
+                    if (usedSeg[j]) continue;
+                    const sj = rawTrainSegments[j];
+                    if (Math.abs(sj.y - endPt.y) > 0.6) continue;
+                    const d1 = Math.hypot(sj.x1 - endPt.x, sj.z1 - endPt.z);
+                    if (d1 < bestDist && (headDir.ux * sj.ux + headDir.uz * sj.uz) > 0.65) {
+                        bestDist = d1; bestIdx = j; bestRev = false;
+                    }
+                    const d2 = Math.hypot(sj.x2 - endPt.x, sj.z2 - endPt.z);
+                    if (d2 < bestDist && (headDir.ux * (-sj.ux) + headDir.uz * (-sj.uz)) > 0.65) {
+                        bestDist = d2; bestIdx = j; bestRev = true;
+                    }
+                }
+                if (bestIdx !== -1) {
+                    usedSeg[bestIdx] = 1;
+                    const sb = rawTrainSegments[bestIdx];
+                    pts.push(bestRev ? { x: sb.x1, y: sb.y, z: sb.z1 } : { x: sb.x2, y: sb.y, z: sb.z2 });
+                    headDir = bestRev ? { ux: -sb.ux, uz: -sb.uz } : { ux: sb.ux, uz: sb.uz };
+                    extended = true;
+                }
+            }
+
+            extended = true;
+            while (extended) {
+                extended = false;
+                const startPt = pts[0];
+                let bestIdx = -1, bestRev = false, bestDist = 2.0;
+                for (let j = 0; j < rawTrainSegments.length; j++) {
+                    if (usedSeg[j]) continue;
+                    const sj = rawTrainSegments[j];
+                    if (Math.abs(sj.y - startPt.y) > 0.6) continue;
+                    const d2 = Math.hypot(sj.x2 - startPt.x, sj.z2 - startPt.z);
+                    if (d2 < bestDist && (tailDir.ux * sj.ux + tailDir.uz * sj.uz) > 0.65) {
+                        bestDist = d2; bestIdx = j; bestRev = false;
+                    }
+                    const d1 = Math.hypot(sj.x1 - startPt.x, sj.z1 - startPt.z);
+                    if (d1 < bestDist && (tailDir.ux * (-sj.ux) + tailDir.uz * (-sj.uz)) > 0.65) {
+                        bestDist = d1; bestIdx = j; bestRev = true;
+                    }
+                }
+                if (bestIdx !== -1) {
+                    usedSeg[bestIdx] = 1;
+                    const sb = rawTrainSegments[bestIdx];
+                    pts.unshift(bestRev ? { x: sb.x2, y: sb.y, z: sb.z2 } : { x: sb.x1, y: sb.y, z: sb.z1 });
+                    tailDir = bestRev ? { ux: -sb.ux, uz: -sb.uz } : { ux: sb.ux, uz: sb.uz };
+                    extended = true;
+                }
+            }
+
+            const dists = [0];
+            let totalLen = 0;
+            for (let k = 1; k < pts.length; k++) {
+                totalLen += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z);
+                dists.push(totalLen);
+            }
+            if (totalLen >= 120) {
+                const midPt = pts[Math.floor(pts.length / 2)];
+                routes.push({ pts, dists, totalLen, midX: midPt.x, midZ: midPt.z });
+            }
+        }
+
+        routes.sort((a, b) => b.totalLen - a.totalLen);
+        const chosenRoutes = [];
+        for (let i = 0; i < routes.length && chosenRoutes.length < 2; i++) {
+            const r = routes[i];
+            if (chosenRoutes.some(cr => Math.hypot(cr.midX - r.midX, cr.midZ - r.midZ) < 35)) continue;
+            chosenRoutes.push(r);
+        }
+
+        if (chosenRoutes.length > 0) {
+            window.__sharedSBahnMats = window.__sharedSBahnMats || (() => {
+                const mk = (c) => { const m = new THREE.MeshLambertMaterial({ color: c }); m.userData = { sharedResource: true }; return m; };
+                const mLed = new THREE.MeshBasicMaterial({ color: 0xfef08a }); mLed.userData = { sharedResource: true };
+                return {
+                    red: mk(0xd91e18),
+                    white: mk(0xf8fafc),
+                    dark: mk(0x1e293b),
+                    glass: mk(0x0f172a),
+                    led: mLed
+                };
+            })();
+            const sm = window.__sharedSBahnMats;
+            const carLen = 10.5;
+            const carStep = 10.95;
+
+            chosenRoutes.forEach((route, rIdx) => {
+                const cars = [];
+                for (let cIdx = 0; cIdx < 4; cIdx++) {
+                    const cg = new THREE.Group();
+                    const body = new THREE.Mesh(new THREE.BoxGeometry(2.65, 2.2, carLen), sm.red);
+                    body.position.y = 1.45;
+                    const band = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.92, carLen - 0.1), sm.white);
+                    band.position.y = 2.02;
+                    const win = new THREE.Mesh(new THREE.BoxGeometry(2.71, 0.72, carLen - 1.2), sm.glass);
+                    win.position.y = 2.04;
+                    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.42, carLen - 0.3), sm.dark);
+                    roof.position.y = 2.75;
+                    const bogie = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.45, carLen - 1.6), sm.dark);
+                    bogie.position.y = 0.28;
+                    cg.add(body, band, win, roof, bogie);
+                    if (cIdx === 0 || cIdx === 3) {
+                        const zSign = cIdx === 0 ? 1 : -1;
+                        const frontWin = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 0.1), sm.glass);
+                        frontWin.position.set(0, 2.05, zSign * (carLen * 0.5));
+                        const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.08), sm.led);
+                        hlL.position.set(-0.82, 0.95, zSign * (carLen * 0.5 + 0.02));
+                        const hlR = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.08), sm.led);
+                        hlR.position.set(0.82, 0.95, zSign * (carLen * 0.5 + 0.02));
+                        cg.add(frontWin, hlL, hlR);
+                    }
+                    mapTarget.add(cg);
+                    cars.push(cg);
+                }
+                window.sbahnTrains.push({
+                    route,
+                    cars,
+                    s: Math.min(route.totalLen - 2, Math.max(carStep * 3 + 2, 48 + rIdx * 30)),
+                    dir: rIdx % 2 === 0 ? 1 : -1,
+                    speed: 11.5 + rIdx * 1.2,
+                    carStep
+                });
+            });
+            if (typeof window.updateSBahnTrains === 'function') window.updateSBahnTrains(0);
+        }
     }
     const mCyc = mergeBufferGeometries(roadBuckets.cycleway);
     if (mCyc) {
@@ -4757,6 +5237,34 @@ function renderMap(elements) {
         if (!pos) return;
         placedLandmarks.push({ x: pos.x, z: pos.z, key });
         createTransitStationSign(pos.x, pos.z, t.transitType, t.label);
+    });
+
+    // Genel isimli subway_entrance noktalarını en yakın U-Bahn istasyonu adıyla eşleştir
+    const isGenericTransitName = (nm) => {
+        const s = String(nm || '').trim();
+        return !s || /^(u[\s-]*bahn|u[\s-]*bahnhof|station|eingang|ausgang|zugang|entrance|exit|u)$/i.test(s);
+    };
+    pendingElementPois3D.forEach(item => {
+        if (item.poi && item.poi.railway === 'subway_entrance' && isGenericTransitName(item.poi.name) && subwayStations.length > 0) {
+            let bestSt = null, bestD = 140;
+            for (let i = 0; i < subwayStations.length; i++) {
+                const d = Math.hypot(subwayStations[i].x - item.x, subwayStations[i].z - item.z);
+                if (d <= bestD) { bestD = d; bestSt = subwayStations[i]; }
+            }
+            if (bestSt) item.poi.name = bestSt.name;
+        }
+    });
+    subwayStations.forEach(st => {
+        const hasEntrance = subwayEntrances.some(e => Math.hypot(e.x - st.x, e.z - st.z) <= 120);
+        if (hasEntrance) return;
+        const safeSt = resolveOffRoadPosition(st.x, st.z, 1.6);
+        if (!safeSt) return;
+        pendingElementPois3D.push({
+            isNode: true,
+            poi: { name: st.name, railway: 'subway_entrance', station: 'subway', category: 'station' },
+            x: safeSt.x,
+            z: safeSt.z
+        });
     });
 
     pendingElementPois3D.sort((a, b) => (a.isNode === b.isNode ? 0 : (a.isNode ? 1 : -1)));
@@ -5884,8 +6392,10 @@ const _poiBrandTexCache = new Map();
 const _poiPoleMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
 const _poiPylonPoleGeo = new THREE.CylinderGeometry(0.11, 0.13, 6.0, 8);
 const _poiTransitPoleGeo = new THREE.CylinderGeometry(0.10, 0.12, 5.5, 8);
+const _poiHvvPoleGeo = new THREE.CylinderGeometry(0.09, 0.11, 4.08, 8);
 const _poiPylonBoxGeo = new THREE.BoxGeometry(2.4, 1.4, 0.22);
 const _poiTransitBoxGeo = new THREE.BoxGeometry(1.5, 2.0, 0.20);
+const _poiHvvSignBoxGeo = new THREE.BoxGeometry(2.8, 1.55, 0.20);
 const _poiCanopyPillarGeo = new THREE.CylinderGeometry(0.14, 0.14, 4.5, 8);
 const _poiCanopyRoofGeo = new THREE.BoxGeometry(10.0, 0.65, 6.0);
 const _poiFuelTotemGeo = new THREE.BoxGeometry(1.4, 5.6, 0.28);
@@ -5899,6 +6409,7 @@ function getCachedPoiBrandTexture(cacheKey, drawFn, width = 512, height = 320) {
     if (ctx) drawFn(ctx, width, height);
     const tex = new THREE.CanvasTexture(c);
     tex.anisotropy = 4;
+    tex.userData = { sharedResource: true };
     _poiBrandTexCache.set(cacheKey, tex);
     return tex;
 }
@@ -5986,8 +6497,97 @@ function createSupermarketTotemTex(brandKey) {
     });
 }
 
+function splitStationNameLines(name) {
+    const rawTokens = String(name || '').trim().split(/\s+/).filter(Boolean);
+    const tokens = [];
+    rawTokens.forEach(tok => {
+        if (tok.length > 13 && tok.includes('-')) {
+            const parts = tok.split('-').filter(Boolean);
+            parts.forEach((p, idx) => tokens.push(idx < parts.length - 1 ? `${p}-` : p));
+        } else {
+            tokens.push(tok);
+        }
+    });
+    if (tokens.length <= 1) return tokens.length ? tokens : ['U-Bahn'];
+    if (tokens.length === 2) return tokens;
+
+    // 2 veya 3 dengeli satıra böl
+    let best2 = null, bestMax2 = Infinity;
+    for (let i = 1; i < tokens.length; i++) {
+        const l1 = tokens.slice(0, i).join(' ');
+        const l2 = tokens.slice(i).join(' ');
+        const m = Math.max(l1.length, l2.length);
+        if (m < bestMax2) { bestMax2 = m; best2 = [l1, l2]; }
+    }
+    if (bestMax2 <= 14 || tokens.length < 3) return best2;
+
+    let best3 = null, bestMax3 = Infinity;
+    for (let i = 1; i < tokens.length - 1; i++) {
+        for (let j = i + 1; j < tokens.length; j++) {
+            const l1 = tokens.slice(0, i).join(' ');
+            const l2 = tokens.slice(i, j).join(' ');
+            const l3 = tokens.slice(j).join(' ');
+            const m = Math.max(l1.length, l2.length, l3.length);
+            if (m < bestMax3) { bestMax3 = m; best3 = [l1, l2, l3]; }
+        }
+    }
+    return best3 || best2;
+}
+
 function createTransitTotemTex(transitType, stationName) {
-    const cleanName = String(stationName || (transitType === 'S' ? 'S-Bahn' : 'U-Bahn')).trim();
+    const cleaned = String(stationName || (transitType === 'S' ? 'S-Bahn' : 'U-Bahn'))
+        .replace(/^(U\s*\/\s*S|U\s+S|S\s+U|U-Bahnhof|U-Bahn|U|S)\s+/i, '')
+        .trim() || (transitType === 'S' ? 'S-Bahn' : 'U-Bahn');
+    if (transitType === 'U') {
+        return getCachedPoiBrandTexture(`transit_U_v2_${cleaned.toLowerCase()}`, (ctx, W, H) => {
+            ctx.fillStyle = '#004f9f';
+            ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 10;
+            ctx.strokeRect(8, 8, W - 16, H - 16);
+
+            // Sol tarafta koyu mavi HVV U amblemi
+            ctx.fillStyle = '#003377';
+            ctx.fillRect(22, 28, 124, 224);
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 6;
+            ctx.strokeRect(22, 28, 124, 224);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '900 142px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('U', 84, 144);
+
+            // Sağ tarafta çok satırlı, büyük puntolu kalın beyaz istasyon adı
+            const lines = splitStationNameLines(cleaned);
+            const boxX = 160;
+            const boxW = W - boxX - 20;
+            const boxH = H - 36;
+            const maxLineW = boxW * 0.90;
+            const maxGroupH = boxH * 0.82;
+
+            let fs = Math.min(78, Math.floor(maxGroupH / (lines.length * 1.12)));
+            ctx.font = `900 ${fs}px sans-serif`;
+            while (fs > 24) {
+                ctx.font = `900 ${fs}px sans-serif`;
+                const widest = Math.max(...lines.map(l => ctx.measureText(l).width));
+                if (widest <= maxLineW) break;
+                fs -= 2;
+            }
+            const lineH = fs * 1.12;
+            const totalH = lines.length * lineH;
+            const startY = (H - totalH) * 0.5 + lineH * 0.5;
+            const centerX = boxX + boxW * 0.5;
+
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            lines.forEach((line, idx) => {
+                ctx.fillText(line, centerX, startY + idx * lineH, maxLineW);
+            });
+        }, 512, 280);
+    }
+    const cleanName = cleaned;
     return getCachedPoiBrandTexture(`transit_${transitType}_${cleanName.toLowerCase()}`, (ctx, W, H) => {
         ctx.fillStyle = '#0F172A';
         ctx.fillRect(0, 0, W, H);
@@ -6220,12 +6820,13 @@ function tryPlaceHamburgPoi3D(poi, pos, opts = {}) {
         if (!safePos) return true;
         const grp = new THREE.Group();
         grp.position.set(safePos.x, getPoiGroundY(safePos.x, safePos.z), safePos.z);
-        const pole = new THREE.Mesh(_poiTransitPoleGeo, _poiPoleMat);
-        pole.position.y = 2.75;
+        const pole = new THREE.Mesh(tType === 'U' ? _poiHvvPoleGeo : _poiTransitPoleGeo, _poiPoleMat);
+        pole.position.y = tType === 'U' ? 2.04 : 2.75;
         const tex = createTransitTotemTex(tType, rawName);
         const faceMat = new THREE.MeshBasicMaterial({ map: tex });
-        const box = new THREE.Mesh(_poiTransitBoxGeo, [_poiPoleMat, _poiPoleMat, _poiPoleMat, _poiPoleMat, faceMat, faceMat]);
-        box.position.y = 5.1;
+        const boxGeo = tType === 'U' ? _poiHvvSignBoxGeo : _poiTransitBoxGeo;
+        const box = new THREE.Mesh(boxGeo, [_poiPoleMat, _poiPoleMat, _poiPoleMat, _poiPoleMat, faceMat, faceMat]);
+        box.position.y = tType === 'U' ? 4.85 : 5.1;
         grp.add(pole, box);
         getMapSceneGroup().add(grp);
         targetList.push({ group: grp, x: safePos.x, z: safePos.z, key, name: normName });
@@ -6403,5 +7004,67 @@ window.updateHamburgPoiVisibility = function updateHamburgPoiVisibility(refX, re
         const item = window.hamburgPoiSprites[i];
         if (!item || !item.sprite) continue;
         item.sprite.visible = Math.hypot(item.x - refX, item.z - refZ) < 180;
+    }
+};
+
+function sampleTrainPolyline(route, s) {
+    const { pts, dists, totalLen } = route;
+    const clamped = Math.max(0, Math.min(totalLen, s));
+    let lo = 0, hi = dists.length - 2;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (dists[mid + 1] < clamped) lo = mid + 1;
+        else hi = mid;
+    }
+    const pA = pts[lo];
+    const pB = pts[lo + 1] || pA;
+    const segLen = (dists[lo + 1] - dists[lo]) || 1;
+    const t = Math.max(0, Math.min(1, (clamped - dists[lo]) / segLen));
+    const dx = pB.x - pA.x;
+    const dy = pB.y - pA.y;
+    const dz = pB.z - pA.z;
+    const horiz = Math.hypot(dx, dz) || 1;
+    return {
+        x: pA.x + dx * t,
+        y: pA.y + dy * t,
+        z: pA.z + dz * t,
+        yaw: Math.atan2(dx, dz),
+        pitch: -Math.atan2(dy, horiz)
+    };
+}
+
+window.updateSBahnTrains = function updateSBahnTrains(dt) {
+    if (!Array.isArray(window.sbahnTrains) || window.sbahnTrains.length === 0) return;
+    if (window.ExamArena && window.ExamArena.active) {
+        for (let i = 0; i < window.sbahnTrains.length; i++) {
+            window.sbahnTrains[i].cars.forEach(c => { c.visible = false; });
+        }
+        return;
+    }
+    const safeDt = Math.min(0.08, Math.max(0, dt || 0));
+    for (let i = 0; i < window.sbahnTrains.length; i++) {
+        const tr = window.sbahnTrains[i];
+        const minS = tr.carStep * (tr.cars.length - 1) + 2;
+        const maxS = Math.max(minS + 1, tr.route.totalLen - 2);
+        tr.s += tr.dir * tr.speed * safeDt;
+        if (tr.s >= maxS) {
+            tr.s = maxS;
+            tr.dir = -1;
+        } else if (tr.s <= minS) {
+            tr.s = minS;
+            tr.dir = 1;
+        }
+        for (let c = 0; c < tr.cars.length; c++) {
+            const carGrp = tr.cars[c];
+            const pos = sampleTrainPolyline(tr.route, tr.s - c * tr.carStep);
+            const fx = Math.sin(pos.yaw), fz = Math.cos(pos.yaw);
+            const onRoad =
+                isPointOnDrivableRoad(pos.x, pos.z, 0.3) ||
+                isPointOnDrivableRoad(pos.x + fx * 4.2, pos.z + fz * 4.2, 0.3) ||
+                isPointOnDrivableRoad(pos.x - fx * 4.2, pos.z - fz * 4.2, 0.3);
+            carGrp.visible = !onRoad;
+            carGrp.position.set(pos.x, 0.045 + 0.03, pos.z);
+            carGrp.rotation.set(0, pos.yaw, 0);
+        }
     }
 };

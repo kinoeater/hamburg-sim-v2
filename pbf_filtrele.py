@@ -362,6 +362,18 @@ class HamburgFilter(osmium.SimpleHandler):
     def way(self, w):
         tags = {t.k: t.v for t in w.tags}
         is_building = "building" in tags or "building:part" in tags
+        rw_val = tags.get("railway", "")
+        layer_raw = tags.get("layer")
+        try:
+            is_neg_layer = layer_raw is not None and float(layer_raw) < 0
+        except (TypeError, ValueError):
+            is_neg_layer = False
+        is_surface_railway = (
+            rw_val in {"rail", "light_rail", "subway", "tram", "narrow_gauge"}
+            and tags.get("tunnel") != "yes"
+            and tags.get("location") != "underground"
+            and not is_neg_layer
+        )
         keep_element = (
             (is_building and not is_underground_building(tags))
             or "highway" in tags
@@ -374,7 +386,8 @@ class HamburgFilter(osmium.SimpleHandler):
             or tags.get("amenity") in {"school", "kindergarten", "hospital", "clinic", "place_of_worship"}
             or tags.get("amenity") in {"fuel", "vehicle_inspection"}
             or tags.get("shop") in {"supermarket", "mall", "department_store", "wholesale", "doityourself"}
-            or tags.get("railway") in {"station", "platform"}
+            or rw_val in {"station", "platform"}
+            or is_surface_railway
         )
         poi_cat, poi_name = classify_poi_category(tags)
 
@@ -406,12 +419,17 @@ class HamburgFilter(osmium.SimpleHandler):
             self.way_geometry_by_id[w.id] = (node_ids, geom)
 
         if keep_element and inside and len(geom) >= 2:
+            if is_surface_railway and not is_building and "highway" not in tags:
+                rw_tag_keys = ("railway", "bridge", "layer", "service", "usage", "name")
+                out_tags = {k: tags[k] for k in rw_tag_keys if k in tags}
+            else:
+                out_tags = tags
             item = {
                 "type": "way",
                 "id": w.id,
                 "nodes": node_ids,
                 "geometry": geom,
-                "tags": tags,
+                "tags": out_tags,
             }
             if "highway" in tags or "cycleway" in tags or tags.get("bicycle") == "designated":
                 item["laneData"] = get_lane_data(tags)
