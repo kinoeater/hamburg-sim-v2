@@ -656,3 +656,19 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         z-index: 45;
     }
 }
+
+/* Sınav Alanı (ExamArena) aktifken serbest sürüş sokak ve düz devam etiketlerini gizle */
+body.exam-arena-active #street-hud,
+body.exam-arena-active #turn-hud,
+body.exam-arena-active #oneway-badge {
+    display: none !important;
+}
+body.exam-arena-active #exam-arena-guide {
+    top: max(12px, env(safe-area-inset-top)) !important;
+}
+@media (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
+    body.exam-arena-active #exam-arena-guide {
+        top: max(6px, env(safe-area-inset-top)) !important;
+        max-width: min(48vw, 420px) !important;
+    }
+}

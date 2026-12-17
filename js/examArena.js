@@ -967,6 +967,7 @@ window.ExamArena = (function () {
 
         state.active = true;
         state.mode = ctx.mode || 'left_turn';
+        if (document.body) document.body.classList.add('exam-arena-active');
         resetStateFlags();
 
         const grp = buildArenaScene();
@@ -1001,6 +1002,7 @@ window.ExamArena = (function () {
 
     function stop() {
         state.active = false;
+        if (document.body) document.body.classList.remove('exam-arena-active');
         clearArenaEntities();
         restoreCityScene();
         setGuide('');
