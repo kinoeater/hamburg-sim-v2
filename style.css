@@ -1602,6 +1602,52 @@ body.superman-active #superman-mobile-controls {
     border-color: rgba(239, 68, 68, 0.55);
     color: #fecaca;
 }
+.address-confirm-btn {
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    background: #0284c7;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.address-confirm-btn:hover { background: #0369a1; }
+.address-error-msg {
+    margin-bottom: 6px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: rgba(220, 38, 38, 0.2);
+    border: 1px solid #ef4444;
+    color: #fecaca;
+    font-size: 11.5px;
+    font-weight: 700;
+}
+#addressSuggestions .address-suggestion-btn {
+    width: 100%;
+    text-align: left;
+    padding: 6px 8px;
+    border-radius: 5px;
+    border: none;
+    background: transparent;
+    color: #e2e8f0;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: normal;
+    word-break: break-word;
+}
+#addressSuggestions .address-suggestion-btn:hover {
+    background: rgba(56, 189, 248, 0.22);
+    color: #ffffff;
+}
+[id*="auto-audit"],
+[id*="autoAudit"],
+.auto-audit-btn,
+.auto-audit-hud {
+    display: none !important;
+}
 #step2-superman-start-btn:disabled {
     opacity: 0.52;
     cursor: not-allowed;
