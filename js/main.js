@@ -5428,11 +5428,13 @@ const minimapCanvas = (() => {
     c.height = MINIMAP_SIZE;
     c.style.cssText = [
         'position:fixed',
-        'top:16px',
-        'right:16px',
+        'top:52px',
+        'left:10px',
         'z-index:1200',
         'width:260px',
         'height:260px',
+        'max-width:min(260px, 46vw)',
+        'max-height:min(260px, 46vw)',
         'border-radius:12px',
         'background:rgba(15,23,42,0.85)',
         'border:2px solid rgba(255,255,255,0.25)',
@@ -5456,10 +5458,10 @@ const minimapHintEl = (() => {
     el.innerHTML = '<svg class="hud-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg><span class="btn-label" id="minimap-hint-label">Harita</span>';
     el.style.cssText = [
         'position:fixed',
-        'top:16px',
-        'right:16px',
+        'top:10px',
+        'left:112px',
         'z-index:1201',
-        'padding:4px 9px',
+        'padding:6px 10px',
         'border-radius:8px',
         'background:rgba(15,23,42,0.82)',
         'color:#cbd5e1',
@@ -5475,9 +5477,10 @@ const minimapHintEl = (() => {
 
 function syncMinimapUI() {
     minimapCanvas.style.display = minimapVisible ? 'block' : 'none';
+    minimapCanvas.classList.toggle('is-open', minimapVisible);
     if (minimapHintEl) {
-        minimapHintEl.style.top = minimapVisible ? '280px' : '16px';
-        minimapHintEl.style.opacity = minimapVisible ? '0.85' : '0.95';
+        minimapHintEl.classList.toggle('is-open', minimapVisible);
+        minimapHintEl.style.opacity = minimapVisible ? '0.9' : '0.95';
         const hasRoute = Boolean(
             (Array.isArray(window.activeRouteNodes) && window.activeRouteNodes.length >= 2) ||
             (Array.isArray(window.activeNavPath) && window.activeNavPath.length >= 2)

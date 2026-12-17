@@ -46,13 +46,7 @@
 
     const hudCache = {
         active: null,
-        alt: null,
-        spd: null,
-        stage: null,
-        lock: null,
-        grounded: null,
-        theme: null,
-        themeStyle: null
+        grounded: null
     };
     let cassetteHudBtnRef = null;
 
@@ -935,35 +929,6 @@
             if (badgeBtn) badgeBtn.classList.toggle('is-active', state.active);
         }
 
-        const altVal = `${Math.max(0, Math.round(state.pos.y))} m`;
-        if (hudCache.alt !== altVal) {
-            hudCache.alt = altVal;
-            const altEl = document.getElementById('superman-alt');
-            if (altEl) altEl.textContent = altVal;
-        }
-
-        const spdVal = `${Math.round(Math.abs(state.speed) * 3.6)} km/h`;
-        if (hudCache.spd !== spdVal) {
-            hudCache.spd = spdVal;
-            const spdEl = document.getElementById('superman-spd');
-            if (spdEl) spdEl.textContent = spdVal;
-        }
-
-        if (hudCache.stage !== state.stage) {
-            hudCache.stage = state.stage;
-            const stEl = document.getElementById('superman-stage');
-            if (stEl) stEl.textContent = state.stage;
-        }
-
-        if (hudCache.lock !== state.altitudeLock) {
-            hudCache.lock = state.altitudeLock;
-            const lockBtn = document.getElementById('superman-lock-btn');
-            if (lockBtn) {
-                lockBtn.classList.toggle('is-active', state.altitudeLock);
-                lockBtn.textContent = state.altitudeLock ? '🔒 İrtifa Kilidi (14m)' : '🔓 İrtifa Kilidi';
-            }
-        }
-
         const isGrounded = state.phase === 'grounded';
         if (hudCache.grounded !== isGrounded) {
             hudCache.grounded = isGrounded;
@@ -971,23 +936,6 @@
             if (landBtn) {
                 landBtn.textContent = isGrounded ? '⬆ Uç' : '⬇ İn';
                 landBtn.classList.toggle('is-grounded', isGrounded);
-            }
-        }
-
-        if (hudCache.theme !== state.themeEnabled) {
-            hudCache.theme = state.themeEnabled;
-            const themeBtn = document.getElementById('superman-theme-btn');
-            if (themeBtn) {
-                themeBtn.classList.toggle('is-active', state.themeEnabled);
-                themeBtn.textContent = state.themeEnabled ? '🎵 Tema: Açık' : '🔇 Tema: Kapalı';
-            }
-        }
-
-        if (hudCache.themeStyle !== state.themeStyle) {
-            hudCache.themeStyle = state.themeStyle;
-            const themeStyleBtn = document.getElementById('superman-theme-style-btn');
-            if (themeStyleBtn) {
-                themeStyleBtn.textContent = state.themeStyle === 'hero' ? '🎺 Kahraman' : '🌌 Uzay';
             }
         }
     }
@@ -1389,14 +1337,6 @@
             Object.keys(touchState).forEach(k => { touchState[k] = false; });
         });
 
-        const lockBtn = document.getElementById('superman-lock-btn');
-        if (lockBtn) {
-            lockBtn.addEventListener('click', () => {
-                toggleAltitudeLock();
-                lockBtn.blur();
-            });
-        }
-
         const exitBtn = document.getElementById('superman-exit-btn');
         if (exitBtn) {
             exitBtn.addEventListener('click', () => {
@@ -1411,22 +1351,6 @@
             landBtn.addEventListener('click', () => {
                 toggleLandTakeoff();
                 landBtn.blur();
-            });
-        }
-
-        const themeBtn = document.getElementById('superman-theme-btn');
-        if (themeBtn) {
-            themeBtn.addEventListener('click', () => {
-                toggleThemeEnabled();
-                themeBtn.blur();
-            });
-        }
-
-        const themeStyleBtn = document.getElementById('superman-theme-style-btn');
-        if (themeStyleBtn) {
-            themeStyleBtn.addEventListener('click', () => {
-                toggleThemeStyle();
-                themeStyleBtn.blur();
             });
         }
 

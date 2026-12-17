@@ -406,15 +406,14 @@
         <button id="info-toggle-btn" aria-label="Menü" onclick="toggleInfoPanel(); this.blur();"><svg class="hud-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg><span class="btn-label"> Menü</span></button>
     </div>
 
-    <button id="cassette-hud-btn" type="button" class="cassette-badge" aria-label="Oto Teyp / Kasetçalar" title="90'lar Oto Teyp (M: Çal/Duraklat)">
-        <svg class="cassette-mini-svg" viewBox="0 0 28 18" width="22" height="14" aria-hidden="true">
+    <button id="cassette-hud-btn" type="button" class="cassette-badge cassette-badge-icon" aria-label="Oto Teyp" title="Oto Teyp (M: Çal/Duraklat)">
+        <svg class="cassette-mini-svg" viewBox="0 0 28 18" width="24" height="16" aria-hidden="true">
             <rect x="1" y="1" width="26" height="16" rx="2" fill="#1e222a" stroke="#64748b" stroke-width="1.2"/>
             <rect x="4" y="3" width="20" height="4.5" rx="0.8" fill="#d97706"/>
             <circle class="mini-reel mini-reel-l" cx="9" cy="11.5" r="2.3" fill="#0f172a" stroke="#fbbf24" stroke-width="1"/>
             <circle class="mini-reel mini-reel-r" cx="19" cy="11.5" r="2.3" fill="#0f172a" stroke="#fbbf24" stroke-width="1"/>
             <rect x="11.5" y="10.2" width="5" height="2.6" rx="0.5" fill="#090d16"/>
         </svg>
-        <span class="cassette-badge-lcd"><span class="cassette-badge-viewport"><span class="cassette-badge-marquee"><span class="cassette-badge-name">Oto Teyp</span></span></span></span>
     </button>
 
     <button id="superman-hud-btn" type="button" class="superman-badge" aria-label="Superman Modu" title="Superman Modu (Başlat / Çık)">
@@ -1063,12 +1062,6 @@
     <script src="js/left_turn_scenario.js"></script>
     <script src="js/examArena.js"></script>
     <div id="superman-hud" aria-hidden="true">
-        <div class="superman-hud-pill"><span>İRTİFA</span><strong id="superman-alt">0 m</strong></div>
-        <div class="superman-hud-pill"><span>HIZ</span><strong id="superman-spd">0 km/h</strong></div>
-        <div class="superman-hud-pill superman-stage-pill"><span>AŞAMA</span><strong id="superman-stage">hazir</strong></div>
-        <button type="button" id="superman-lock-btn" class="superman-hud-btn">🔓 İrtifa Kilidi</button>
-        <button type="button" id="superman-theme-btn" class="superman-hud-btn is-active">🎵 Tema: Açık</button>
-        <button type="button" id="superman-theme-style-btn" class="superman-hud-btn">🎺 Kahraman</button>
         <button type="button" id="superman-exit-btn" class="superman-hud-btn superman-exit-btn">🔄 Reset</button>
     </div>
 

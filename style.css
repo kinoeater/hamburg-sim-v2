@@ -355,20 +355,28 @@ body:not(.touch-controls-on) #mobile-controls .touch-cluster-top-right {
         backdrop-filter: blur(4px);
     }
 
-    /* Sağ üst butonlar: Nav en sağda, Kamera ve Sıfırla hemen solunda */
+    /* Sol üstte Menü yanında Harita; sağ üstte Kamera ve Sıfırla */
     #minimap-hint {
         top: max(6px, env(safe-area-inset-top)) !important;
-        right: max(8px, env(safe-area-inset-right)) !important;
+        left: calc(max(8px, env(safe-area-inset-left)) + 40px) !important;
+        right: auto !important;
         height: 34px;
         box-sizing: border-box;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        padding: 0 10px !important;
+        padding: 0 9px !important;
+    }
+    #minimap-canvas {
+        top: max(46px, calc(env(safe-area-inset-top) + 42px)) !important;
+        left: max(8px, env(safe-area-inset-left)) !important;
+        right: auto !important;
+        max-width: min(220px, 44vw) !important;
+        max-height: min(220px, 52dvh) !important;
     }
     #mobile-controls .touch-cluster-top-right {
         top: max(6px, env(safe-area-inset-top));
-        right: calc(max(8px, env(safe-area-inset-right)) + 58px);
+        right: max(8px, env(safe-area-inset-right));
         flex-direction: row;
         align-items: center;
         gap: 6px;
@@ -915,9 +923,10 @@ body.exam-arena-active #exam-arena-guide {
 
 #cassette-hud-btn {
     position: fixed;
-    top: 52px;
-    left: 10px;
+    top: 10px;
+    left: 194px;
     z-index: 48;
+    padding: 5px 7px;
 }
 
 #cassette-deck-panel {
@@ -1195,33 +1204,39 @@ body.exam-arena-active #exam-arena-guide {
 
 @media (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
     #cassette-hud-btn {
-        top: max(46px, calc(env(safe-area-inset-top) + 42px));
-        left: max(8px, env(safe-area-inset-left));
-        padding: 4px 7px;
-        gap: 5px;
-    }
-    #cassette-hud-btn .cassette-badge-viewport {
-        --badge-vw: 68px;
-        width: 68px;
-    }
-    #cassette-hud-btn .cassette-badge-lcd {
-        font-size: 10px;
+        top: max(6px, env(safe-area-inset-top));
+        left: calc(max(8px, env(safe-area-inset-left)) + 82px);
+        height: 34px;
+        box-sizing: border-box;
+        padding: 0 7px;
     }
 }
 
 @media (pointer: coarse) and (orientation: portrait) {
+    #minimap-hint {
+        top: max(10px, env(safe-area-inset-top)) !important;
+        left: calc(max(10px, env(safe-area-inset-left)) + 44px) !important;
+        right: auto !important;
+        height: 34px;
+        box-sizing: border-box;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 9px !important;
+    }
+    #minimap-canvas {
+        top: max(50px, calc(env(safe-area-inset-top) + 46px)) !important;
+        left: max(10px, env(safe-area-inset-left)) !important;
+        right: auto !important;
+        max-width: min(220px, 54vw) !important;
+        max-height: min(220px, 42dvh) !important;
+    }
     #cassette-hud-btn {
-        top: max(50px, calc(env(safe-area-inset-top) + 46px));
-        left: max(10px, env(safe-area-inset-left));
-        padding: 4px 7px;
-        gap: 5px;
-    }
-    #cassette-hud-btn .cassette-badge-viewport {
-        --badge-vw: 66px;
-        width: 66px;
-    }
-    #cassette-hud-btn .cassette-badge-lcd {
-        font-size: 10px;
+        top: max(10px, env(safe-area-inset-top));
+        left: calc(max(10px, env(safe-area-inset-left)) + 86px);
+        height: 34px;
+        box-sizing: border-box;
+        padding: 0 7px;
     }
 }
 
@@ -1248,65 +1263,58 @@ body.exam-arena-active #exam-arena-guide {
 #superman-hud {
     display: none;
     position: fixed;
-    top: max(8px, env(safe-area-inset-top));
-    left: 50%;
-    transform: translateX(-50%);
+    top: 10px;
+    left: 242px;
     z-index: 65;
     align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    justify-content: center;
-    padding: 6px 10px;
-    border-radius: 12px;
-    background: rgba(15, 23, 42, 0.82);
-    border: 1px solid rgba(56, 189, 248, 0.45);
-    backdrop-filter: blur(8px);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-    max-width: min(94vw, 560px);
+    padding: 0;
+    background: transparent;
+    border: none;
 }
 #superman-hud.is-active {
     display: flex;
 }
-.superman-hud-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 8px;
-    border-radius: 7px;
-    background: rgba(30, 41, 59, 0.85);
-    border: 1px solid rgba(148, 163, 184, 0.25);
-    font-size: 11px;
-    color: #94a3b8;
-    font-weight: 700;
-}
-.superman-hud-pill strong {
-    color: #38bdf8;
-    font-size: 12px;
-    font-family: 'Courier New', monospace;
-}
-.superman-stage-pill strong {
-    color: #fde047;
-    font-size: 11px;
-}
 .superman-hud-btn {
-    padding: 5px 10px;
-    border-radius: 7px;
+    padding: 6px 11px;
+    border-radius: 8px;
     border: 1px solid rgba(148, 163, 184, 0.35);
     background: rgba(30, 41, 59, 0.9);
     color: #f8fafc;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 700;
     cursor: pointer;
     white-space: nowrap;
 }
-.superman-hud-btn.is-active {
-    background: rgba(2, 132, 199, 0.45);
-    border-color: #38bdf8;
-    color: #e0f2fe;
-}
 .superman-exit-btn {
-    background: rgba(185, 28, 28, 0.82);
-    border-color: rgba(248, 113, 113, 0.65);
+    background: rgba(185, 28, 28, 0.88);
+    border-color: rgba(248, 113, 113, 0.72);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+@media (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
+    #superman-hud {
+        top: max(6px, env(safe-area-inset-top));
+        left: calc(max(8px, env(safe-area-inset-left)) + 128px);
+    }
+    .superman-hud-btn {
+        height: 34px;
+        box-sizing: border-box;
+        padding: 0 10px;
+        display: inline-flex;
+        align-items: center;
+    }
+}
+@media (pointer: coarse) and (orientation: portrait) {
+    #superman-hud {
+        top: max(10px, env(safe-area-inset-top));
+        left: calc(max(10px, env(safe-area-inset-left)) + 132px);
+    }
+    .superman-hud-btn {
+        height: 34px;
+        box-sizing: border-box;
+        padding: 0 10px;
+        display: inline-flex;
+        align-items: center;
+    }
 }
 
 body.superman-active #mobile-controls,
