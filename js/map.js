@@ -573,6 +573,7 @@ function getBuildingRoofTopY(px, pz, pad = 2) {
     }
     return roofTopY;
 }
+window.getBuildingRoofTopY = getBuildingRoofTopY;
 
 function classifySensitiveTags(tags) {
     if (!tags) return null;
@@ -583,7 +584,9 @@ function classifySensitiveTags(tags) {
     if (am === 'kindergarten' || lb.includes('kindergarten') || lb.includes('kita')) return 'kita';
     if (am === 'school' || lb.includes('schule') || lb.includes('gymnasium') || lb.includes('grundschule')) return 'schule';
     if (am === 'hospital' || am === 'clinic' || hc === 'hospital' || hc === 'clinic' || bd === 'hospital' || lb.includes('krankenhaus') || lb.includes('klinik') || lb.includes('clinic')) return 'krankenhaus';
-    if (am === 'place_of_worship' || bd === 'church' || lb.includes('kirche') || lb.includes('st. ')) return 'kirche';
+    if (am === 'place_of_worship' || ['church', 'cathedral', 'mosque', 'synagogue', 'chapel', 'temple'].includes(bd) ||
+        String(tags.man_made || '').toLowerCase() === 'tower' ||
+        /kirche|church|moschee|mosque|cami|synagoge|synagogue|minaret|turm|tower|cathedral|\bdom\b|\bst\.\s/.test(lb)) return 'kirche';
     return null;
 }
 
@@ -2194,13 +2197,14 @@ function computeNodeElevations(elements) {
     return elev;
 }
 
-const BRAND_SIGN_KEYWORDS = ['edeka', 'penny', 'lidl', 'rewe', 'aldi', 'selgros', 'netto', 'markant', 'budni', 'rossmann', 'dm', 'tüv', 'tuev', 'tuv'];
+const BRAND_SIGN_KEYWORDS = ['edeka', 'penny', 'lidl', 'rewe', 'aldi', 'selgros', 'netto', 'markant', 'budni', 'rossmann', 'dm', 'decathlon', 'mediamarkt', 'saturn', 'ikea', 'kaufland', 'obi', 'bauhaus', 'hornbach', 'tüv', 'tuev', 'tuv'];
 const _brandSpriteMatCache = new Map();
 
 function getBrandLabelMat(text, maxWallLen = 14) {
     const raw = String(text || '').trim();
     const low = raw.toLowerCase();
-    const brandHit = BRAND_SIGN_KEYWORDS.find(k => low.includes(k));
+    const lowCompact = low.replace(/[\s_-]+/g, '');
+    const brandHit = BRAND_SIGN_KEYWORDS.find(k => (k === 'dm' ? /\bdm\b/.test(low) : (low.includes(k) || lowCompact.includes(k))));
     const wallWidth = Math.max(0.5, maxWallLen * 0.85);
     const cacheKey = brandHit || `super_${low}_${wallWidth.toFixed(1)}`;
     let mat = _brandSpriteMatCache.get(cacheKey);
@@ -2258,6 +2262,31 @@ function getBrandLabelMat(text, maxWallLen = 14) {
             ctx.strokeStyle = '#D91E18'; ctx.lineWidth = 28; ctx.strokeRect(14, 14, 484, 484);
             ctx.fillStyle = '#D91E18'; ctx.font = '900 116px sans-serif';
             ctx.fillText('NETTO', 256, 262);
+        } else if (lowCompact.includes('decathlon')) {
+            ctx.fillStyle = '#0082C3'; ctx.fillRect(0, 0, 512, 512);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 22; ctx.strokeRect(12, 12, 488, 488);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 76px sans-serif';
+            ctx.fillText('DECATHLON', 256, 262);
+        } else if (lowCompact.includes('mediamarkt')) {
+            ctx.fillStyle = '#DF0000'; ctx.fillRect(0, 0, 512, 512);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 22; ctx.strokeRect(12, 12, 488, 488);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 74px sans-serif';
+            ctx.fillText('MediaMarkt', 256, 262);
+        } else if (lowCompact.includes('saturn')) {
+            ctx.fillStyle = '#111827'; ctx.fillRect(0, 0, 512, 512);
+            ctx.strokeStyle = '#F37021'; ctx.lineWidth = 26; ctx.strokeRect(13, 13, 486, 486);
+            ctx.fillStyle = '#F37021'; ctx.font = '900 102px sans-serif';
+            ctx.fillText('SATURN', 256, 262);
+        } else if (lowCompact.includes('ikea')) {
+            ctx.fillStyle = '#0051BA'; ctx.fillRect(0, 0, 512, 512);
+            ctx.fillStyle = '#FFDA1A'; ctx.fillRect(28, 28, 456, 456);
+            ctx.fillStyle = '#0051BA'; ctx.font = '900 132px sans-serif';
+            ctx.fillText('IKEA', 256, 264);
+        } else if (lowCompact.includes('kaufland')) {
+            ctx.fillStyle = '#E10915'; ctx.fillRect(0, 0, 512, 512);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 22; ctx.strokeRect(12, 12, 488, 488);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 84px sans-serif';
+            ctx.fillText('Kaufland', 256, 262);
         } else if (low.includes('budni')) {
             ctx.fillStyle = '#005CA9'; ctx.fillRect(0, 0, 512, 512);
             ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 18; ctx.strokeRect(16, 16, 480, 480);
@@ -2338,11 +2367,11 @@ function clearMapSceneGroup() {
 
 function createBrandLabel(text, x, y, z, rotY = 0, maxWallLen = 14) {
     const faceMat = getBrandLabelMat(text, maxWallLen);
-    const maxW = Math.max(0.5, maxWallLen * 0.85);
+    const maxW = Math.max(4.8, maxWallLen * 0.85);
     const aspect = faceMat.map.image.width / faceMat.map.image.height;
-    const boxH = Math.min(2.8, maxW / aspect);
-    const boxW = Math.min(maxW, boxH * aspect);
-    const boxGeo = new THREE.BoxGeometry(boxW, boxH, 0.28);
+    const boxH = Math.min(3.6, Math.max(2.6, maxW / aspect));
+    const boxW = Math.min(maxW, boxH * aspect * 1.15);
+    const boxGeo = new THREE.BoxGeometry(boxW, boxH, 0.32);
     const grp = new THREE.Group();
     grp.position.set(x, 0, z);
     grp.rotation.y = rotY;
@@ -2353,8 +2382,10 @@ function createBrandLabel(text, x, y, z, rotY = 0, maxWallLen = 14) {
     );
     box.position.y = y;
 
+    const poleH = Math.max(4.0, y - boxH * 0.45);
     const pole = new THREE.Mesh(_brandTotemPoleGeo, _brandTotemSideMat);
-    pole.position.y = 2.0;
+    pole.scale.y = poleH / 4.0;
+    pole.position.y = poleH * 0.5;
 
     grp.add(pole, box);
     getMapSceneGroup().add(grp);
@@ -3125,14 +3156,15 @@ function renderMap(elements) {
         if (!tags) return null;
         const rawLabel = String(tags.name || tags.brand || tags.operator || tags.shop || '').trim();
         const probe = `${tags.name || ''} ${tags.brand || ''} ${tags.operator || ''}`.toLowerCase();
-        const brandHit = BRAND_SIGN_KEYWORDS.find(k => probe.includes(k));
+        const probeCompact = probe.replace(/[\s_-]+/g, '');
+        const brandHit = BRAND_SIGN_KEYWORDS.find(k => (k === 'dm' ? /\bdm\b/.test(probe) : (probe.includes(k) || probeCompact.includes(k))));
         if (brandHit || (tags.shop === 'supermarket') || tags.shop || tags.brand) {
             shopCount++;
             if (rawLabel) sampleNames.push(rawLabel);
         }
         if (brandHit || tags.shop === 'supermarket') {
             const label = String(tags.name || tags.brand || tags.operator || 'Supermarkt').trim();
-            return (brandHit && !label.toLowerCase().includes(brandHit))
+            return (brandHit && !label.toLowerCase().replace(/[\s_-]+/g, '').includes(brandHit))
                 ? `${tags.brand || tags.operator || brandHit.toUpperCase()} ${label}`.trim()
                 : label;
         }
@@ -3162,7 +3194,8 @@ function renderMap(elements) {
                     pendingStreetPoiLabels.push({
                         text: `${poiKind === 'kita' ? '🧸 ' : poiKind === 'schule' ? '🏫 ' : poiKind === 'krankenhaus' ? '🏥 ' : '⛪ '}${title}`,
                         x: pos.x,
-                        z: pos.z
+                        z: pos.z,
+                        minTowerTopY: poiKind === 'kirche' ? 25.0 : undefined
                     });
                     labeledPOIs.add(k);
                 }
@@ -3322,7 +3355,8 @@ function renderMap(elements) {
                 pendingStreetPoiLabels.push({
                     text: `${wayPoi === 'kita' ? '🧸 ' : wayPoi === 'schule' ? '🏫 ' : wayPoi === 'krankenhaus' ? '🏥 ' : '⛪ '}${title}`,
                     x: midPt.x,
-                    z: midPt.z
+                    z: midPt.z,
+                    minTowerTopY: wayPoi === 'kirche' ? (levels * 3.5 + 25.0) : undefined
                 });
                 labeledPOIs.add(pk);
             }
@@ -3810,7 +3844,10 @@ function renderMap(elements) {
     });
     pendingStreetPoiLabels.forEach(label => {
         const roofTopY = getBuildingRoofTopY(label.x, label.z, 2);
-        const worldY = roofTopY === null ? null : roofTopY + 4.2 * 0.5 + 1.2;
+        const effectiveTopY = label.minTowerTopY !== undefined
+            ? Math.max(roofTopY || 0, label.minTowerTopY)
+            : roofTopY;
+        const worldY = effectiveTopY === null ? null : effectiveTopY + 4.2 * 0.5 + 2.2;
         createStreetLabel(label.text, label.x, label.z, true, 0, worldY);
     });
     // Paralel ayrı highway=cycleway yollarını köprü/rampa kotuna yükselt
@@ -5126,10 +5163,11 @@ function renderMap(elements) {
                 }
 
                 const wallH = s.wallH || 7.0;
-                const signY = Math.max(3.2, Math.min(wallH - 1.6, 5.6));
+                const roofTopY = getBuildingRoofTopY(s.x, s.z, 2.5);
+                const signY = Math.max(wallH + 2.0, (roofTopY || wallH) + 2.1);
                 picked.forEach(w => {
                     const normalAngle = Math.atan2(w.nx, w.nz);
-                    createLandmarkWallSign(s.label, w.mx + w.nx * 0.35, signY, w.mz + w.nz * 0.35, normalAngle, w.len, s.bg, s.fg, s.border);
+                    createLandmarkWallSign(s.label, w.mx + w.nx * 0.45, signY, w.mz + w.nz * 0.45, normalAngle, Math.max(12, w.len), s.bg, s.fg, s.border);
                 });
                 placedLandmarks.push({ x: s.x, z: s.z, key });
                 return;
@@ -5165,7 +5203,9 @@ function renderMap(elements) {
     pendingBrandFacadeSigns.sort((a, b) => (a.isNode === b.isNode ? 0 : (a.isNode ? 1 : -1)));
     pendingBrandFacadeSigns.forEach(bs => {
         if (!Number.isFinite(bs.cx) || !Number.isFinite(bs.cz)) return;
-        const bKey = BRAND_SIGN_KEYWORDS.find(k => bs.label.toLowerCase().includes(k)) || bs.label.toLowerCase();
+        const bLow = bs.label.toLowerCase();
+        const bCompact = bLow.replace(/[\s_-]+/g, '');
+        const bKey = BRAND_SIGN_KEYWORDS.find(k => (k === 'dm' ? /\bdm\b/.test(bLow) : (bLow.includes(k) || bCompact.includes(k)))) || bLow;
         if (seenBrandKeys.some(p => p.key === bKey && Math.hypot(p.x - bs.cx, p.z - bs.cz) < 35)) return;
 
         const nearestRoad = findBrandRoad(bs.cx, bs.cz);
@@ -5188,11 +5228,20 @@ function renderMap(elements) {
                 const road = findNearestRoadInfo(mx + nx * 2.5, mz + nz * 2.5);
                 const roadDist = road ? road.dist : 999;
                 const score = roadDist - Math.min(len, 40) * 0.15;
-                if (!bestWall || score < bestWall.score) bestWall = { mx, mz, nx, nz, len, score };
+                // Yola bakan cephenin üst köşesi/kenarı (caddeye daha yakın köşeye hafif kaydır)
+                const dA = hasRoad ? Math.hypot(a.x - rx, a.z - rz) : 0;
+                const dB = hasRoad ? Math.hypot(b.x - rx, b.z - rz) : 1;
+                const cornerX = a.x * 0.72 + b.x * 0.28;
+                const cornerZ = a.z * 0.72 + b.z * 0.28;
+                const altCornerX = b.x * 0.72 + a.x * 0.28;
+                const altCornerZ = b.z * 0.72 + a.z * 0.28;
+                const cxPick = dA <= dB ? cornerX : altCornerX;
+                const czPick = dA <= dB ? cornerZ : altCornerZ;
+                if (!bestWall || score < bestWall.score) bestWall = { mx: cxPick, mz: czPick, nx, nz, len, score };
             }
             if (bestWall) {
-                signX = bestWall.mx + bestWall.nx * 0.35;
-                signZ = bestWall.mz + bestWall.nz * 0.35;
+                signX = bestWall.mx + bestWall.nx * 0.55;
+                signZ = bestWall.mz + bestWall.nz * 0.55;
                 rotY = Math.atan2(bestWall.nx, bestWall.nz);
                 maxWallLen = bestWall.len;
             }
@@ -5212,9 +5261,11 @@ function renderMap(elements) {
                 rotY = nearestRoad.angle;
             }
         }
-        createBrandLabel(bs.label, signX, 4.6, signZ, rotY, maxWallLen);
+        const roofTopY = getBuildingRoofTopY(signX, signZ, 2.5);
+        const signY = Math.max(5.8, (roofTopY || bs.bHeight || 5.5) + 2.2);
+        createBrandLabel(bs.label, signX, signY, signZ, rotY, maxWallLen);
         seenBrandKeys.push({ key: bKey, x: bs.cx, z: bs.cz });
-        placedBrandSigns.push({ name: bs.label, x: +signX.toFixed(2), y: 4.6, z: +signZ.toFixed(2) });
+        placedBrandSigns.push({ name: bs.label, x: +signX.toFixed(2), y: +signY.toFixed(2), z: +signZ.toFixed(2) });
     });
     console.log('🏪 Çizilen marka tabelası:', placedBrandSigns.length, placedBrandSigns.slice(0, 5));
     console.log('🏪 Bulunan tüm market/markalar:', placedBrandSigns.map(s => s.name));
@@ -6466,6 +6517,31 @@ function createSupermarketTotemTex(brandKey) {
             ctx.strokeStyle = '#D6001C'; ctx.lineWidth = 16; ctx.strokeRect(8, 8, W - 16, H - 16);
             ctx.fillStyle = '#D6001C'; ctx.font = '900 104px sans-serif';
             ctx.fillText('Netto', W * 0.5, H * 0.52);
+        } else if (brandKey === 'decathlon') {
+            ctx.fillStyle = '#0082C3'; ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 14; ctx.strokeRect(7, 7, W - 14, H - 14);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 72px sans-serif';
+            ctx.fillText('DECATHLON', W * 0.5, H * 0.52);
+        } else if (brandKey === 'mediamarkt') {
+            ctx.fillStyle = '#DF0000'; ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 14; ctx.strokeRect(7, 7, W - 14, H - 14);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 70px sans-serif';
+            ctx.fillText('MediaMarkt', W * 0.5, H * 0.52);
+        } else if (brandKey === 'saturn') {
+            ctx.fillStyle = '#111827'; ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#F37021'; ctx.lineWidth = 16; ctx.strokeRect(8, 8, W - 16, H - 16);
+            ctx.fillStyle = '#F37021'; ctx.font = '900 96px sans-serif';
+            ctx.fillText('SATURN', W * 0.5, H * 0.52);
+        } else if (brandKey === 'ikea') {
+            ctx.fillStyle = '#0051BA'; ctx.fillRect(0, 0, W, H);
+            ctx.fillStyle = '#FFDA1A'; ctx.fillRect(14, 14, W - 28, H - 28);
+            ctx.fillStyle = '#0051BA'; ctx.font = '900 120px sans-serif';
+            ctx.fillText('IKEA', W * 0.5, H * 0.52);
+        } else if (brandKey === 'kaufland') {
+            ctx.fillStyle = '#E10915'; ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 14; ctx.strokeRect(7, 7, W - 14, H - 14);
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '900 78px sans-serif';
+            ctx.fillText('Kaufland', W * 0.5, H * 0.52);
         } else if (brandKey === 'budni') {
             ctx.fillStyle = '#0066B3'; ctx.fillRect(0, 0, W, H);
             ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 14; ctx.strokeRect(7, 7, W - 14, H - 14);
@@ -6664,11 +6740,12 @@ function extractPoi3DFromTags(tags) {
     const rw = String(tags.railway || '').toLowerCase();
     const st = String(tags.station || '').toLowerCase();
 
+    const lowCompact = low.replace(/[\s_-]+/g, '');
     const isFuel = am === 'fuel' || /\b(shell|aral|jet|hem|esso)\b/.test(low);
     const isTransit = st === 'subway' || st === 'light_rail' || rw === 'station' || rw === 'subway_entrance' || rw === 'halt' ||
         /u-bahnhof|u-bahn|s-bahn|\bsubway\b|^u\s+|^s\s+/.test(low);
-    const isMarket = ['supermarket', 'convenience', 'chemist', 'drugstore'].includes(shop) ||
-        /edeka|rewe|lidl|aldi|penny|netto|markant|budni|rossmann|\bdm\b/.test(low);
+    const isMarket = ['supermarket', 'convenience', 'chemist', 'drugstore', 'department_store', 'electronics', 'sports', 'furniture', 'doityourself', 'mall'].includes(shop) ||
+        /edeka|rewe|lidl|aldi|penny|netto|markant|budni|rossmann|decathlon|mediamarkt|saturn|ikea|kaufland|obi|bauhaus|hornbach|\bdm\b/.test(lowCompact);
 
     if (!isFuel && !isTransit && !isMarket) return null;
     return {
@@ -6833,10 +6910,11 @@ function tryPlaceHamburgPoi3D(poi, pos, opts = {}) {
         return true;
     }
 
-    // 3. Süpermarket & Drogerie Marka Totemleri
-    const marketBrands = ['edeka', 'rewe', 'lidl', 'aldi', 'penny', 'netto', 'markant', 'budni', 'rossmann', 'dm'];
-    const matchedBrand = marketBrands.find(b => (b === 'dm' ? /\bdm\b/.test(low) : low.includes(b)));
-    const isMarket = cat === 'market' || ['supermarket', 'convenience', 'chemist', 'drugstore'].includes(shop) || Boolean(matchedBrand);
+    // 3. Süpermarket, Elektronik, Spor & Büyük Mağaza Totemleri
+    const marketBrands = ['edeka', 'rewe', 'lidl', 'aldi', 'penny', 'netto', 'markant', 'budni', 'rossmann', 'dm', 'decathlon', 'mediamarkt', 'saturn', 'ikea', 'kaufland'];
+    const lowCompact3D = low.replace(/[\s_-]+/g, '');
+    const matchedBrand = marketBrands.find(b => (b === 'dm' ? /\bdm\b/.test(low) : (low.includes(b) || lowCompact3D.includes(b))));
+    const isMarket = cat === 'market' || ['supermarket', 'convenience', 'chemist', 'drugstore', 'department_store', 'electronics', 'sports', 'furniture', 'doityourself', 'mall'].includes(shop) || Boolean(matchedBrand);
     if (isMarket) {
         const bKey = matchedBrand || 'markt';
         if (isDuplicate(`market_${bKey}`)) return true;
@@ -7000,10 +7078,11 @@ async function fetchHamburgPois() {
 
 window.updateHamburgPoiVisibility = function updateHamburgPoiVisibility(refX, refZ) {
     if (!window.hamburgPoiSprites.length) return;
+    const maxDist = (window.SupermanMode && window.SupermanMode.active) ? 420 : 240;
     for (let i = 0; i < window.hamburgPoiSprites.length; i++) {
         const item = window.hamburgPoiSprites[i];
         if (!item || !item.sprite) continue;
-        item.sprite.visible = Math.hypot(item.x - refX, item.z - refZ) < 180;
+        item.sprite.visible = Math.hypot(item.x - refX, item.z - refZ) < maxDist;
     }
 };
 
@@ -7059,9 +7138,9 @@ window.updateSBahnTrains = function updateSBahnTrains(dt) {
             const pos = sampleTrainPolyline(tr.route, tr.s - c * tr.carStep);
             const fx = Math.sin(pos.yaw), fz = Math.cos(pos.yaw);
             const onRoad =
-                isPointOnDrivableRoad(pos.x, pos.z, 0.3) ||
-                isPointOnDrivableRoad(pos.x + fx * 4.2, pos.z + fz * 4.2, 0.3) ||
-                isPointOnDrivableRoad(pos.x - fx * 4.2, pos.z - fz * 4.2, 0.3);
+                isPointOnDrivableRoad(pos.x, pos.z, 0.0) ||
+                isPointOnDrivableRoad(pos.x + fx * 2.8, pos.z + fz * 2.8, 0.0) ||
+                isPointOnDrivableRoad(pos.x - fx * 2.8, pos.z - fz * 2.8, 0.0);
             carGrp.visible = !onRoad;
             carGrp.position.set(pos.x, 0.045 + 0.03, pos.z);
             carGrp.rotation.set(0, pos.yaw, 0);

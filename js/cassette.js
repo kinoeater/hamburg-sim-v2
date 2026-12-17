@@ -763,6 +763,7 @@
 
     window.CarCassette = {
         togglePlayPause,
+        isPlaying: () => !!state.playing,
         openPanel: () => setPanelOpen(true),
         closePanel: () => setPanelOpen(false)
     };

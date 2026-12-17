@@ -1,13 +1,14 @@
 (function () {
     'use strict';
 
-    const MIN_ALTITUDE = 2.5;
-    const MAX_ALTITUDE = 180.0;
-    const STREET_SCAN_ALTITUDE = 14.0;
-    const BASE_SPEED = 25.0;   // m/s (~90 km/h)
-    const TURBO_SPEED = 75.0;  // m/s (~270 km/h)
+    const MIN_ALTITUDE = 2.2;
+    const MAX_ALTITUDE = 95.0;
+    const STREET_SCAN_ALTITUDE = 12.0;
+    const BASE_SPEED = 24.0;   // m/s (~86 km/h)
+    const TURBO_SPEED = 70.0;  // m/s (~252 km/h)
     const PHASE1_DUR = 1.4;    // Crouch & tension
     const PHASE2_END = 2.2;    // Rocket launch to ~18m
+    const MEOW_COOLDOWN_SEC = 3.2;
 
     const keysHeld = new Set();
     const touchState = {
@@ -39,9 +40,7 @@
         startPos: { x: 0, y: 0, z: 0 },
         camPos: { x: 0, y: 0, z: 0 },
         camInitialized: false,
-        savedFollowCamera: true,
-        joyLiftTriggered: false,
-        joyLandTriggered: false
+        savedFollowCamera: true
     };
 
     const hudCache = {
@@ -64,6 +63,7 @@
 
     // Three.js scene objects (disposed on exit)
     let sceneRef = null;
+    let carRef = null;
     let rootGroup = null;
     let bodyPivot = null;
     let torsoPivot = null;
@@ -176,6 +176,177 @@
         } catch (_) { /* silent fallback */ }
     }
 
+    let lastMeowAtSec = -10;
+    function playCatMeowSFX(nowSec) {
+        if (nowSec - lastMeowAtSec < MEOW_COOLDOWN_SEC) return;
+        lastMeowAtSec = nowSec;
+        try {
+            const ctx = ensureAudioCtx();
+            if (!ctx) return;
+            const now = ctx.currentTime;
+            const dur = 0.45;
+            const osc = ctx.createOscillator();
+            const oscSub = ctx.createOscillator();
+            const bp = ctx.createBiquadFilter();
+            const lp = ctx.createBiquadFilter();
+            const gain = ctx.createGain();
+
+            // Doğal kedi "miau" perde eğrisi: 620 Hz -> %35'te 890 Hz -> 480 Hz
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(620, now);
+            osc.frequency.exponentialRampToValueAtTime(890, now + dur * 0.35);
+            osc.frequency.exponentialRampToValueAtTime(480, now + dur);
+
+            oscSub.type = 'triangle';
+            oscSub.frequency.setValueAtTime(310, now);
+            oscSub.frequency.exponentialRampToValueAtTime(445, now + dur * 0.35);
+            oscSub.frequency.exponentialRampToValueAtTime(240, now + dur);
+
+            // Formant geçişi ("m-i-a-u")
+            bp.type = 'bandpass';
+            bp.frequency.setValueAtTime(1120, now);
+            bp.frequency.exponentialRampToValueAtTime(1520, now + dur * 0.35);
+            bp.frequency.exponentialRampToValueAtTime(920, now + dur);
+            bp.Q.value = 2.2;
+
+            lp.type = 'lowpass';
+            lp.frequency.setValueAtTime(2200, now);
+
+            gain.gain.setValueAtTime(0.0001, now);
+            gain.gain.exponentialRampToValueAtTime(0.20, now + 0.04);
+            gain.gain.setValueAtTime(0.18, now + dur * 0.45);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+            osc.connect(bp);
+            oscSub.connect(bp);
+            bp.connect(lp);
+            lp.connect(gain);
+            gain.connect(ctx.destination);
+
+            // Hafif nefes / hava katmanı
+            const nLen = Math.floor(ctx.sampleRate * 0.18);
+            const nBuf = ctx.createBuffer(1, nLen, ctx.sampleRate);
+            const nData = nBuf.getChannelData(0);
+            for (let i = 0; i < nLen; i++) nData[i] = Math.random() * 2 - 1;
+            const noise = ctx.createBufferSource();
+            noise.buffer = nBuf;
+            const nBp = ctx.createBiquadFilter();
+            nBp.type = 'bandpass';
+            nBp.frequency.value = 1800;
+            nBp.Q.value = 3.0;
+            const nGain = ctx.createGain();
+            nGain.gain.setValueAtTime(0.0001, now);
+            nGain.gain.exponentialRampToValueAtTime(0.032, now + 0.04);
+            nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+            noise.connect(nBp);
+            nBp.connect(nGain);
+            nGain.connect(ctx.destination);
+
+            osc.onended = () => {
+                try {
+                    osc.disconnect(); oscSub.disconnect(); bp.disconnect();
+                    lp.disconnect(); gain.disconnect();
+                    noise.disconnect(); nBp.disconnect(); nGain.disconnect();
+                } catch (_) {}
+            };
+            osc.start(now);
+            oscSub.start(now);
+            noise.start(now);
+            osc.stop(now + dur + 0.02);
+            oscSub.stop(now + dur + 0.02);
+            noise.stop(now + 0.19);
+        } catch (_) { /* silent fallback */ }
+    }
+
+    const roofCache = { x: NaN, z: NaN, y: 0 };
+    function getSurfaceHeightAt(x, z, useCache = false) {
+        if (useCache && Math.abs(x - roofCache.x) < 0.35 && Math.abs(z - roofCache.z) < 0.35) {
+            return roofCache.y;
+        }
+        let y = 0;
+        if (typeof window.getBuildingRoofTopY === 'function') {
+            const r = window.getBuildingRoofTopY(x, z, 0.45);
+            if (typeof r === 'number' && Number.isFinite(r) && r > 0) y = r;
+        }
+        if (useCache) {
+            roofCache.x = x;
+            roofCache.z = z;
+            roofCache.y = y;
+        }
+        return y;
+    }
+
+    function moveWithBuildingCollision(dx, dz, footY, maxStepUp) {
+        const nextX = state.pos.x + dx;
+        const nextZ = state.pos.z + dz;
+        const yBoth = getSurfaceHeightAt(nextX, nextZ, false);
+        if (yBoth <= footY + maxStepUp) {
+            state.pos.x = nextX;
+            state.pos.z = nextZ;
+            return;
+        }
+        const yOnlyX = getSurfaceHeightAt(nextX, state.pos.z, false);
+        if (yOnlyX <= footY + maxStepUp) {
+            state.pos.x = nextX;
+            return;
+        }
+        const yOnlyZ = getSurfaceHeightAt(state.pos.x, nextZ, false);
+        if (yOnlyZ <= footY + maxStepUp) {
+            state.pos.z = nextZ;
+        }
+    }
+
+    function pushAwayFrom(ex, ez, minDist) {
+        const dx = state.pos.x - ex;
+        const dz = state.pos.z - ez;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= minDist * minDist) return Math.sqrt(d2);
+        const d = Math.sqrt(d2) || 0.01;
+        const push = minDist - d;
+        state.pos.x += (dx / d) * push;
+        state.pos.z += (dz / d) * push;
+        return d;
+    }
+
+    function applyEntitySeparation(nowSec) {
+        if (state.pos.y > 3.2) return;
+        if (carRef && carRef.visible && carRef.position) {
+            pushAwayFrom(carRef.position.x, carRef.position.z, 2.05);
+        }
+        if (typeof trafficCars !== 'undefined' && Array.isArray(trafficCars)) {
+            for (let i = 0; i < trafficCars.length; i++) {
+                const tc = trafficCars[i];
+                if (tc && tc.group && tc.group.visible) {
+                    pushAwayFrom(tc.group.position.x, tc.group.position.z, 2.05);
+                }
+            }
+        }
+        if (typeof pedestrians !== 'undefined' && Array.isArray(pedestrians)) {
+            for (let i = 0; i < pedestrians.length; i++) {
+                const p = pedestrians[i];
+                if (p && p.group && p.group.visible) {
+                    pushAwayFrom(p.group.position.x, p.group.position.z, 0.85);
+                }
+            }
+        }
+        if (typeof roadsideCats !== 'undefined' && Array.isArray(roadsideCats)) {
+            for (let i = 0; i < roadsideCats.length; i++) {
+                const c = roadsideCats[i];
+                if (!c || !c.group) continue;
+                const d = pushAwayFrom(c.x, c.z, 0.9);
+                if (d < 4.0) playCatMeowSFX(nowSec);
+            }
+        }
+        if (typeof crossingCats !== 'undefined' && Array.isArray(crossingCats)) {
+            for (let i = 0; i < crossingCats.length; i++) {
+                const c = crossingCats[i];
+                if (!c || !c.group) continue;
+                const d = pushAwayFrom(c.group.position.x, c.group.position.z, 0.9);
+                if (d < 4.0) playCatMeowSFX(nowSec);
+            }
+        }
+    }
+
     // --- Web Audio Automatic Flight Theme (0 KB Procedural, frame-driven, voice-capped) ---
     const MAX_THEME_VOICES = 8;
     const THEME_PRESETS = {
@@ -244,11 +415,17 @@
             return ctx;
         },
 
-        targetVolume() {
-            if (!state.themeEnabled) return 0.0001;
+        isCassettePlaying() {
+            if (window.CarCassette && typeof window.CarCassette.isPlaying === 'function') {
+                return !!window.CarCassette.isPlaying();
+            }
             if (!cassetteHudBtnRef) cassetteHudBtnRef = document.getElementById('cassette-hud-btn');
-            const cassettePlaying = !!(cassetteHudBtnRef && cassetteHudBtnRef.classList.contains('is-playing'));
-            return cassettePlaying ? 0.09 : 0.17;
+            return !!(cassetteHudBtnRef && cassetteHudBtnRef.classList.contains('is-playing'));
+        },
+
+        targetVolume() {
+            if (!state.themeEnabled || this.isCassettePlaying()) return 0.0001;
+            return 0.17;
         },
 
         playTone(freq, dur, type, vol, delaySec = 0) {
@@ -277,7 +454,7 @@
         },
 
         playTakeoffMotif() {
-            if (!state.themeEnabled) return;
+            if (!state.themeEnabled || this.isCassettePlaying()) return;
             try {
                 const ctx = this.ensureNodes();
                 if (!ctx) return;
@@ -304,6 +481,14 @@
 
         tickFrame(dt) {
             if (!this.running || !state.themeEnabled || !state.active || state.phase !== 'flying') return;
+            if (this.isCassettePlaying()) {
+                try {
+                    if (this.masterGain && audioCtx) {
+                        this.masterGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.08);
+                    }
+                } catch (_) {}
+                return;
+            }
             const cfg = THEME_PRESETS[state.themeStyle] || THEME_PRESETS.hero;
             this.accumSec += dt;
             if (this.accumSec < cfg.stepSec) return;
@@ -536,6 +721,9 @@
         if (!scene || !car) return;
 
         const startGrounded = !!(opts && opts.startGrounded);
+        carRef = car;
+        roofCache.x = NaN;
+        roofCache.z = NaN;
         state.active = true;
         state.phase = startGrounded ? 'grounded' : 'takeoff';
         state.takeoffTimer = 0;
@@ -547,15 +735,16 @@
         state.flightPitch = 0;
         state.altitudeLock = false;
         state.camInitialized = false;
-        state.joyLiftTriggered = false;
-        state.joyLandTriggered = false;
 
         if (startGrounded) {
             // Karakteri referans alınan arabanın hemen yanında ayakta/hazır konumlandır
             const sideX = Math.cos(car.rotation.y) * 2.3;
             const sideZ = -Math.sin(car.rotation.y) * 2.3;
-            state.startPos = { x: car.position.x + sideX, y: 0, z: car.position.z + sideZ };
-            state.pos = { x: state.startPos.x, y: 0, z: state.startPos.z };
+            const sx = car.position.x + sideX;
+            const sz = car.position.z + sideZ;
+            const sy = getSurfaceHeightAt(sx, sz, false);
+            state.startPos = { x: sx, y: sy, z: sz };
+            state.pos = { x: sx, y: sy, z: sz };
             state.yaw = car.rotation.y;
             buildHeroAndEffects(scene);
             if (shockRing) shockRing.visible = false;
@@ -585,11 +774,10 @@
         state.velY = 0;
         state.bankAngle = 0;
         state.flightPitch = 0;
-        state.startPos = { x: state.pos.x, y: 0, z: state.pos.z };
-        state.pos.y = 0;
+        state.startPos = { x: state.pos.x, y: state.pos.y, z: state.pos.z };
         if (shockRing) {
             shockRing.visible = true;
-            shockRing.position.set(state.startPos.x, 0.06, state.startPos.z);
+            shockRing.position.set(state.startPos.x, state.startPos.y + 0.06, state.startPos.z);
             shockRing.scale.set(1, 1, 1);
             shockRing.material.opacity = 0.7;
         }
@@ -825,9 +1013,11 @@
                 syncHUD();
             }
         } else if (state.phase === 'landing') {
-            // Smooth descent to y = 0 & upright pose
+            // Smooth descent to roof or ground surface
+            const targetGroundY = getSurfaceHeightAt(state.pos.x, state.pos.z, true);
             state.speed *= Math.exp(-8 * dt);
-            state.pos.y = Math.max(0, state.pos.y - Math.max(7.5, state.pos.y * 2.8) * dt);
+            const drop = Math.max(7.5, (state.pos.y - targetGroundY) * 2.8) * dt;
+            state.pos.y = Math.max(targetGroundY, state.pos.y - drop);
             state.bankAngle += (0 - state.bankAngle) * (1 - Math.exp(-10 * dt));
             state.flightPitch += (0 - state.flightPitch) * (1 - Math.exp(-10 * dt));
             bodyPivot.rotation.x = state.flightPitch;
@@ -843,8 +1033,8 @@
                 camera.updateProjectionMatrix();
             }
 
-            if (state.pos.y <= 0.05) {
-                state.pos.y = 0;
+            if (state.pos.y <= targetGroundY + 0.05) {
+                state.pos.y = targetGroundY;
                 state.speed = 0;
                 state.velY = 0;
                 state.flightPitch = 0;
@@ -857,7 +1047,7 @@
                 syncHUD();
             }
         } else if (state.phase === 'grounded') {
-            // Standing on ground: look around (360° yaw) + slow walk
+            // Standing on ground or building roof: look around (360° yaw) + slow walk
             const fwd = (keysHeld.has('w') || keysHeld.has('arrowup')) ? 1 : 0;
             const back = (keysHeld.has('s') || keysHeld.has('arrowdown')) ? 1 : 0;
             const left = (keysHeld.has('a') || keysHeld.has('arrowleft')) ? 1 : 0;
@@ -871,9 +1061,15 @@
             const walkSpeed = 4.6;
             const targetSpd = Math.max(-1, Math.min(1, walkInput)) * walkSpeed;
             state.speed += (targetSpd - state.speed) * (1 - Math.exp(-10 * dt));
-            state.pos.x += Math.sin(state.yaw) * state.speed * dt;
-            state.pos.z += Math.cos(state.yaw) * state.speed * dt;
-            state.pos.y = 0;
+            moveWithBuildingCollision(
+                Math.sin(state.yaw) * state.speed * dt,
+                Math.cos(state.yaw) * state.speed * dt,
+                state.pos.y,
+                0.75
+            );
+            applyEntitySeparation(totalTime || 0);
+            const groundY = getSurfaceHeightAt(state.pos.x, state.pos.z, true);
+            state.pos.y += (groundY - state.pos.y) * Math.min(1, 14 * dt);
 
             const walkSwing = Math.abs(state.speed) > 0.35
                 ? Math.sin((totalTime || 0) * 9.5) * 0.42 * Math.min(1, Math.abs(state.speed) / walkSpeed)
@@ -892,13 +1088,6 @@
 
             if (keysHeld.has(' ')) {
                 startTakeoffFromGround();
-            } else if (joyY > 0.65 && Math.abs(joyY) > Math.abs(joyX)) {
-                if (!state.joyLiftTriggered) {
-                    state.joyLiftTriggered = true;
-                    startTakeoffFromGround();
-                }
-            } else if (joyY < 0.35) {
-                state.joyLiftTriggered = false;
             }
         } else {
             // Free Fly / Street Scan
@@ -909,15 +1098,6 @@
             const up = (keysHeld.has(' ') || touchState.up) ? 1 : 0;
             const down = (keysHeld.has('shift') || keysHeld.has('c') || touchState.down) ? 1 : 0;
             const turbo = keysHeld.has('e') || touchState.turbo;
-
-            if (joyY < -0.68 && Math.abs(joyY) > Math.abs(joyX)) {
-                if (!state.joyLandTriggered) {
-                    state.joyLandTriggered = true;
-                    startLanding();
-                }
-            } else if (joyY > -0.35) {
-                state.joyLandTriggered = false;
-            }
 
             const turnDir = Math.max(-1, Math.min(1, (left - right) - joyX));
             state.yaw += turnDir * 2.1 * dt;
@@ -936,21 +1116,30 @@
 
             state.speed += (targetSpd - state.speed) * (1 - Math.exp(-5.5 * dt));
 
-            state.pos.x += Math.sin(state.yaw) * state.speed * dt;
-            state.pos.z += Math.cos(state.yaw) * state.speed * dt;
+            moveWithBuildingCollision(
+                Math.sin(state.yaw) * state.speed * dt,
+                Math.cos(state.yaw) * state.speed * dt,
+                state.pos.y,
+                0.5
+            );
+            applyEntitySeparation(totalTime || 0);
 
-            // Vertical movement or Altitude Lock (~14m)
+            const surfaceY = getSurfaceHeightAt(state.pos.x, state.pos.z, true);
+            const minSafeY = surfaceY + MIN_ALTITUDE;
+
+            // Vertical movement or Altitude Lock (~12m above street/surface)
             if (state.altitudeLock && !up && !down) {
-                state.pos.y += (STREET_SCAN_ALTITUDE - state.pos.y) * (1 - Math.exp(-4.5 * dt));
+                const lockTargetY = Math.max(minSafeY, surfaceY + STREET_SCAN_ALTITUDE);
+                state.pos.y += (lockTargetY - state.pos.y) * (1 - Math.exp(-4.5 * dt));
                 state.velY = 0;
             } else {
-                const targetVelY = (up - down) * (turbo ? 24 : 15);
+                const targetVelY = (up - down) * (turbo ? 18 : 11);
                 state.velY += (targetVelY - state.velY) * (1 - Math.exp(-7 * dt));
                 state.pos.y = state.pos.y + state.velY * dt;
-                if (down && state.pos.y <= MIN_ALTITUDE) {
+                if (down && state.pos.y <= minSafeY) {
                     startLanding();
                 } else {
-                    state.pos.y = Math.max(MIN_ALTITUDE, Math.min(MAX_ALTITUDE, state.pos.y));
+                    state.pos.y = Math.max(minSafeY, Math.min(MAX_ALTITUDE, state.pos.y));
                 }
             }
 
@@ -1026,7 +1215,8 @@
             if (!k) return;
             if (k === 'escape') {
                 e.preventDefault();
-                if (typeof window.exitSupermanMode === 'function') window.exitSupermanMode();
+                if (typeof window.resetSimulationFromSuperman === 'function') window.resetSimulationFromSuperman();
+                else if (typeof window.exitSupermanMode === 'function') window.exitSupermanMode();
                 return;
             }
             if (k === 'l') {
@@ -1062,7 +1252,8 @@
         const exitBtn = document.getElementById('superman-exit-btn');
         if (exitBtn) {
             exitBtn.addEventListener('click', () => {
-                if (typeof window.exitSupermanMode === 'function') window.exitSupermanMode();
+                if (typeof window.resetSimulationFromSuperman === 'function') window.resetSimulationFromSuperman();
+                else if (typeof window.exitSupermanMode === 'function') window.exitSupermanMode();
                 exitBtn.blur();
             });
         }
@@ -1131,6 +1322,7 @@
         get active() { return state.active; },
         get stage() { return state.stage; },
         get position() { return state.pos; },
+        get yaw() { return state.yaw; },
         setStage,
         enter,
         exit,

@@ -1030,7 +1030,9 @@ function renderAddressSuggestions(results, queryText) {
         btn.onclick = () => {
             applyResolvedAddress(item, queryText);
             hideAddressSuggestions();
-            loadRegionFromServer();
+            const supBtn = document.getElementById('step2-superman-start-btn');
+            const supMode = !!(supBtn && supBtn.style.display !== 'none');
+            loadRegionFromServer({ keepMenuOpen: supMode });
         };
         box.appendChild(btn);
     });
@@ -1040,26 +1042,34 @@ function renderAddressSuggestions(results, queryText) {
 (function bindAddressInput() {
     const addrEl = document.getElementById('addressInput');
     if (!addrEl) return;
-    addrEl.addEventListener('input', () => {
-        selectedAddressCoords = null;
-        if (!addrEl.value.trim()) hideAddressSuggestions();
-    });
-    addrEl.addEventListener('keydown', async (e) => {
-        if (e.key !== 'Enter') return;
-        e.preventDefault();
-        const queryText = addrEl.value.trim();
+    let lastQueried = '';
+    let blurTimer = null;
+
+    function isSupermanPrepVisible() {
+        const supBtn = document.getElementById('step2-superman-start-btn');
+        return !!(supBtn && supBtn.style.display !== 'none');
+    }
+
+    async function runAddressLookup(queryText) {
         if (!queryText || isRegionLoading) return;
+        lastQueried = queryText;
         const radiusKm = document.getElementById('region-radius')?.value || '1.0';
-        const presetVal = document.getElementById('region-preset')?.value || '';
         const infoEl = document.getElementById('info-text');
+        const supMode = isSupermanPrepVisible();
         if (infoEl) infoEl.innerText = `🔍 Adres aranıyor: ${queryText}...`;
+        if (supMode && typeof window.setSupermanPrepState === 'function') {
+            window.setSupermanPrepState('loading', `🔍 Adres aranıyor: ${queryText}...`);
+        }
         try {
             const results = await geocodeAddressNominatim(queryText);
             if (!results.length) {
                 hideAddressSuggestions();
-                const fallbackMsg = `⚠️ '${queryText}' bulunamadı, bu nedenle sabit konum yükleniyor.`;
+                const fallbackMsg = `⚠️ '${queryText}' bulunamadı.`;
                 showWarning(fallbackMsg);
                 if (infoEl) infoEl.innerText = fallbackMsg;
+                if (supMode && typeof window.setSupermanPrepState === 'function') {
+                    window.setSupermanPrepState('error', fallbackMsg);
+                }
                 return;
             }
             const first = applyResolvedAddress(results[0], queryText);
@@ -1068,13 +1078,40 @@ function renderAddressSuggestions(results, queryText) {
                 renderAddressSuggestions(results, queryText);
             } else {
                 hideAddressSuggestions();
-                loadRegionFromServer();
+                loadRegionFromServer({ keepMenuOpen: supMode });
             }
         } catch (err) {
-            const fallbackMsg = `⚠️ '${queryText}' bulunamadı, bu nedenle sabit konum yükleniyor.`;
+            const fallbackMsg = `⚠️ '${queryText}' bulunamadı.`;
             showWarning(fallbackMsg);
             if (infoEl) infoEl.innerText = fallbackMsg;
+            if (supMode && typeof window.setSupermanPrepState === 'function') {
+                window.setSupermanPrepState('error', fallbackMsg);
+            }
         }
+    }
+
+    addrEl.addEventListener('input', () => {
+        selectedAddressCoords = null;
+        lastQueried = '';
+        if (!addrEl.value.trim()) hideAddressSuggestions();
+    });
+    addrEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        if (blurTimer) { clearTimeout(blurTimer); blurTimer = null; }
+        runAddressLookup(addrEl.value.trim());
+    });
+    addrEl.addEventListener('focusout', () => {
+        const q = addrEl.value.trim();
+        if (!q || q === lastQueried || selectedAddressCoords) return;
+        if (blurTimer) clearTimeout(blurTimer);
+        blurTimer = setTimeout(() => {
+            blurTimer = null;
+            const box = document.getElementById('addressSuggestions');
+            if (box && box.contains(document.activeElement)) return;
+            if (selectedAddressCoords) return;
+            runAddressLookup(addrEl.value.trim());
+        }, 120);
     });
 })();
 
@@ -1715,6 +1752,34 @@ renderer.domElement.addEventListener('pointerup', e => {
         }
         camera.fov = 60;
         camera.updateProjectionMatrix();
+    };
+
+    window.resetSimulationFromSuperman = function () {
+        if (window.SupermanMode && typeof window.SupermanMode.exit === 'function') {
+            window.SupermanMode.exit();
+        }
+        window._autoEnterSupermanAfterLoad = false;
+        window._joyCarAction = 'idle';
+        speed = 0;
+        targetSpeed = 0;
+        isReverseKeyHeld = false;
+        heldDriveKeys.clear();
+        freeCamKeys.clear();
+        _supermanStreetTimer = 0;
+        if (window.simJoystick && typeof window.simJoystick.reset === 'function') {
+            window.simJoystick.reset();
+        }
+        try { sessionStorage.removeItem('hamburgSim_skipLobby'); } catch (e) {}
+        followCamera = true;
+        controls.enabled = false;
+        if (car) car.visible = true;
+        if (typeof resetCar === 'function') resetCar();
+        camera.fov = 60;
+        camera.updateProjectionMatrix();
+        if (typeof closeGameMenu === 'function') closeGameMenu();
+        if (window.SupermanMode && typeof window.SupermanMode.enter === 'function' && car) {
+            window.SupermanMode.enter({ scene, car, startGrounded: true });
+        }
     };
 
 let _supermanStreetTimer = 0;
@@ -5314,11 +5379,13 @@ function renderMinimap() {
     const ctx = minimapCanvas.getContext('2d');
     if (!ctx) return;
 
+    const isSupermanTrack = !!(window.SupermanMode && window.SupermanMode.active && window.SupermanMode.position);
     const cx = MINIMAP_SIZE * 0.5;
     const cy = MINIMAP_SIZE * 0.65;
-    const px = car.position.x;
-    const pz = car.position.z;
-    const arrowHeading = Math.atan2(Math.sin(car.rotation.y), -Math.cos(car.rotation.y));
+    const px = isSupermanTrack ? window.SupermanMode.position.x : car.position.x;
+    const pz = isSupermanTrack ? window.SupermanMode.position.z : car.position.z;
+    const trackYaw = isSupermanTrack ? (window.SupermanMode.yaw || 0) : car.rotation.y;
+    const arrowHeading = Math.atan2(Math.sin(trackYaw), -Math.cos(trackYaw));
     const mapRot = -arrowHeading;
     const roadRange = 360;
 
