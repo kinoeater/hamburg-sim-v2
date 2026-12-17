@@ -23,9 +23,10 @@
 
     const state = {
         active: false,
-        phase: 'idle', // 'takeoff' | 'flying' | 'landing' | 'grounded'
-        stage: 'hazir', // 'hazir' | 'hedef-sorusu' | 'kalkis-comelme' | 'kalkis-firlama' | 'ucus' | 'yerde' | 'arabaya-donus'
+        phase: 'idle', // 'takeoff' | 'flying' | 'landing' | 'grounded' | 'falling' | 'splat' | 'recover'
+        stage: 'hazir', // 'hazir' | 'hedef-sorusu' | 'kalkis-comelme' | 'kalkis-firlama' | 'ucus' | 'yerde' | 'dusus' | 'arabaya-donus'
         takeoffTimer: 0,
+        splatTimer: 0,
         takeoffPhase1: PHASE1_DUR,
         takeoffPhase2: PHASE2_END,
         altitudeLock: false,
@@ -255,6 +256,78 @@
             osc.stop(now + dur + 0.02);
             oscSub.stop(now + dur + 0.02);
             noise.stop(now + 0.19);
+        } catch (_) { /* silent fallback */ }
+    }
+
+    function playComedyUhSFX() {
+        try {
+            const ctx = ensureAudioCtx();
+            if (!ctx) return;
+            const now = ctx.currentTime;
+            const variant = Math.floor(Math.random() * 3); // 0: of, 1: uf, 2: ih
+            const jitter = 0.95 + Math.random() * 0.1;
+
+            const osc = ctx.createOscillator();
+            const bp = ctx.createBiquadFilter();
+            const lp = ctx.createBiquadFilter();
+            const gain = ctx.createGain();
+            let dur = 0.24;
+
+            if (variant === 2) {
+                // "ih" — daha ince, kısa ve esprili tiz kıvrım
+                dur = 0.18;
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(790 * jitter, now);
+                osc.frequency.exponentialRampToValueAtTime(950 * jitter, now + 0.07);
+                osc.frequency.exponentialRampToValueAtTime(720 * jitter, now + dur);
+                bp.type = 'bandpass';
+                bp.frequency.setValueAtTime(1150, now);
+                bp.Q.value = 2.0;
+                lp.type = 'lowpass';
+                lp.frequency.setValueAtTime(2200, now);
+            } else {
+                // "of" (0) veya "uf" (1) — yuvarlak düşük-orta formantlı düşüş
+                dur = variant === 0 ? 0.24 : 0.21;
+                const startF = (variant === 0 ? 540 : 610) * jitter;
+                const endF = (variant === 0 ? 250 : 290) * jitter;
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(startF, now);
+                osc.frequency.exponentialRampToValueAtTime(endF, now + dur);
+                bp.type = 'bandpass';
+                bp.frequency.setValueAtTime(variant === 0 ? 480 : 560, now);
+                bp.Q.value = 1.6;
+                lp.type = 'lowpass';
+                lp.frequency.setValueAtTime(variant === 0 ? 950 : 1080, now);
+            }
+
+            gain.gain.setValueAtTime(0.0001, now);
+            gain.gain.exponentialRampToValueAtTime(0.26, now + 0.018);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+            osc.connect(bp);
+            bp.connect(lp);
+            lp.connect(gain);
+            gain.connect(ctx.destination);
+
+            // Hafif zemin temas "güm" tonu
+            const thud = ctx.createOscillator();
+            const thudG = ctx.createGain();
+            thud.type = 'sine';
+            thud.frequency.setValueAtTime(86, now);
+            thud.frequency.exponentialRampToValueAtTime(36, now + 0.11);
+            thudG.gain.setValueAtTime(0.0001, now);
+            thudG.gain.exponentialRampToValueAtTime(0.20, now + 0.01);
+            thudG.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+            thud.connect(thudG);
+            thudG.connect(ctx.destination);
+
+            osc.onended = () => {
+                try { osc.disconnect(); bp.disconnect(); lp.disconnect(); gain.disconnect(); thud.disconnect(); thudG.disconnect(); } catch (_) {}
+            };
+            osc.start(now);
+            thud.start(now);
+            osc.stop(now + dur + 0.02);
+            thud.stop(now + 0.13);
         } catch (_) { /* silent fallback */ }
     }
 
@@ -1069,7 +1142,14 @@
             );
             applyEntitySeparation(totalTime || 0);
             const groundY = getSurfaceHeightAt(state.pos.x, state.pos.z, true);
-            state.pos.y += (groundY - state.pos.y) * Math.min(1, 14 * dt);
+            if (state.pos.y - groundY > 1.2) {
+                state.phase = 'falling';
+                state.velY = 0;
+                setStage('dusus');
+                syncHUD();
+            } else {
+                state.pos.y += (groundY - state.pos.y) * Math.min(1, 14 * dt);
+            }
 
             const walkSwing = Math.abs(state.speed) > 0.35
                 ? Math.sin((totalTime || 0) * 9.5) * 0.42 * Math.min(1, Math.abs(state.speed) / walkSpeed)
@@ -1088,6 +1168,74 @@
 
             if (keysHeld.has(' ')) {
                 startTakeoffFromGround();
+            }
+        } else if (state.phase === 'falling') {
+            // Çatı kenarından boşluğa düşüş (yerçekimi)
+            state.speed *= Math.exp(-3.0 * dt);
+            state.velY = Math.max(-36, state.velY - 24.0 * dt);
+            state.pos.y += state.velY * dt;
+
+            const flail = Math.sin((totalTime || 0) * 18);
+            armRPivot.rotation.x = -1.2 + flail * 0.65;
+            armLPivot.rotation.x = -1.2 - flail * 0.65;
+            legL.rotation.x = flail * 0.45;
+            legR.rotation.x = -flail * 0.45;
+            bodyPivot.rotation.x = 0.25;
+            updateCapeWave(totalTime || 0, 22);
+
+            const curGroundY = getSurfaceHeightAt(state.pos.x, state.pos.z, true);
+            if (state.pos.y <= curGroundY) {
+                state.pos.y = curGroundY;
+                state.velY = 0;
+                state.speed = 0;
+                state.phase = 'splat';
+                state.splatTimer = 0;
+                playComedyUhSFX();
+                syncHUD();
+            }
+        } else if (state.phase === 'splat') {
+            // Minecraft tarzı yüzüstü (face-down) serilme pozu (0 - 0.95 sn)
+            state.splatTimer += dt;
+            bodyPivot.position.y = 0.22;
+            bodyPivot.rotation.set(Math.PI * 0.48, 0, 0);
+            torsoPivot.rotation.set(0, 0, 0);
+            armRPivot.rotation.set(-0.35, 0, -1.15);
+            armLPivot.rotation.set(-0.35, 0, 1.15);
+            legL.rotation.set(0.05, 0, 0.14);
+            legR.rotation.set(0.05, 0, -0.14);
+            updateCapeWave(totalTime || 0, 0.6);
+
+            if (state.splatTimer >= 0.95) {
+                state.phase = 'recover';
+                syncHUD();
+            }
+        } else if (state.phase === 'recover') {
+            // Yüzüstü pozdan toparlanıp ayağa kalkma (0.95 - 1.60 sn)
+            state.splatTimer += dt;
+            const p = Math.min(1, (state.splatTimer - 0.95) / 0.65);
+            const ease = p * p * (3 - 2 * p);
+            const inv = 1 - ease;
+
+            bodyPivot.position.y = 0.22 * inv;
+            bodyPivot.rotation.set(Math.PI * 0.48 * inv, 0, 0);
+            torsoPivot.rotation.set(0, 0, 0);
+            armRPivot.rotation.set(-0.35 * inv, 0, -1.15 * inv);
+            armLPivot.rotation.set(-0.35 * inv, 0, 1.15 * inv);
+            legL.rotation.set(0.05 * inv, 0, 0.14 * inv);
+            legR.rotation.set(0.05 * inv, 0, -0.14 * inv);
+            updateCapeWave(totalTime || 0, 1.0);
+
+            if (p >= 1) {
+                bodyPivot.position.y = 0;
+                bodyPivot.rotation.set(0, 0, 0);
+                torsoPivot.rotation.set(0, 0, 0);
+                armRPivot.rotation.set(0, 0, 0);
+                armLPivot.rotation.set(0, 0, 0);
+                legL.rotation.set(0, 0, 0);
+                legR.rotation.set(0, 0, 0);
+                state.phase = 'grounded';
+                setStage('yerde');
+                syncHUD();
             }
         } else {
             // Free Fly / Street Scan
@@ -1169,8 +1317,8 @@
         rootGroup.position.set(state.pos.x, state.pos.y, state.pos.z);
         rootGroup.rotation.y = state.yaw;
 
-        // Camera tracking (eye-level over-shoulder when grounded, cinematic 3rd-person in flight)
-        const isGroundedCam = state.phase === 'grounded';
+        // Camera tracking (eye-level over-shoulder when grounded/splat/recover, cinematic 3rd-person in flight)
+        const isGroundedCam = state.phase === 'grounded' || state.phase === 'splat' || state.phase === 'recover';
         const followDist = isGroundedCam ? 3.2 : (7.2 + Math.abs(state.speed) * 0.065);
         const followHeight = isGroundedCam ? 2.05 : (state.phase === 'takeoff' ? 2.4 : (2.6 + Math.abs(state.speed) * 0.015));
         const desiredCamX = state.pos.x - Math.sin(state.yaw) * followDist + camShakeX;
