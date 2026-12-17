@@ -331,6 +331,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         inset: 0;
         width: 100vw;
         height: 100dvh;
+        z-index: 0;
     }
     #canvas-container canvas {
         width: 100vw !important;
@@ -347,6 +348,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         left: max(8px, env(safe-area-inset-left));
         padding: 0;
         background: transparent;
+        z-index: 50;
     }
     #info.collapsed {
         padding: 0;
@@ -365,13 +367,23 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         backdrop-filter: blur(4px);
     }
 
-    /* Sağ üst butonlar: tek satır en sağ üst köşe */
+    /* Sağ üst butonlar: Nav en sağda, Kamera ve Sıfırla hemen solunda */
+    #minimap-hint {
+        top: max(6px, env(safe-area-inset-top)) !important;
+        right: max(8px, env(safe-area-inset-right)) !important;
+        height: 34px;
+        box-sizing: border-box;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 10px !important;
+    }
     #mobile-controls .touch-cluster-top-right {
         top: max(6px, env(safe-area-inset-top));
-        right: max(8px, env(safe-area-inset-right));
+        right: calc(max(8px, env(safe-area-inset-right)) + 58px);
         flex-direction: row;
         align-items: center;
-        gap: 5px;
+        gap: 6px;
     }
     #mobile-controls .touch-cluster-top-right .touch-btn,
     #mobile-controls .touch-cluster-top-right button {
@@ -392,6 +404,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         flex-wrap: wrap;
         justify-content: center;
         gap: 3px 5px;
+        z-index: 40;
     }
     #street-row {
         flex-basis: 100%;
@@ -518,6 +531,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         border-radius: 999px;
         padding: 4px 12px 4px 6px;
         gap: 8px;
+        z-index: 45;
     }
     #speed-sign-wrap {
         flex-direction: row;
@@ -563,10 +577,19 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 
 /* Mobil / Dokunmatik Dikey (Portrait) Görünüm */
 @media (pointer: coarse) and (orientation: portrait) {
+    #canvas-container {
+        z-index: 0;
+    }
+    .btn-label { display: none !important; }
+    .btn-short { display: inline !important; }
+    #info {
+        z-index: 50;
+    }
     #top-hud {
         top: max(8px, env(safe-area-inset-top));
         max-width: calc(100vw - 140px);
         gap: 4px;
+        z-index: 40;
     }
     #street-hud,
     #oneway-badge,
@@ -576,10 +599,41 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         font-size: 11px;
         padding: 4px 10px;
     }
+    #mobile-controls .touch-cluster-top-right {
+        top: max(46px, calc(env(safe-area-inset-top) + 42px));
+        right: max(10px, env(safe-area-inset-right));
+        gap: 5px;
+    }
+    #mobile-controls .touch-cluster-top-right .touch-btn {
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        font-size: 15px;
+    }
     #mobile-portrait-hint {
-        top: max(84px, calc(env(safe-area-inset-top) + 80px)) !important;
+        top: max(92px, calc(env(safe-area-inset-top) + 88px)) !important;
         font-size: 10px !important;
         padding: 3px 10px !important;
+        z-index: 42;
+    }
+    #mobile-controls .touch-cluster-left {
+        left: max(8px, env(safe-area-inset-left));
+        bottom: max(12px, env(safe-area-inset-bottom));
+        gap: 5px;
+    }
+    #mobile-controls .touch-cluster-right {
+        right: max(8px, env(safe-area-inset-right));
+        bottom: max(12px, env(safe-area-inset-bottom));
+        gap: 5px;
+    }
+    #mobile-controls .touch-row {
+        gap: 4px;
+    }
+    #mobile-controls .touch-btn-sm {
+        min-width: 30px;
+        height: 28px;
+        padding: 0 6px;
+        font-size: 11px;
     }
     #bottom-right {
         left: 50% !important;
@@ -587,7 +641,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         bottom: max(124px, calc(env(safe-area-inset-bottom) + 118px)) !important;
         transform: translateX(-50%) scale(0.84) !important;
         transform-origin: bottom center !important;
-        z-index: 960;
+        z-index: 45;
     }
 }
 
