@@ -191,26 +191,26 @@
             const lp = ctx.createBiquadFilter();
             const gain = ctx.createGain();
 
-            // Doğal kedi "miau" perde eğrisi: 620 Hz -> %35'te 890 Hz -> 480 Hz
-            osc.type = 'sawtooth';
+            // Doğal kedi "miau" perde eğrisi: 620 Hz -> %35'te 910 Hz -> 490 Hz
+            osc.type = 'triangle';
             osc.frequency.setValueAtTime(620, now);
-            osc.frequency.exponentialRampToValueAtTime(890, now + dur * 0.35);
-            osc.frequency.exponentialRampToValueAtTime(480, now + dur);
+            osc.frequency.exponentialRampToValueAtTime(910, now + dur * 0.35);
+            osc.frequency.exponentialRampToValueAtTime(490, now + dur);
 
-            oscSub.type = 'triangle';
-            oscSub.frequency.setValueAtTime(310, now);
-            oscSub.frequency.exponentialRampToValueAtTime(445, now + dur * 0.35);
-            oscSub.frequency.exponentialRampToValueAtTime(240, now + dur);
+            oscSub.type = 'sine';
+            oscSub.frequency.setValueAtTime(1240, now);
+            oscSub.frequency.exponentialRampToValueAtTime(1820, now + dur * 0.35);
+            oscSub.frequency.exponentialRampToValueAtTime(980, now + dur);
 
             // Formant geçişi ("m-i-a-u")
             bp.type = 'bandpass';
-            bp.frequency.setValueAtTime(1120, now);
-            bp.frequency.exponentialRampToValueAtTime(1520, now + dur * 0.35);
-            bp.frequency.exponentialRampToValueAtTime(920, now + dur);
-            bp.Q.value = 2.2;
+            bp.frequency.setValueAtTime(1150, now);
+            bp.frequency.exponentialRampToValueAtTime(1350, now + dur * 0.35);
+            bp.frequency.exponentialRampToValueAtTime(960, now + dur);
+            bp.Q.value = 1.9;
 
             lp.type = 'lowpass';
-            lp.frequency.setValueAtTime(2200, now);
+            lp.frequency.setValueAtTime(2100, now);
 
             gain.gain.setValueAtTime(0.0001, now);
             gain.gain.exponentialRampToValueAtTime(0.20, now + 0.04);

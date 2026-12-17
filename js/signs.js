@@ -589,8 +589,8 @@ function createStreetLabel(text, x, z, isPOI = false, baseY = 0, worldY = null) 
     c.height = 96;
     const ctx = c.getContext('2d');
     const label = String(text || '');
-    const spriteH = isPOI ? 4.2 : 2.7;
-    const maxWorldW = isPOI ? 22 : 30;
+    const spriteH = isPOI ? 4.4 : 2.7;
+    const maxWorldW = isPOI ? 34 : 30;
     const paddingX = 28;
     let fontSize = 42;
     ctx.font = `bold ${fontSize}px sans-serif`;

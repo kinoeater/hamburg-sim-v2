@@ -732,13 +732,14 @@ function resolveOffRoadPosition(x, z, clearance = 1.4) {
 }
 window.resolveOffRoadPosition = resolveOffRoadPosition;
 
-function isPointOnDrivableRoad(x, z, extraMargin = 0.35) {
+function isPointOnDrivableRoad(x, z, extraMargin = 0.35, ignoreBridges = false) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
     const nonCarTypes = new Set(['footway', 'cycleway', 'path', 'pedestrian', 'steps']);
     const list = getNearbySegments(x, z);
     for (let i = 0; i < list.length; i++) {
         const s = list[i];
         if (!s || nonCarTypes.has(s.highway)) continue;
+        if (ignoreBridges && (s.isBridge || (s.y1 > 1.0 && s.y2 > 1.0))) continue;
         if (distToSegment(x, z, s).dist < s.halfW + extraMargin) return true;
     }
     return false;
@@ -2367,11 +2368,11 @@ function clearMapSceneGroup() {
 
 function createBrandLabel(text, x, y, z, rotY = 0, maxWallLen = 14) {
     const faceMat = getBrandLabelMat(text, maxWallLen);
-    const maxW = Math.max(4.8, maxWallLen * 0.85);
+    const maxW = Math.max(5.6, maxWallLen * 0.85);
     const aspect = faceMat.map.image.width / faceMat.map.image.height;
-    const boxH = Math.min(3.6, Math.max(2.6, maxW / aspect));
-    const boxW = Math.min(maxW, boxH * aspect * 1.15);
-    const boxGeo = new THREE.BoxGeometry(boxW, boxH, 0.32);
+    const boxH = Math.min(4.2, Math.max(3.0, maxW / aspect));
+    const boxW = Math.min(maxW, boxH * aspect * 1.2);
+    const boxGeo = new THREE.BoxGeometry(boxW, boxH, 0.34);
     const grp = new THREE.Group();
     grp.position.set(x, 0, z);
     grp.rotation.y = rotY;
@@ -3152,6 +3153,19 @@ function renderMap(elements) {
     };
     let shopCount = 0;
     const sampleNames = [];
+    const placedChurchTowers = [];
+    const tryAddChurchTower = (tx, tz, tagsObj) => {
+        if (!tagsObj) return;
+        const bd = String(tagsObj.building || '').toLowerCase();
+        const am = String(tagsObj.amenity || '').toLowerCase();
+        const nm = String(tagsObj.name || '').toLowerCase();
+        const isRealChurch = bd === 'church' || bd === 'cathedral' || (am === 'place_of_worship' && /kirche|church|dom|kathedrale/.test(nm));
+        if (!isRealChurch) return;
+        if (placedChurchTowers.some(t => Math.hypot(t.x - tx, t.z - tz) < 45)) return;
+        placedChurchTowers.push({ x: tx, z: tz });
+        addChurchTower(tx, tz, 0);
+    };
+
     const inspectBrandPoi = (tags) => {
         if (!tags) return null;
         const rawLabel = String(tags.name || tags.brand || tags.operator || tags.shop || '').trim();
@@ -3199,7 +3213,7 @@ function renderMap(elements) {
                     });
                     labeledPOIs.add(k);
                 }
-                if (poiKind === 'kirche') addChurchTower(pos.x, pos.z, 0);
+                if (poiKind === 'kirche') tryAddChurchTower(pos.x, pos.z, tags);
             }
             const nodePoi3D = extractPoi3DFromTags(tags);
             if (nodePoi3D) {
@@ -3356,11 +3370,11 @@ function renderMap(elements) {
                     text: `${wayPoi === 'kita' ? '🧸 ' : wayPoi === 'schule' ? '🏫 ' : wayPoi === 'krankenhaus' ? '🏥 ' : '⛪ '}${title}`,
                     x: midPt.x,
                     z: midPt.z,
-                    minTowerTopY: wayPoi === 'kirche' ? (levels * 3.5 + 25.0) : undefined
+                    minTowerTopY: wayPoi === 'kirche' ? 25.0 : undefined
                 });
                 labeledPOIs.add(pk);
             }
-            if (wayPoi === 'kirche') addChurchTower(midPt.x, midPt.z, levels * 3.5);
+            if (wayPoi === 'kirche') tryAddChurchTower(midPt.x, midPt.z, el.tags);
         }
 
         const wayBrandLabel = inspectBrandPoi(el.tags);
@@ -3545,10 +3559,11 @@ function renderMap(elements) {
         const rwType = String(tags.railway || '').toLowerCase();
         if (['rail', 'light_rail', 'subway', 'tram', 'narrow_gauge'].includes(rwType) && !isUndergroundFeature(tags)) {
             const isBridgeRw = tags.bridge === 'yes' || tags.bridge === 'viaduct' || Number(tags.layer) > 0;
-            const isOvergroundSubway = rwType !== 'subway' || isBridgeRw || String(tags.location || '').toLowerCase() === 'overground';
+            const isOvergroundSubway = rwType !== 'subway' || isBridgeRw || String(tags.location || '').toLowerCase() === 'overground' || String(tags.embankment || '').toLowerCase() === 'yes';
             if (isOvergroundSubway && wayPts.length >= 2) {
                 const halfW = rwType === 'tram' ? 1.2 : 1.6;
-                const isMainTrainLine = !['yard', 'siding', 'spur'].includes(String(tags.service || '').toLowerCase()) && (rwType === 'rail' || rwType === 'light_rail' || (rwType === 'subway' && isBridgeRw));
+                const isMainTrainLine = !['yard', 'siding'].includes(String(tags.service || '').toLowerCase()) &&
+                    (rwType === 'rail' || rwType === 'light_rail' || rwType === 'subway' || rwType === 'tram');
                 pendingRailwayWays.push({ pts: wayPts, halfW, isMainTrainLine });
             }
         }
@@ -3842,12 +3857,17 @@ function renderMap(elements) {
             }
         }
     });
+    const placedChurchLabels = [];
     pendingStreetPoiLabels.forEach(label => {
+        if (label.minTowerTopY !== undefined) {
+            if (placedChurchLabels.some(c => Math.hypot(c.x - label.x, c.z - label.z) < 45)) return;
+            placedChurchLabels.push({ x: label.x, z: label.z });
+        }
         const roofTopY = getBuildingRoofTopY(label.x, label.z, 2);
         const effectiveTopY = label.minTowerTopY !== undefined
             ? Math.max(roofTopY || 0, label.minTowerTopY)
             : roofTopY;
-        const worldY = effectiveTopY === null ? null : effectiveTopY + 4.2 * 0.5 + 2.2;
+        const worldY = effectiveTopY === null ? null : effectiveTopY + 4.4 * 0.5 + 0.6;
         createStreetLabel(label.text, label.x, label.z, true, 0, worldY);
     });
     // Paralel ayrı highway=cycleway yollarını köprü/rampa kotuna yükselt
@@ -4880,17 +4900,17 @@ function renderMap(elements) {
             while (extended) {
                 extended = false;
                 const endPt = pts[pts.length - 1];
-                let bestIdx = -1, bestRev = false, bestDist = 2.0;
+                let bestIdx = -1, bestRev = false, bestDist = 4.5;
                 for (let j = 0; j < rawTrainSegments.length; j++) {
                     if (usedSeg[j]) continue;
                     const sj = rawTrainSegments[j];
                     if (Math.abs(sj.y - endPt.y) > 0.6) continue;
                     const d1 = Math.hypot(sj.x1 - endPt.x, sj.z1 - endPt.z);
-                    if (d1 < bestDist && (headDir.ux * sj.ux + headDir.uz * sj.uz) > 0.65) {
+                    if (d1 < bestDist && (headDir.ux * sj.ux + headDir.uz * sj.uz) > 0.45) {
                         bestDist = d1; bestIdx = j; bestRev = false;
                     }
                     const d2 = Math.hypot(sj.x2 - endPt.x, sj.z2 - endPt.z);
-                    if (d2 < bestDist && (headDir.ux * (-sj.ux) + headDir.uz * (-sj.uz)) > 0.65) {
+                    if (d2 < bestDist && (headDir.ux * (-sj.ux) + headDir.uz * (-sj.uz)) > 0.45) {
                         bestDist = d2; bestIdx = j; bestRev = true;
                     }
                 }
@@ -4907,17 +4927,17 @@ function renderMap(elements) {
             while (extended) {
                 extended = false;
                 const startPt = pts[0];
-                let bestIdx = -1, bestRev = false, bestDist = 2.0;
+                let bestIdx = -1, bestRev = false, bestDist = 4.5;
                 for (let j = 0; j < rawTrainSegments.length; j++) {
                     if (usedSeg[j]) continue;
                     const sj = rawTrainSegments[j];
                     if (Math.abs(sj.y - startPt.y) > 0.6) continue;
                     const d2 = Math.hypot(sj.x2 - startPt.x, sj.z2 - startPt.z);
-                    if (d2 < bestDist && (tailDir.ux * sj.ux + tailDir.uz * sj.uz) > 0.65) {
+                    if (d2 < bestDist && (tailDir.ux * sj.ux + tailDir.uz * sj.uz) > 0.45) {
                         bestDist = d2; bestIdx = j; bestRev = false;
                     }
                     const d1 = Math.hypot(sj.x1 - startPt.x, sj.z1 - startPt.z);
-                    if (d1 < bestDist && (tailDir.ux * (-sj.ux) + tailDir.uz * (-sj.uz)) > 0.65) {
+                    if (d1 < bestDist && (tailDir.ux * (-sj.ux) + tailDir.uz * (-sj.uz)) > 0.45) {
                         bestDist = d1; bestIdx = j; bestRev = true;
                     }
                 }
@@ -4936,7 +4956,7 @@ function renderMap(elements) {
                 totalLen += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z);
                 dists.push(totalLen);
             }
-            if (totalLen >= 120) {
+            if (totalLen >= 65) {
                 const midPt = pts[Math.floor(pts.length / 2)];
                 routes.push({ pts, dists, totalLen, midX: midPt.x, midZ: midPt.z });
             }
@@ -4968,7 +4988,7 @@ function renderMap(elements) {
 
             chosenRoutes.forEach((route, rIdx) => {
                 const cars = [];
-                for (let cIdx = 0; cIdx < 4; cIdx++) {
+                for (let cIdx = 0; cIdx < 3; cIdx++) {
                     const cg = new THREE.Group();
                     const body = new THREE.Mesh(new THREE.BoxGeometry(2.65, 2.2, carLen), sm.red);
                     body.position.y = 1.45;
@@ -4981,7 +5001,7 @@ function renderMap(elements) {
                     const bogie = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.45, carLen - 1.6), sm.dark);
                     bogie.position.y = 0.28;
                     cg.add(body, band, win, roof, bogie);
-                    if (cIdx === 0 || cIdx === 3) {
+                    if (cIdx === 0 || cIdx === 2) {
                         const zSign = cIdx === 0 ? 1 : -1;
                         const frontWin = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 0.1), sm.glass);
                         frontWin.position.set(0, 2.05, zSign * (carLen * 0.5));
@@ -4991,13 +5011,14 @@ function renderMap(elements) {
                         hlR.position.set(0.82, 0.95, zSign * (carLen * 0.5 + 0.02));
                         cg.add(frontWin, hlL, hlR);
                     }
+                    cg.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
                     mapTarget.add(cg);
                     cars.push(cg);
                 }
                 window.sbahnTrains.push({
                     route,
                     cars,
-                    s: Math.min(route.totalLen - 2, Math.max(carStep * 3 + 2, 48 + rIdx * 30)),
+                    s: Math.min(route.totalLen - 2, Math.max(carStep * 2 + 2, 36 + rIdx * 24)),
                     dir: rIdx % 2 === 0 ? 1 : -1,
                     speed: 11.5 + rIdx * 1.2,
                     carStep
@@ -5163,11 +5184,11 @@ function renderMap(elements) {
                 }
 
                 const wallH = s.wallH || 7.0;
-                const roofTopY = getBuildingRoofTopY(s.x, s.z, 2.5);
-                const signY = Math.max(wallH + 2.0, (roofTopY || wallH) + 2.1);
+                const roofTopCenter = getBuildingRoofTopY(s.x, s.z, 3.0) || wallH;
+                const signY = Math.max(wallH + 2.4, roofTopCenter + 2.6);
                 picked.forEach(w => {
                     const normalAngle = Math.atan2(w.nx, w.nz);
-                    createLandmarkWallSign(s.label, w.mx + w.nx * 0.45, signY, w.mz + w.nz * 0.45, normalAngle, Math.max(12, w.len), s.bg, s.fg, s.border);
+                    createLandmarkWallSign(s.label, w.mx + w.nx * 0.45, signY, w.mz + w.nz * 0.45, normalAngle, Math.max(14, w.len), s.bg, s.fg, s.border);
                 });
                 placedLandmarks.push({ x: s.x, z: s.z, key });
                 return;
@@ -5261,8 +5282,10 @@ function renderMap(elements) {
                 rotY = nearestRoad.angle;
             }
         }
-        const roofTopY = getBuildingRoofTopY(signX, signZ, 2.5);
-        const signY = Math.max(5.8, (roofTopY || bs.bHeight || 5.5) + 2.2);
+        const roofTopCenter = getBuildingRoofTopY(bs.cx, bs.cz, 3.0) || 0;
+        const roofTopEdge = getBuildingRoofTopY(signX, signZ, 3.0) || 0;
+        const topBase = Math.max(roofTopCenter, roofTopEdge, bs.bHeight || 5.5);
+        const signY = Math.max(6.2, topBase + 2.6);
         createBrandLabel(bs.label, signX, signY, signZ, rotY, maxWallLen);
         seenBrandKeys.push({ key: bKey, x: bs.cx, z: bs.cz });
         placedBrandSigns.push({ name: bs.label, x: +signX.toFixed(2), y: +signY.toFixed(2), z: +signZ.toFixed(2) });
@@ -7138,9 +7161,9 @@ window.updateSBahnTrains = function updateSBahnTrains(dt) {
             const pos = sampleTrainPolyline(tr.route, tr.s - c * tr.carStep);
             const fx = Math.sin(pos.yaw), fz = Math.cos(pos.yaw);
             const onRoad =
-                isPointOnDrivableRoad(pos.x, pos.z, 0.0) ||
-                isPointOnDrivableRoad(pos.x + fx * 2.8, pos.z + fz * 2.8, 0.0) ||
-                isPointOnDrivableRoad(pos.x - fx * 2.8, pos.z - fz * 2.8, 0.0);
+                isPointOnDrivableRoad(pos.x, pos.z, 0.0, true) ||
+                isPointOnDrivableRoad(pos.x + fx * 2.8, pos.z + fz * 2.8, 0.0, true) ||
+                isPointOnDrivableRoad(pos.x - fx * 2.8, pos.z - fz * 2.8, 0.0, true);
             carGrp.visible = !onRoad;
             carGrp.position.set(pos.x, 0.045 + 0.03, pos.z);
             carGrp.rotation.set(0, pos.yaw, 0);

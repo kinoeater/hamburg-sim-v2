@@ -4329,10 +4329,10 @@ function animate() {
         });
     }
 
+    if (typeof window.updateSBahnTrains === 'function') window.updateSBahnTrains(dt);
     const isSuperman = !!(window.SupermanMode && window.SupermanMode.active);
     if (isSuperman) {
         if (isFreeTrafficEnabled() && window.Cyclists) window.Cyclists.update(dt, typeof trafficLights !== 'undefined' ? trafficLights : []);
-        if (typeof window.updateSBahnTrains === 'function') window.updateSBahnTrains(dt);
         if (window.SupermanMode.position) {
             updateSupermanStreetHUD(window.SupermanMode.position.x, window.SupermanMode.position.z, dt);
         }
@@ -4715,7 +4715,6 @@ function animate() {
         }
 
         if (isFreeTrafficEnabled() && window.Cyclists) window.Cyclists.update(dt, typeof trafficLights !== 'undefined' ? trafficLights : []);
-        if (typeof window.updateSBahnTrains === 'function') window.updateSBahnTrains(dt);
         updateUpcomingPriority();
 
         const inRoundabout = Boolean(currentEdge && currentEdge.isRoundabout);

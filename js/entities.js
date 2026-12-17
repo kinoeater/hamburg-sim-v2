@@ -145,7 +145,9 @@ function addChurchTower(x, z, baseHeight) {
     const grp = new THREE.Group(); grp.position.set(x, baseHeight, z);
     const tm = new THREE.Mesh(new THREE.BoxGeometry(5.5, 14, 5.5), towerWallMat); tm.position.y = 7;
     const sm = new THREE.Mesh(new THREE.ConeGeometry(4.3, 11, 4), spireMat); sm.position.y = 19.5; sm.rotation.y = Math.PI / 4;
-    grp.add(tm, sm); scene.add(grp);
+    grp.add(tm, sm);
+    if (typeof getMapSceneGroup === 'function') getMapSceneGroup().add(grp);
+    else scene.add(grp);
 }
 
 const dirtMat = new THREE.MeshLambertMaterial({ color: 0x6e472b });
