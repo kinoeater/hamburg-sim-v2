@@ -717,3 +717,130 @@ body.exam-arena-active #exam-arena-guide {
         max-width: min(48vw, 420px) !important;
     }
 }
+
+/* Minimal inline SVG HUD ikonları, cam buton yüzeyi ve hız/sinyal animasyonları */
+.hud-ico {
+    display: inline-block;
+    vertical-align: middle;
+    flex-shrink: 0;
+}
+#info-toggle-btn,
+#minimap-hint,
+#mobile-controls .touch-btn {
+    background: rgba(15, 23, 42, 0.58);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    transition: transform 0.08s ease, border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+#info-toggle-btn:active,
+#minimap-hint:active,
+#mobile-controls .touch-btn:active,
+#mobile-controls .touch-btn.active,
+#mobile-controls .touch-btn.is-pressed {
+    transform: scale(0.95) translateY(2px);
+    border-color: rgba(255, 255, 255, 0.52);
+    box-shadow: 0 0 10px rgba(255, 255, 255, 0.16);
+}
+#minimap-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+#minimap-hint.is-active {
+    border-color: rgba(56, 189, 248, 0.78);
+    box-shadow: 0 0 10px rgba(34, 197, 94, 0.32);
+    color: #e0f2fe;
+}
+#signal-hud .signal-arrow {
+    color: #22c55e;
+    animation: signal-blink 0.64s steps(1, end) infinite;
+}
+@keyframes signal-blink {
+    0%, 49% { opacity: 1; }
+    50%, 100% { opacity: 0.22; }
+}
+#hud.is-over-soft {
+    color: #f59e0b !important;
+}
+#hud.is-over-hard {
+    color: #ef4444 !important;
+}
+#speed-sign.is-speeding {
+    animation: limit-warn-pulse 0.85s ease-in-out infinite;
+}
+@keyframes limit-warn-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.65); }
+    50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+}
+
+/* Birleşik Omuz Bakışı Kapsülü */
+.shoulder-look-pod {
+    position: relative;
+    display: inline-flex;
+    align-items: stretch;
+    width: 115px;
+    height: 36px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    overflow: hidden;
+    pointer-events: auto;
+    box-sizing: border-box;
+}
+#mobile-controls .shoulder-look-pod .touch-btn-shoulder {
+    flex: 1 1 50%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #f8fafc;
+}
+#mobile-controls .shoulder-look-pod .shoulder-left {
+    padding-right: 14px;
+    border-right: 1px solid rgba(255, 255, 255, 0.1) !important;
+}
+#mobile-controls .shoulder-look-pod .shoulder-right {
+    padding-left: 14px;
+}
+#mobile-controls .shoulder-look-pod .touch-btn-shoulder:active,
+#mobile-controls .shoulder-look-pod .touch-btn-shoulder.active,
+#mobile-controls .shoulder-look-pod .touch-btn-shoulder.is-pressed {
+    background: rgba(56, 189, 248, 0.28) !important;
+    color: #38bdf8 !important;
+    transform: none !important;
+    box-shadow: inset 0 0 10px rgba(56, 189, 248, 0.22) !important;
+}
+.shoulder-car-badge {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    color: rgba(248, 250, 252, 0.9);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+@media (pointer: coarse) and (orientation: portrait) {
+    .shoulder-look-pod {
+        width: 108px;
+        height: 30px;
+        border-radius: 9px;
+    }
+    #mobile-controls .shoulder-look-pod .shoulder-left {
+        padding-right: 12px;
+    }
+    #mobile-controls .shoulder-look-pod .shoulder-right {
+        padding-left: 12px;
+    }
+}

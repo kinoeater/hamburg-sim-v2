@@ -4942,15 +4942,18 @@ function animate() {
     }
     syncSignalButtonsUI();
     if (sigHud) {
-        const blinkerOn = Math.floor(performance.now() / 320) % 2 === 0;
         if (turnSignal === 'left') {
-            sigHud.style.display = 'inline-block';
-            sigHud.style.opacity = blinkerOn ? '1' : '0.3';
-            sigHud.innerText = '◀ SOL SİNYAL ✕';
+            sigHud.style.display = 'inline-flex';
+            sigHud.style.alignItems = 'center';
+            sigHud.style.gap = '6px';
+            sigHud.style.opacity = '1';
+            sigHud.innerHTML = '<svg class="hud-ico signal-arrow" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg><span>SOL SİNYAL ✕</span>';
         } else if (turnSignal === 'right') {
-            sigHud.style.display = 'inline-block';
-            sigHud.style.opacity = blinkerOn ? '1' : '0.3';
-            sigHud.innerText = 'SAĞ SİNYAL ▶ ✕';
+            sigHud.style.display = 'inline-flex';
+            sigHud.style.alignItems = 'center';
+            sigHud.style.gap = '6px';
+            sigHud.style.opacity = '1';
+            sigHud.innerHTML = '<span>SAĞ SİNYAL</span><svg class="hud-ico signal-arrow" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg><span>✕</span>';
         } else {
             sigHud.style.display = 'none';
         }
@@ -4960,6 +4963,13 @@ function animate() {
     hudEl.innerHTML = speed < -0.1
         ? `R ${kmhDisp}<span>km/h</span>`
         : `${kmhDisp}<span>km/h</span>`;
+    const activeSpeedLimit = (typeof currentLimitKmh === 'number' && currentLimitKmh > 0) ? currentLimitKmh : 50;
+    const overLimitKmh = kmhDisp - activeSpeedLimit;
+    hudEl.classList.toggle('is-over-soft', overLimitKmh > 2 && overLimitKmh <= 5);
+    hudEl.classList.toggle('is-over-hard', overLimitKmh > 5);
+    if (speedSignEl) {
+        speedSignEl.classList.toggle('is-speeding', overLimitKmh > 5);
+    }
 
     const hudAmpelEl = document.getElementById('hud-ampel');
     if (hudAmpelEl && typeof trafficLights !== 'undefined' && car) {
@@ -5128,7 +5138,8 @@ const minimapCanvas = (() => {
 const minimapHintEl = (() => {
     const el = document.createElement('div');
     el.id = 'minimap-hint';
-    el.innerText = 'Nav';
+    el.setAttribute('aria-label', 'Harita ve Rota');
+    el.innerHTML = '<svg class="hud-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg><span class="btn-label" id="minimap-hint-label">Harita</span>';
     el.style.cssText = [
         'position:fixed',
         'top:16px',
@@ -5153,6 +5164,13 @@ function syncMinimapUI() {
     if (minimapHintEl) {
         minimapHintEl.style.top = minimapVisible ? '280px' : '16px';
         minimapHintEl.style.opacity = minimapVisible ? '0.85' : '0.95';
+        const hasRoute = Boolean(
+            (Array.isArray(window.activeRouteNodes) && window.activeRouteNodes.length >= 2) ||
+            (Array.isArray(window.activeNavPath) && window.activeNavPath.length >= 2)
+        );
+        minimapHintEl.classList.toggle('is-active', hasRoute);
+        const lbl = document.getElementById('minimap-hint-label');
+        if (lbl) lbl.textContent = hasRoute ? 'Rota' : 'Harita';
     }
 }
 
