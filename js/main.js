@@ -1605,7 +1605,10 @@ function placeCustomSign(x, z, type, value, azimutDeg, persist = true) {
         const r = findNearestRoadInfo(x, z);
         if (r) createZebraCrossing(r.x, r.z, r.angle, r.width);
     } else {
-        customSignMeshes.push(addSign3DToScene(x, z, type, value, azimutDeg));
+        const safePos = typeof window.resolveOffRoadPosition === 'function'
+            ? window.resolveOffRoadPosition(x, z, 1.1)
+            : { x, z };
+        if (safePos) customSignMeshes.push(addSign3DToScene(safePos.x, safePos.z, type, value, azimutDeg));
         if ([
             'stop', 'give_way', 'no_entry', 'priority', 'priority_once', 'rvl', 'baustelle',
             'autobahn', 'autobahn_end', 'kraftfahrstrasse', 'kraftfahrstrasse_end',

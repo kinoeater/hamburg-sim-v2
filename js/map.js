@@ -649,6 +649,86 @@ function distToSegment(px, pz, s) {
     return { dist: Math.hypot(px - cx, pz - cz), cx, cz, t };
 }
 
+function isUndergroundFeature(tags) {
+    if (!tags) return false;
+    const layerNum = Number(tags.layer);
+    const levelNum = Number(tags.level);
+    if (Number.isFinite(layerNum) && layerNum < 0) return true;
+    if (Number.isFinite(levelNum) && levelNum < 0) return true;
+    const loc = String(tags.location || '').toLowerCase();
+    const tunnel = String(tags.tunnel || '').toLowerCase();
+    const indoor = String(tags.indoor || '').toLowerCase();
+    if (loc === 'underground' || tunnel === 'yes' || indoor === 'yes') return true;
+    const pt = String(tags.public_transport || '').toLowerCase();
+    const rw = String(tags.railway || '').toLowerCase();
+    const st = String(tags.station || '').toLowerCase();
+    const sub = String(tags.subway || '').toLowerCase();
+    if (pt === 'stop_position') return true;
+    if (rw === 'platform' && (sub === 'yes' || st === 'subway')) return true;
+    if (rw === 'station' && st === 'subway') return true;
+    return false;
+}
+
+function resolveOffRoadPosition(x, z, clearance = 1.4) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    let cx = x, cz = z;
+    const nonCarTypes = new Set(['footway', 'cycleway', 'path', 'pedestrian', 'steps']);
+    const isSafe = (px, pz, minClear) => {
+        const list = getNearbySegments(px, pz);
+        for (let i = 0; i < list.length; i++) {
+            const s = list[i];
+            if (!s || nonCarTypes.has(s.highway)) continue;
+            if (distToSegment(px, pz, s).dist < s.halfW + minClear) return false;
+        }
+        return true;
+    };
+
+    if (isSafe(cx, cz, clearance)) return { x: cx, z: cz };
+
+    for (let iter = 0; iter < 3; iter++) {
+        const list = getNearbySegments(cx, cz);
+        let worstSeg = null, worstInfo = null, minMargin = Infinity;
+        for (let i = 0; i < list.length; i++) {
+            const s = list[i];
+            if (!s || nonCarTypes.has(s.highway)) continue;
+            const info = distToSegment(cx, cz, s);
+            const margin = info.dist - (s.halfW + clearance);
+            if (margin < minMargin) {
+                minMargin = margin;
+                worstSeg = s;
+                worstInfo = info;
+            }
+        }
+        if (!worstSeg || minMargin >= 0) break;
+
+        const dx = worstSeg.x2 - worstSeg.x1;
+        const dz = worstSeg.z2 - worstSeg.z1;
+        const len = Math.hypot(dx, dz) || 1;
+        const nx = -dz / len, nz = dx / len;
+        const targetDist = worstSeg.halfW + clearance;
+
+        const candA = { x: worstInfo.cx + nx * targetDist, z: worstInfo.cz + nz * targetDist };
+        const candB = { x: worstInfo.cx - nx * targetDist, z: worstInfo.cz - nz * targetDist };
+        const safeA = isSafe(candA.x, candA.z, 0.6);
+        const safeB = isSafe(candB.x, candB.z, 0.6);
+
+        if (safeA && !safeB) {
+            cx = candA.x; cz = candA.z;
+        } else if (safeB && !safeA) {
+            cx = candB.x; cz = candB.z;
+        } else {
+            const dA = Math.hypot(candA.x - x, candA.z - z);
+            const dB = Math.hypot(candB.x - x, candB.z - z);
+            const chosen = dA <= dB ? candA : candB;
+            cx = chosen.x; cz = chosen.z;
+        }
+        if (isSafe(cx, cz, clearance * 0.85)) return { x: cx, z: cz };
+    }
+
+    return isSafe(cx, cz, 0.6) ? { x: cx, z: cz } : null;
+}
+window.resolveOffRoadPosition = resolveOffRoadPosition;
+
 function isOnAnyRoad(px, pz, margin = 0.6, excludeWayId) {
     const list = getNearbySegments(px, pz);
     for (let i = 0; i < list.length; i++) {
@@ -2984,6 +3064,7 @@ function renderMap(elements) {
     elements.forEach(el => {
         if (el.type === 'node') {
             const tags = el.tags || {}, pos = latLonToXZ(el.lat, el.lon);
+            if (isUndergroundFeature(tags)) return;
             const poiKind = classifySensitiveTags(tags);
             if (poiKind) {
                 sensitivePOIs.push({ x: pos.x, z: pos.z, kind: poiKind, addrStreet: tags['addr:street'] || '' });
@@ -4672,8 +4753,9 @@ function renderMap(elements) {
     pendingTransit.forEach(t => {
         const key = `tr_${t.transitType}_${(t.label || '').toLowerCase()}`;
         if (isDupLandmark(t.x, t.z, key, 55)) return;
-        placedLandmarks.push({ x: t.x, z: t.z, key });
-        const pos = isOnAnyRoad(t.x, t.z, 0.8) ? getStrictCurbPos(t.x, t.z, 0, 3.5, 1.8) : { x: t.x, z: t.z };
+        const pos = resolveOffRoadPosition(t.x, t.z, 1.5);
+        if (!pos) return;
+        placedLandmarks.push({ x: pos.x, z: pos.z, key });
         createTransitStationSign(pos.x, pos.z, t.transitType, t.label);
     });
 
@@ -4736,11 +4818,16 @@ function renderMap(elements) {
         const rightX = -Math.cos(bz.legalSegAngle), rightZ = Math.sin(bz.legalSegAngle);
         const fwdX = Math.sin(bz.legalSegAngle), fwdZ = Math.cos(bz.legalSegAngle);
         const curb = getStrictCurbPos(bz.midX - fwdX * 5, bz.midZ - fwdZ * 5, bz.legalSegAngle, bz.halfW, 1.5);
+        const safeCurb = resolveOffRoadPosition(curb.x, curb.z, 1.1);
         const az = ((180 - (bz.legalSegAngle * 180) / Math.PI) % 360 + 360) % 360;
-        addSign3DToScene(curb.x, curb.z, 'baustelle', '', az);
-        addSign3DToScene(curb.x + fwdX * 2.2, curb.z + fwdZ * 2.2, 'speed', '30', az);
-        createPhysicalBaustelleProp(bz.midX + rightX * (bz.halfW + 1.8), bz.midZ + rightZ * (bz.halfW + 1.8), bz.legalSegAngle);
-        hamburgPrioritySigns.push({ x: curb.x, z: curb.z, type: 'baustelle', nr: 'BAUSTELLE', azimut: az });
+        if (safeCurb) {
+            addSign3DToScene(safeCurb.x, safeCurb.z, 'baustelle', '', az);
+            const safeSpeedPos = resolveOffRoadPosition(safeCurb.x + fwdX * 2.2, safeCurb.z + fwdZ * 2.2, 1.1);
+            if (safeSpeedPos) addSign3DToScene(safeSpeedPos.x, safeSpeedPos.z, 'speed', '30', az);
+            hamburgPrioritySigns.push({ x: safeCurb.x, z: safeCurb.z, type: 'baustelle', nr: 'BAUSTELLE', azimut: az });
+        }
+        const safePropPos = resolveOffRoadPosition(bz.midX + rightX * (bz.halfW + 1.8), bz.midZ + rightZ * (bz.halfW + 1.8), 1.1);
+        if (safePropPos) createPhysicalBaustelleProp(safePropPos.x, safePropPos.z, bz.legalSegAngle);
         createStreetLabel('🚧 Baustelle (30 km/h)', bz.midX, bz.midZ, true);
     });
 
@@ -4774,8 +4861,11 @@ function renderMap(elements) {
     for (let gx = -320; gx <= 320; gx += 28) {
         for (let gz = -320; gz <= 320; gz += 28) {
             const jx = gx + (((tIdx * 13) % 9) - 4), jz = gz + (((tIdx * 29) % 9) - 4);
-            if (tIdx % 3 === 0 && !isOnAnyRoad(jx, jz, 3.2) && !isNearElevatedBridgeOrRamp(jx, jz, 2.5) && !isInsideAnyBuilding(jx, jz, 2.0)) {
-                treePositions.push({ x: jx, z: jz, s: 0.82 + ((tIdx * 17) % 35) / 100 });
+            if (tIdx % 3 === 0 && !isNearElevatedBridgeOrRamp(jx, jz, 2.5) && !isInsideAnyBuilding(jx, jz, 2.0)) {
+                const safeTree = resolveOffRoadPosition(jx, jz, 1.2);
+                if (safeTree && !isInsideAnyBuilding(safeTree.x, safeTree.z, 1.5)) {
+                    treePositions.push({ x: safeTree.x, z: safeTree.z, s: 0.82 + ((tIdx * 17) % 35) / 100 });
+                }
             }
             tIdx++;
         }
@@ -4797,7 +4887,9 @@ function renderMap(elements) {
         const nid = String(node.id);
         if (tags.highway === 'traffic_signals') {
             const rInfo = findNearestRoadInfo(pos.x, pos.z);
-            const curb = getStrictCurbPos(pos.x, pos.z, rInfo ? rInfo.angle : 0, rInfo ? rInfo.width * 0.5 : 3.5, 1.4);
+            const curbRaw = getStrictCurbPos(pos.x, pos.z, rInfo ? rInfo.angle : 0, rInfo ? rInfo.width * 0.5 : 3.5, 1.4);
+            const curb = resolveOffRoadPosition(curbRaw.x, curbRaw.z, 1.0);
+            if (!curb) return;
             const isEW = rInfo ? (Math.abs(Math.sin(rInfo.angle)) > Math.abs(Math.cos(rInfo.angle))) : (idx % 2 === 1);
             const phaseGroup = isEW ? 'EW' : 'NS';
             const phaseOffset = isEW ? 8 : 0;
@@ -5480,19 +5572,22 @@ async function fetchHamburgSigns() {
                         heading: azimut !== null ? (azimut * Math.PI / 180) : null
                     });
                 }
+                const safePos = resolveOffRoadPosition(pos.x, pos.z, 1.1);
+                if (!safePos) return;
+
                 const stackIdx = poleUsedCount.get(poleId) || 0;
                 poleUsedCount.set(poleId, stackIdx + 1);
 
                 if (stackIdx === 0) {
-                    poleMatrices.push({ x: pos.x, y: roadY + 1.225, z: pos.z });
-                    officialSignCoords.push({ x: pos.x, z: pos.z });
+                    poleMatrices.push({ x: safePos.x, y: roadY + 1.225, z: safePos.z });
+                    officialSignCoords.push({ x: safePos.x, z: safePos.z });
                 }
                 const plate = createOrientedSignPlate(signType, signVal, azimut, overrideRotY);
-                plate.position.set(pos.x, roadY + 3.18 + stackIdx * 1.62, pos.z);
+                plate.position.set(safePos.x, roadY + 3.18 + stackIdx * 1.62, safePos.z);
                 getMapSceneGroup().add(plate);
 
                 if (stackIdx === 0 && (signType === 'zone' || isEinbahnType(signType)) && count % 12 === 2) {
-                    placeSittingCat(pos.x, roadY + (isEinbahnType(signType) ? 3.72 : 3.96), pos.z, azimut !== null ? -(azimut * Math.PI / 180) : 0, count);
+                    placeSittingCat(safePos.x, roadY + (isEinbahnType(signType) ? 3.72 : 3.96), safePos.z, azimut !== null ? -(azimut * Math.PI / 180) : 0, count);
                 }
                 count++;
             });
@@ -5642,7 +5737,9 @@ async function fetchHamburgLights() {
             }
 
             const rInfo = findNearestRoadInfo(pos.x, pos.z);
-            const curb = getStrictCurbPos(pos.x, pos.z, rInfo ? rInfo.angle : 0, rInfo ? rInfo.width * 0.5 : 3.5, 1.4);
+            const curbRaw = getStrictCurbPos(pos.x, pos.z, rInfo ? rInfo.angle : 0, rInfo ? rInfo.width * 0.5 : 3.5, 1.4);
+            const curb = resolveOffRoadPosition(curbRaw.x, curbRaw.z, 1.0);
+            if (!curb) return;
             const isEW = rInfo ? (Math.abs(Math.sin(rInfo.angle)) > Math.abs(Math.cos(rInfo.angle))) : (idx % 2 === 1);
             const phaseGroup = isEW ? 'EW' : 'NS';
             const phaseOffset = isEW ? 8 : 0;
@@ -5728,7 +5825,11 @@ async function fetchHamburgTrees() {
 
             const rInfo = findNearestRoadInfo(pos.x, pos.z);
             if (rInfo && rInfo.dist < 4.0) return;
-            if (isOnAnyRoad(pos.x, pos.z, 0.5) || isNearElevatedBridgeOrRamp(pos.x, pos.z, 2.5) || isInsideAnyBuilding(pos.x, pos.z, 0.3)) return;
+            if (isNearElevatedBridgeOrRamp(pos.x, pos.z, 2.5) || isInsideAnyBuilding(pos.x, pos.z, 0.3)) return;
+            const safeTree = resolveOffRoadPosition(pos.x, pos.z, 1.0);
+            if (!safeTree || isInsideAnyBuilding(safeTree.x, safeTree.z, 0.3)) return;
+            pos.x = safeTree.x;
+            pos.z = safeTree.z;
 
             if (junctionNodes.some(jn => Math.hypot(jn.x - pos.x, jn.z - pos.z) < 12.0)) return;
             if (typeof trafficLights !== 'undefined' && trafficLights.some(tl => tl && tl.x !== undefined && Math.hypot(tl.x - pos.x, tl.z - pos.z) < 5.0)) return;
@@ -5772,7 +5873,7 @@ async function fetchHamburgTrees() {
         });
         trunkInst.instanceMatrix.needsUpdate = true;
         crownInst.instanceMatrix.needsUpdate = true;
-        scene.add(trunkInst, crownInst);
+        getMapSceneGroup().add(trunkInst, crownInst);
         officialTreeMeshes.push(trunkInst, crownInst);
         console.log(`🌳 ${validTrees.length} resmi Hamburg sokak ağacı yüklendi`);
     } catch (err) { console.error(err); }
@@ -5955,7 +6056,7 @@ function createFuelTotemTex(brandKey, bg, accent, label) {
 }
 
 function extractPoi3DFromTags(tags) {
-    if (!tags) return null;
+    if (!tags || isUndergroundFeature(tags)) return null;
     const rawName = String(tags.name || tags.brand || tags.operator || '').trim();
     const low = `${rawName} ${tags.brand || ''} ${tags.operator || ''}`.toLowerCase();
     const shop = String(tags.shop || '').toLowerCase();
@@ -6041,6 +6142,7 @@ function findRoadFacingEdgePos(pts, fallbackX, fallbackZ) {
 
 function tryPlaceHamburgPoi3D(poi, pos, opts = {}) {
     const t = poi.tags || {};
+    if (isUndergroundFeature(t) || isUndergroundFeature(poi)) return true;
     const rawName = String(poi.name || t.name || poi.brand || t.brand || t.operator || '').trim();
     const normName = rawName.toLowerCase();
     const low = `${rawName} ${poi.brand || t.brand || ''} ${t.operator || ''} ${poi.category || ''}`.toLowerCase();
@@ -6090,14 +6192,19 @@ function tryPlaceHamburgPoi3D(poi, pos, opts = {}) {
             grp.add(canopyGrp);
         }
 
-        const tPos = opts.totemPos ? checkPos : resolveSafeTotemPos(pos.x + 6.2, pos.z, pos.x, pos.z);
-        const fuelTex = createFuelTotemTex(brandKey, bg, accent, label);
-        const fuelMat = new THREE.MeshBasicMaterial({ map: fuelTex });
-        const totem = new THREE.Mesh(_poiFuelTotemGeo, [_poiPoleMat, _poiPoleMat, _poiPoleMat, _poiPoleMat, fuelMat, fuelMat]);
-        totem.position.set(tPos.x, getPoiGroundY(tPos.x, tPos.z) + 2.8, tPos.z);
-        grp.add(totem);
+        const tPosRaw = opts.totemPos ? checkPos : resolveSafeTotemPos(pos.x + 6.2, pos.z, pos.x, pos.z);
+        const tPos = resolveOffRoadPosition(tPosRaw.x, tPosRaw.z, 1.5);
+        if (tPos) {
+            const fuelTex = createFuelTotemTex(brandKey, bg, accent, label);
+            const fuelMat = new THREE.MeshBasicMaterial({ map: fuelTex });
+            const totem = new THREE.Mesh(_poiFuelTotemGeo, [_poiPoleMat, _poiPoleMat, _poiPoleMat, _poiPoleMat, fuelMat, fuelMat]);
+            totem.position.set(tPos.x, getPoiGroundY(tPos.x, tPos.z) + 2.8, tPos.z);
+            grp.add(totem);
+        } else if (!allowCanopy) {
+            return true;
+        }
 
-        scene.add(grp);
+        getMapSceneGroup().add(grp);
         targetList.push({ group: grp, x: checkPos.x, z: checkPos.z, key: `fuel_${brandKey}`, name: normName });
         return true;
     }
@@ -6109,8 +6216,10 @@ function tryPlaceHamburgPoi3D(poi, pos, opts = {}) {
         const tType = isU ? 'U' : 'S';
         const key = `transit_${tType}_${normName}`;
         if (isDuplicate(key)) return true;
+        const safePos = resolveOffRoadPosition(checkPos.x, checkPos.z, 1.5);
+        if (!safePos) return true;
         const grp = new THREE.Group();
-        grp.position.set(checkPos.x, baseY, checkPos.z);
+        grp.position.set(safePos.x, getPoiGroundY(safePos.x, safePos.z), safePos.z);
         const pole = new THREE.Mesh(_poiTransitPoleGeo, _poiPoleMat);
         pole.position.y = 2.75;
         const tex = createTransitTotemTex(tType, rawName);
@@ -6118,8 +6227,8 @@ function tryPlaceHamburgPoi3D(poi, pos, opts = {}) {
         const box = new THREE.Mesh(_poiTransitBoxGeo, [_poiPoleMat, _poiPoleMat, _poiPoleMat, _poiPoleMat, faceMat, faceMat]);
         box.position.y = 5.1;
         grp.add(pole, box);
-        scene.add(grp);
-        targetList.push({ group: grp, x: checkPos.x, z: checkPos.z, key, name: normName });
+        getMapSceneGroup().add(grp);
+        targetList.push({ group: grp, x: safePos.x, z: safePos.z, key, name: normName });
         return true;
     }
 
@@ -6130,8 +6239,10 @@ function tryPlaceHamburgPoi3D(poi, pos, opts = {}) {
     if (isMarket) {
         const bKey = matchedBrand || 'markt';
         if (isDuplicate(`market_${bKey}`)) return true;
+        const safePos = resolveOffRoadPosition(checkPos.x, checkPos.z, 1.5);
+        if (!safePos) return true;
         const grp = new THREE.Group();
-        grp.position.set(checkPos.x, baseY, checkPos.z);
+        grp.position.set(safePos.x, getPoiGroundY(safePos.x, safePos.z), safePos.z);
         const pole = new THREE.Mesh(_poiPylonPoleGeo, _poiPoleMat);
         pole.position.y = 3.0;
         const tex = createSupermarketTotemTex(bKey);
@@ -6139,8 +6250,8 @@ function tryPlaceHamburgPoi3D(poi, pos, opts = {}) {
         const box = new THREE.Mesh(_poiPylonBoxGeo, [_poiPoleMat, _poiPoleMat, _poiPoleMat, _poiPoleMat, faceMat, faceMat]);
         box.position.y = 5.65;
         grp.add(pole, box);
-        scene.add(grp);
-        targetList.push({ group: grp, x: checkPos.x, z: checkPos.z, key: `market_${bKey}`, name: normName });
+        getMapSceneGroup().add(grp);
+        targetList.push({ group: grp, x: safePos.x, z: safePos.z, key: `market_${bKey}`, name: normName });
         return true;
     }
 
