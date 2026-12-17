@@ -199,76 +199,11 @@ function toggleInfoPanel(forceOpen = null) {
     btn.innerText = shouldOpen ? '⚙️ Menü ▲' : '⚙️ Menü ▼';
 }
 
-// --- ARAÇ RADYOSU / MÜZİK ÇALAR ---
-const RADIO_PLAYLIST = [
-    { title: 'Ferdi Tayfur', src: './audio/ferdi.mp3' }
-    // İstersen virgül koyup yeni parçalar ekleyebilirsin:
-    // , { title: 'Parça 2', src: './audio/parca2.mp3' }
-];
-let radioIdx = 0;
-let radioAudio = new Audio();
-radioAudio.loop = true;
-radioAudio.volume = 0.45;
-let radioPlaying = false;
-
-function updateRadioUI() {
-    const btn = document.getElementById('btn-radio-toggle');
-    if (!btn) return;
-    const track = RADIO_PLAYLIST[radioIdx];
-    const name = track ? track.title : 'Radyo';
-    btn.innerText = radioPlaying ? `🔊 ${name} (M)` : `📻 Radyo: Kapalı (M)`;
-}
-
+// --- ARAÇ OTO TEYP KISAYOLU (M) ---
 function toggleCarRadio() {
-    if (!RADIO_PLAYLIST.length) return;
-    if (!radioPlaying) {
-        const track = RADIO_PLAYLIST[radioIdx];
-        if (!radioAudio.src || !radioAudio.src.includes(encodeURI(track.src.replace('./', '')))) {
-            radioAudio.src = track.src;
-        }
-        radioAudio.play().then(() => {
-            radioPlaying = true;
-            updateRadioUI();
-            showWarning(`📻 Çalıyor: ${track.title}`);
-        }).catch(() => {
-            showWarning('⚠️ Ses dosyası bulunamadı (audio/ferdi.mp3 kontrol et)');
-        });
-    } else {
-        radioAudio.pause();
-        radioPlaying = false;
-        updateRadioUI();
-        showWarning('🔇 Radyo kapatıldı');
+    if (window.CarCassette && typeof window.CarCassette.togglePlayPause === 'function') {
+        window.CarCassette.togglePlayPause();
     }
-}
-
-function nextRadioTrack() {
-    if (!RADIO_PLAYLIST.length) return;
-    radioIdx = (radioIdx + 1) % RADIO_PLAYLIST.length;
-    radioAudio.src = RADIO_PLAYLIST[radioIdx].src;
-    if (radioPlaying) {
-        radioAudio.play().catch(() => {});
-        showWarning(`📻 Çalıyor: ${RADIO_PLAYLIST[radioIdx].title}`);
-    }
-    updateRadioUI();
-}
-
-function setRadioVolume(val) {
-    radioAudio.volume = Math.max(0, Math.min(1, parseFloat(val) || 0));
-}
-
-function loadLocalRadioFile(input) {
-    const file = input && input.files && input.files[0];
-    if (!file) return;
-    const url = URL.createObjectURL(file);
-    const cleanName = file.name.replace(/\.[^/.]+$/, '').slice(0, 18);
-    RADIO_PLAYLIST.push({ title: cleanName, src: url });
-    radioIdx = RADIO_PLAYLIST.length - 1;
-    radioAudio.src = url;
-    radioAudio.play().then(() => {
-        radioPlaying = true;
-        updateRadioUI();
-        showWarning(`📻 Çalıyor: ${cleanName}`);
-    }).catch(() => {});
 }
 
 function syncTrafficVisibility() {
@@ -309,16 +244,6 @@ const SCENARIO_CONFIGS = {
         approachStreet: 'Oststeinbeker Weg',
         oncomingStreet: 'Willinghusener Weg',
         targetLeftStreet: 'Glinder Straße'
-    },
-    rechts_vor_links: {
-        id: 'rechts_vor_links',
-        title: 'Rechts vor Links (Sağ Öncelik Pratiği)',
-        arenaMode: 'rvl'
-    },
-    right_turn_scenario: {
-        id: 'right_turn_scenario',
-        title: 'Kavşakta Sağa Dönüş (StVO § 9)',
-        arenaMode: 'right_turn'
     }
 };
 window.SCENARIO_CONFIGS = SCENARIO_CONFIGS;

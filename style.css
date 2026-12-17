@@ -160,25 +160,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 #info.collapsed { width: auto; min-width: 0; padding: 6px; }
 #info.collapsed #info-body { display: none; }
 #info:not(.collapsed) #info-body { margin-top: 8px; }
-#car-radio-box {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid rgba(255, 255, 255, 0.15);
-}
-#btn-radio-toggle, #btn-radio-next, #btn-radio-file {
-    background: rgba(30, 41, 59, 0.9);
-    color: #fff;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 5px;
-    padding: 4px 8px;
-    font-size: 12px;
-    cursor: pointer;
-}
-#btn-radio-toggle { flex: 1; text-align: left; }
-#radio-volume { width: 65px; cursor: pointer; }
 
 /* Hata Duraklatma Kartı (#error-overlay) */
 #error-overlay {
@@ -842,5 +823,397 @@ body.exam-arena-active #exam-arena-guide {
     }
     #mobile-controls .shoulder-look-pod .shoulder-right {
         padding-left: 12px;
+    }
+}
+
+/* =========================================================
+   90'LAR OTO TEYP (KASETÇALAR) ARAYÜZÜ
+   ========================================================= */
+@keyframes cassette-reel-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.cassette-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 9px;
+    border-radius: 8px;
+    background: linear-gradient(180deg, #232730 0%, #14171d 100%);
+    border: 1px solid #3f4654;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 12px rgba(0, 0, 0, 0.45);
+    color: #e2e8f0;
+    cursor: pointer;
+    font-family: 'Courier New', monospace;
+    transition: transform 0.1s ease, border-color 0.15s ease;
+}
+.cassette-badge:hover {
+    border-color: #f59e0b;
+}
+.cassette-badge:active {
+    transform: translateY(1px) scale(0.98);
+}
+@keyframes cassette-badge-marquee {
+    0% { transform: translateX(0%); }
+    15% { transform: translateX(0%); }
+    85% { transform: translateX(calc(-100% + var(--badge-vw, 92px))); }
+    100% { transform: translateX(calc(-100% + var(--badge-vw, 92px))); }
+}
+
+.cassette-badge-lcd {
+    background: #0d1d14;
+    border: 1px solid #1f3d2b;
+    border-radius: 4px;
+    padding: 2px 6px;
+    color: #84f568;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+.cassette-badge-viewport {
+    display: block;
+    width: 92px;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.cassette-badge-marquee {
+    display: inline-block;
+    min-width: 100%;
+    white-space: nowrap;
+    transform: translateX(0);
+}
+.cassette-badge.is-playing .cassette-badge-lcd {
+    color: #fbbf24;
+    border-color: #6b4714;
+}
+.cassette-badge.is-playing .cassette-badge-viewport {
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
+}
+.cassette-badge.is-playing .cassette-badge-marquee.needs-scroll {
+    padding-left: 8px;
+    animation: cassette-badge-marquee 8.5s linear infinite alternate;
+}
+.cassette-badge .mini-reel {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: cassette-reel-spin 2.2s linear infinite;
+    animation-play-state: paused;
+}
+.cassette-badge.is-playing .mini-reel {
+    animation-play-state: running;
+}
+
+#cassette-hud-btn {
+    position: fixed;
+    top: 52px;
+    left: 10px;
+    z-index: 48;
+}
+
+#cassette-deck-panel {
+    display: none;
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(92vw, 356px);
+    max-height: 88dvh;
+    overflow-y: auto;
+    z-index: 10020;
+    padding: 12px;
+    box-sizing: border-box;
+    touch-action: manipulation;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #242832 0%, #151820 55%, #101218 100%);
+    border: 2px solid #3d4454;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.14),
+        inset 0 -2px 6px rgba(0, 0, 0, 0.7),
+        0 18px 42px rgba(0, 0, 0, 0.75);
+    color: #e2e8f0;
+    font-family: system-ui, -apple-system, sans-serif;
+}
+#cassette-deck-panel.is-open {
+    display: block;
+}
+
+.cassette-deck-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    cursor: pointer;
+}
+.cassette-brand {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.4px;
+    color: #94a3b8;
+    text-transform: uppercase;
+}
+.cassette-min-hint {
+    font-size: 14px;
+    line-height: 1;
+    color: #94a3b8;
+    padding: 0 4px;
+    opacity: 0.8;
+    pointer-events: none;
+}
+
+.cassette-lcd {
+    background: linear-gradient(180deg, #0b1b11 0%, #102618 100%);
+    border: 2px solid #1e3a28;
+    border-radius: 6px;
+    padding: 7px 10px;
+    margin-bottom: 10px;
+    font-family: 'Courier New', monospace;
+    box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.85);
+    cursor: pointer;
+}
+.cassette-lcd-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    font-weight: 700;
+    color: #fbbf24;
+    letter-spacing: 0.8px;
+    margin-bottom: 3px;
+}
+.cassette-lcd-track {
+    font-size: 13px;
+    font-weight: 700;
+    color: #84f568;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-shadow: 0 0 6px rgba(132, 245, 104, 0.35);
+}
+
+.cassette-window {
+    background: #0c0e13;
+    border: 1px solid #2e3442;
+    border-radius: 8px;
+    padding: 6px;
+    margin-bottom: 10px;
+    box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.85);
+    cursor: pointer;
+}
+.cassette-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+.cassette-reel {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: cassette-reel-spin 2.4s linear infinite;
+    animation-play-state: paused;
+}
+#cassette-deck-panel.is-playing .cassette-reel {
+    animation-play-state: running;
+}
+
+.cassette-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.cassette-keys {
+    display: flex;
+    gap: 5px;
+    flex: 1;
+}
+.cassette-key {
+    flex: 1;
+    height: 34px;
+    border-radius: 5px;
+    border: 1px solid #475569;
+    background: linear-gradient(180deg, #333947 0%, #1d212b 100%);
+    color: #f8fafc;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 0 #090b10;
+    transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+.cassette-key:active,
+.cassette-key.is-active {
+    transform: translateY(2px);
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.75);
+    border-color: #f59e0b;
+    color: #fbbf24;
+}
+.cassette-key-play.is-active {
+    color: #84f568;
+    border-color: #22c55e;
+}
+
+.cassette-vol-wrap {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    background: #11141a;
+    border: 1px solid #2e3442;
+    border-radius: 6px;
+    padding: 4px 7px;
+}
+.cassette-vol-lbl {
+    font-size: 9px;
+    font-weight: 800;
+    color: #94a3b8;
+    font-family: 'Courier New', monospace;
+}
+#cassette-vol {
+    width: 68px;
+    accent-color: #f59e0b;
+    cursor: pointer;
+}
+
+#cassette-drawer {
+    display: none;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid #334155;
+}
+#cassette-drawer.is-open {
+    display: block;
+}
+.cassette-drawer-title {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.9px;
+    color: #fbbf24;
+    margin-bottom: 5px;
+}
+#cassette-shelf-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 132px;
+    overflow-y: auto;
+    margin-bottom: 10px;
+}
+.cassette-shelf-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.cassette-shelf-pick {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 5px;
+    border: 1px solid #334155;
+    background: #1a1f29;
+    color: #e2e8f0;
+    font-size: 11.5px;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+}
+.cassette-shelf-item.is-active .cassette-shelf-pick {
+    border-color: #f59e0b;
+    background: rgba(245, 158, 11, 0.16);
+    color: #fef3c7;
+}
+.shelf-badge {
+    font-size: 9px;
+    font-weight: 800;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: #334155;
+    color: #cbd5e1;
+    flex-shrink: 0;
+}
+.shelf-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.cassette-shelf-del {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    background: rgba(127, 29, 29, 0.45);
+    color: #fca5a5;
+    font-size: 14px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.cassette-drawer-section {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-top: 8px;
+}
+#cassette-yt-name,
+#cassette-yt-url {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    border-radius: 5px;
+    border: 1px solid #334155;
+    background: #0f172a;
+    color: #f8fafc;
+    font-size: 12px;
+}
+.cassette-action-btn {
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid #d97706;
+    background: linear-gradient(180deg, #d97706 0%, #b45309 100%);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+#cassette-yt-host {
+    position: fixed;
+    left: -9999px;
+    top: -9999px;
+    width: 200px;
+    height: 200px;
+    opacity: 0.01;
+    pointer-events: none;
+}
+
+@media (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
+    #cassette-hud-btn {
+        top: max(46px, calc(env(safe-area-inset-top) + 42px));
+        left: max(8px, env(safe-area-inset-left));
+        padding: 4px 7px;
+        gap: 5px;
+    }
+    #cassette-hud-btn .cassette-badge-viewport {
+        --badge-vw: 68px;
+        width: 68px;
+    }
+    #cassette-hud-btn .cassette-badge-lcd {
+        font-size: 10px;
+    }
+}
+
+@media (pointer: coarse) and (orientation: portrait) {
+    #cassette-hud-btn {
+        top: max(50px, calc(env(safe-area-inset-top) + 46px));
+        left: max(10px, env(safe-area-inset-left));
+        padding: 4px 7px;
+        gap: 5px;
+    }
+    #cassette-hud-btn .cassette-badge-viewport {
+        --badge-vw: 66px;
+        width: 66px;
+    }
+    #cassette-hud-btn .cassette-badge-lcd {
+        font-size: 10px;
     }
 }
