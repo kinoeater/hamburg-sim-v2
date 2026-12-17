@@ -27,6 +27,8 @@
         takeoffPhase1: PHASE1_DUR,
         takeoffPhase2: PHASE2_END,
         altitudeLock: false,
+        themeEnabled: true,
+        themeStyle: 'hero', // 'hero' | 'space'
         pos: { x: 0, y: 0, z: 0 },
         yaw: 0,
         speed: 0,
@@ -36,7 +38,9 @@
         startPos: { x: 0, y: 0, z: 0 },
         camPos: { x: 0, y: 0, z: 0 },
         camInitialized: false,
-        savedFollowCamera: true
+        savedFollowCamera: true,
+        joyLiftTriggered: false,
+        joyLandTriggered: false
     };
 
     // Three.js scene objects (disposed on exit)
@@ -152,6 +156,167 @@
             noise.stop(now + 0.9);
         } catch (_) { /* silent fallback */ }
     }
+
+    // --- Web Audio Automatic Flight Theme (0 KB Procedural) ---
+    const flightTheme = {
+        masterGain: null,
+        filter: null,
+        delay: null,
+        timer: null,
+        step: 0,
+        running: false,
+
+        ensureNodes() {
+            const ctx = ensureAudioCtx();
+            if (!ctx) return null;
+            if (!this.masterGain) {
+                this.masterGain = ctx.createGain();
+                this.masterGain.gain.value = 0.0001;
+
+                this.filter = ctx.createBiquadFilter();
+                this.filter.type = 'lowpass';
+                this.filter.frequency.value = 1900;
+                this.filter.Q.value = 0.9;
+
+                this.delay = ctx.createDelay(1.0);
+                this.delay.delayTime.value = 0.28;
+                const fb = ctx.createGain();
+                fb.gain.value = 0.26;
+                this.delay.connect(fb);
+                fb.connect(this.delay);
+
+                this.filter.connect(this.masterGain);
+                this.filter.connect(this.delay);
+                this.delay.connect(this.masterGain);
+                this.masterGain.connect(ctx.destination);
+            }
+            return ctx;
+        },
+
+        targetVolume() {
+            if (!state.themeEnabled) return 0.0001;
+            const cassettePlaying = !!document.querySelector('#cassette-hud-btn.is-playing');
+            return cassettePlaying ? 0.09 : 0.17;
+        },
+
+        playTone(freq, dur, type, vol, delaySec = 0) {
+            const ctx = this.ensureNodes();
+            if (!ctx || !this.filter || !freq) return;
+            const now = ctx.currentTime + delaySec;
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, now);
+            g.gain.setValueAtTime(0.0001, now);
+            g.gain.exponentialRampToValueAtTime(vol, now + 0.05);
+            g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+            osc.connect(g);
+            g.connect(this.filter);
+            osc.start(now);
+            osc.stop(now + dur + 0.04);
+        },
+
+        playTakeoffMotif() {
+            if (!state.themeEnabled) return;
+            try {
+                const ctx = this.ensureNodes();
+                if (!ctx) return;
+                this.masterGain.gain.setTargetAtTime(this.targetVolume(), ctx.currentTime, 0.15);
+                const notes = state.themeStyle === 'space'
+                    ? [293.66, 440.0, 587.33, 880.0]
+                    : [261.63, 392.0, 523.25, 659.25];
+                notes.forEach((f, idx) => {
+                    this.playTone(f, 0.65, 'triangle', 0.24, idx * 0.16);
+                });
+            } catch (_) {}
+        },
+
+        startLoop() {
+            if (this.running) return;
+            try {
+                const ctx = this.ensureNodes();
+                if (!ctx) return;
+                this.running = true;
+                this.step = 0;
+                this.masterGain.gain.setTargetAtTime(this.targetVolume(), ctx.currentTime, 0.25);
+
+                const presets = {
+                    hero: {
+                        stepMs: 340,
+                        bass: [65.41, 65.41, 98.0, 65.41, 87.31, 87.31, 98.0, 73.42],
+                        chords: [
+                            [130.81, 196.0, 261.63, 329.63], // Cmaj
+                            [174.61, 220.0, 261.63, 349.23], // Fmaj
+                            [196.0, 246.94, 293.66, 392.0],  // Gmaj
+                            [146.83, 220.0, 293.66, 349.23]  // Dm7
+                        ],
+                        melody: [
+                            523.25, 0, 783.99, 1046.5,
+                            987.77, 783.99, 659.25, 783.99,
+                            698.46, 0, 880.0, 1046.5,
+                            783.99, 659.25, 587.33, 0
+                        ]
+                    },
+                    space: {
+                        stepMs: 480,
+                        bass: [73.42, 73.42, 65.41, 65.41, 58.27, 58.27, 65.41, 65.41],
+                        chords: [
+                            [146.83, 220.0, 293.66],
+                            [130.81, 196.0, 261.63],
+                            [116.54, 174.61, 233.08],
+                            [130.81, 196.0, 293.66]
+                        ],
+                        melody: [587.33, 0, 880.0, 783.99, 659.25, 0, 587.33, 523.25, 587.33, 0, 880.0, 1174.66, 1046.5, 880.0, 783.99, 0]
+                    }
+                };
+
+                const tick = () => {
+                    if (!this.running || !state.active || state.phase !== 'flying') return;
+                    const cfg = presets[state.themeStyle] || presets.hero;
+                    const s = this.step % 16;
+                    if (ctx && this.masterGain) {
+                        this.masterGain.gain.setTargetAtTime(this.targetVolume(), ctx.currentTime, 0.2);
+                    }
+                    // Steady rhythmic march bass root & fifths
+                    if (s % 2 === 0 && cfg.bass) {
+                        const bFreq = cfg.bass[Math.floor(s / 2) % cfg.bass.length];
+                        this.playTone(bFreq, 0.32, 'triangle', 0.24);
+                        if (s % 4 === 0) {
+                            this.playTone(bFreq * 1.5, 0.22, 'sine', 0.14);
+                        }
+                    }
+                    // Bright filtered chord progression
+                    if (s % 4 === 0) {
+                        const ch = cfg.chords[(s / 4) % cfg.chords.length];
+                        ch.forEach(f => this.playTone(f, 1.25, 'sawtooth', 0.065));
+                    }
+                    // Ascending fifth / octave heroic fanfare melody
+                    const m = cfg.melody[s % cfg.melody.length];
+                    if (m > 0) {
+                        this.playTone(m, 0.55, 'triangle', 0.17);
+                    }
+                    this.step++;
+                };
+
+                tick();
+                const ms = (presets[state.themeStyle] || presets.hero).stepMs;
+                this.timer = setInterval(tick, ms);
+            } catch (_) {}
+        },
+
+        stopLoop(fade = true) {
+            this.running = false;
+            if (this.timer) {
+                clearInterval(this.timer);
+                this.timer = null;
+            }
+            try {
+                if (this.masterGain && audioCtx) {
+                    this.masterGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, fade ? 0.25 : 0.05);
+                }
+            } catch (_) {}
+        }
+    };
 
     function trackGeo(g) { disposableGeos.push(g); return g; }
     function trackMat(m) { disposableMats.push(m); return m; }
@@ -341,8 +506,9 @@
         const car = opts && opts.car;
         if (!scene || !car) return;
 
+        const startGrounded = !!(opts && opts.startGrounded);
         state.active = true;
-        state.phase = 'takeoff';
+        state.phase = startGrounded ? 'grounded' : 'takeoff';
         state.takeoffTimer = 0;
         state.takeoffPhase1 = PHASE1_DUR;
         state.takeoffPhase2 = PHASE2_END;
@@ -352,13 +518,27 @@
         state.flightPitch = 0;
         state.altitudeLock = false;
         state.camInitialized = false;
+        state.joyLiftTriggered = false;
+        state.joyLandTriggered = false;
 
-        state.startPos = { x: car.position.x, y: car.position.y, z: car.position.z };
-        state.pos = { x: car.position.x, y: car.position.y, z: car.position.z };
-        state.yaw = car.rotation.y;
-
-        buildHeroAndEffects(scene);
-        playTakeoffTensionSFX();
+        if (startGrounded) {
+            // Karakteri referans alınan arabanın hemen yanında ayakta/hazır konumlandır
+            const sideX = Math.cos(car.rotation.y) * 2.3;
+            const sideZ = -Math.sin(car.rotation.y) * 2.3;
+            state.startPos = { x: car.position.x + sideX, y: 0, z: car.position.z + sideZ };
+            state.pos = { x: state.startPos.x, y: 0, z: state.startPos.z };
+            state.yaw = car.rotation.y;
+            buildHeroAndEffects(scene);
+            if (shockRing) shockRing.visible = false;
+            rocks.forEach(r => { r.mesh.visible = false; });
+        } else {
+            state.startPos = { x: car.position.x, y: car.position.y, z: car.position.z };
+            state.pos = { x: car.position.x, y: car.position.y, z: car.position.z };
+            state.yaw = car.rotation.y;
+            buildHeroAndEffects(scene);
+            playTakeoffTensionSFX();
+            flightTheme.playTakeoffMotif();
+        }
 
         document.body.classList.add('superman-active');
         syncHUD();
@@ -394,6 +574,7 @@
             r.mesh.visible = true;
         });
         playTakeoffTensionSFX();
+        flightTheme.playTakeoffMotif();
         syncHUD();
     }
 
@@ -401,6 +582,7 @@
         if (!state.active || (state.phase !== 'flying' && state.phase !== 'takeoff')) return;
         state.phase = 'landing';
         state.altitudeLock = false;
+        flightTheme.stopLoop(true);
         syncHUD();
     }
 
@@ -420,8 +602,28 @@
         keysHeld.clear();
         Object.keys(touchState).forEach(k => { touchState[k] = false; });
 
+        flightTheme.stopLoop(false);
         cleanupSceneObjects();
         document.body.classList.remove('superman-active');
+        syncHUD();
+    }
+
+    function toggleThemeEnabled() {
+        state.themeEnabled = !state.themeEnabled;
+        if (state.themeEnabled && state.active && state.phase === 'flying') {
+            flightTheme.startLoop();
+        } else if (!state.themeEnabled) {
+            flightTheme.stopLoop(true);
+        }
+        syncHUD();
+    }
+
+    function toggleThemeStyle() {
+        state.themeStyle = state.themeStyle === 'hero' ? 'space' : 'hero';
+        if (state.active && state.phase === 'flying' && state.themeEnabled) {
+            flightTheme.stopLoop(false);
+            flightTheme.startLoop();
+        }
         syncHUD();
     }
 
@@ -452,6 +654,22 @@
             const isGrounded = state.phase === 'grounded';
             landBtn.textContent = isGrounded ? '⬆ Uç' : '⬇ İn';
             landBtn.classList.toggle('is-grounded', isGrounded);
+        }
+
+        const themeBtn = document.getElementById('superman-theme-btn');
+        if (themeBtn) {
+            themeBtn.classList.toggle('is-active', state.themeEnabled);
+            themeBtn.textContent = state.themeEnabled ? '🎵 Tema: Açık' : '🔇 Tema: Kapalı';
+        }
+
+        const themeStyleBtn = document.getElementById('superman-theme-style-btn');
+        if (themeStyleBtn) {
+            themeStyleBtn.textContent = state.themeStyle === 'hero' ? '🎺 Kahraman' : '🌌 Uzay';
+        }
+
+        const badgeBtn = document.getElementById('superman-hud-btn');
+        if (badgeBtn) {
+            badgeBtn.classList.toggle('is-active', state.active);
         }
     }
 
@@ -539,6 +757,7 @@
                 torsoPivot.rotation.x = 0;
                 legL.rotation.x = 0;
                 legR.rotation.x = 0;
+                if (state.themeEnabled) flightTheme.startLoop();
                 syncHUD();
             }
         } else if (state.phase === 'landing') {
@@ -608,6 +827,13 @@
 
             if (keysHeld.has(' ')) {
                 startTakeoffFromGround();
+            } else if (joyY > 0.65 && Math.abs(joyY) > Math.abs(joyX)) {
+                if (!state.joyLiftTriggered) {
+                    state.joyLiftTriggered = true;
+                    startTakeoffFromGround();
+                }
+            } else if (joyY < 0.35) {
+                state.joyLiftTriggered = false;
             }
         } else {
             // Free Fly / Street Scan
@@ -618,6 +844,15 @@
             const up = (keysHeld.has(' ') || touchState.up) ? 1 : 0;
             const down = (keysHeld.has('shift') || keysHeld.has('c') || touchState.down) ? 1 : 0;
             const turbo = keysHeld.has('e') || touchState.turbo;
+
+            if (joyY < -0.68 && Math.abs(joyY) > Math.abs(joyX)) {
+                if (!state.joyLandTriggered) {
+                    state.joyLandTriggered = true;
+                    startLanding();
+                }
+            } else if (joyY > -0.35) {
+                state.joyLandTriggered = false;
+            }
 
             const turnDir = Math.max(-1, Math.min(1, (left - right) - joyX));
             state.yaw += turnDir * 2.1 * dt;
@@ -771,6 +1006,34 @@
             landBtn.addEventListener('click', () => {
                 toggleLandTakeoff();
                 landBtn.blur();
+            });
+        }
+
+        const themeBtn = document.getElementById('superman-theme-btn');
+        if (themeBtn) {
+            themeBtn.addEventListener('click', () => {
+                toggleThemeEnabled();
+                themeBtn.blur();
+            });
+        }
+
+        const themeStyleBtn = document.getElementById('superman-theme-style-btn');
+        if (themeStyleBtn) {
+            themeStyleBtn.addEventListener('click', () => {
+                toggleThemeStyle();
+                themeStyleBtn.blur();
+            });
+        }
+
+        const badgeBtn = document.getElementById('superman-hud-btn');
+        if (badgeBtn) {
+            badgeBtn.addEventListener('click', () => {
+                if (state.active) {
+                    if (typeof window.exitSupermanMode === 'function') window.exitSupermanMode();
+                } else {
+                    if (typeof window.enterSupermanMode === 'function') window.enterSupermanMode();
+                }
+                badgeBtn.blur();
             });
         }
 

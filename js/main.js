@@ -165,6 +165,7 @@ function openGameMenu(fromMenu = false) {
     const closeBtn = document.getElementById('lobby-close-btn');
     if (lobby) lobby.style.display = 'flex';
     if (closeBtn) closeBtn.style.display = fromMenu ? 'inline-flex' : 'none';
+    if (typeof window.setLobbyStep === 'function') window.setLobbyStep(1);
     document.body.classList.add('menu-open');
 }
 window.openGameMenu = openGameMenu;
@@ -1003,6 +1004,10 @@ function applyResolvedAddress(item, queryText) {
     if (presetEl) presetEl.value = 'custom_address';
     const rowEl = document.getElementById('addressInputRow');
     if (rowEl) rowEl.style.display = 'flex';
+    const supBtn = document.getElementById('step2-superman-start-btn');
+    if (supBtn && supBtn.style.display !== 'none' && typeof window.prepareSupermanRegionIfNeeded === 'function') {
+        setTimeout(() => window.prepareSupermanRegionIfNeeded(true), 0);
+    }
     return selectedAddressCoords;
 }
 
@@ -1259,7 +1264,7 @@ function applyRegionPreset(val) {
     const rowEl = document.getElementById('addressInputRow');
     const addrEl = document.getElementById('addressInput');
     const radEl = document.getElementById('region-radius');
-    if (radEl && !['0.5', '1.0', '1.5', '2.0'].includes(radEl.value)) radEl.value = '1.0';
+    if (radEl && !['0.5', '1.0', '1.5', '2.0', '2.5', '3.0'].includes(radEl.value)) radEl.value = '1.0';
     if (val === 'custom_address') {
         if (rowEl) rowEl.style.display = 'flex';
         if (addrEl) setTimeout(() => addrEl.focus(), 0);
@@ -1290,7 +1295,8 @@ document.getElementById('coord-lat').addEventListener('paste', (e) => {
     }
 });
 
-async function loadRegionFromServer() {
+async function loadRegionFromServer(opts = {}) {
+    const keepMenuOpen = !!(opts && opts.keepMenuOpen);
     try { localStorage.removeItem('hamburgSim_activeScenario'); } catch (e) {}
     if (window.ExamArena && window.ExamArena.active) {
         window.ExamArena.stop();
@@ -1366,7 +1372,9 @@ async function loadRegionFromServer() {
             ? `Yükleniyor: ${customAddressLabel} (${radiusKm} km)...`
             : `⏳ Bölge hazırlanıyor (${lat}, ${lon} — ${radiusKm} km)...`;
         if (infoEl) infoEl.innerText = statusText;
-        showLoading(statusText);
+        if (!keepMenuOpen) {
+            showLoading(statusText);
+        }
 
         const regionPresetEl = document.getElementById('region-preset');
         const regionPresetVal = regionPresetEl ? regionPresetEl.value : '';
@@ -1385,16 +1393,20 @@ async function loadRegionFromServer() {
                 throw new Error(`Hazır bölge dosyası bulunamadı veya okunamadı (${regionPath})`);
             }
             if (myGen !== activeMapLoadGen) return;
-            const carSel = document.getElementById('car-model-select');
-            try {
-                sessionStorage.setItem('hamburgSim_skipLobby', '1');
-                sessionStorage.setItem('hamburgSim_activeRegionKey', presetKey);
-                sessionStorage.setItem('hamburgSim_activeRadius', String(radiusKm));
-                if (carSel && carSel.value) localStorage.setItem('hamburg_sim_car_model', carSel.value);
-            } catch (e) {}
-            showLoading(`✅ Hazır: ${presetKey} yükleniyor...`);
-            setTimeout(() => location.reload(), 120);
-            return;
+            if (keepMenuOpen) {
+                dataSourceLabel = `Yerel bölge (${presetKey})`;
+            } else {
+                const carSel = document.getElementById('car-model-select');
+                try {
+                    sessionStorage.setItem('hamburgSim_skipLobby', '1');
+                    sessionStorage.setItem('hamburgSim_activeRegionKey', presetKey);
+                    sessionStorage.setItem('hamburgSim_activeRadius', String(radiusKm));
+                    if (carSel && carSel.value) localStorage.setItem('hamburg_sim_car_model', carSel.value);
+                } catch (e) {}
+                showLoading(`✅ Hazır: ${presetKey} yükleniyor...`);
+                setTimeout(() => location.reload(), 120);
+                return;
+            }
         } else {
             try { sessionStorage.removeItem('hamburgSim_activeRegionKey'); } catch (e) {}
             const nearPreset = findNearestPresetRegion(lat, lon, 1.4);
@@ -1420,7 +1432,7 @@ async function loadRegionFromServer() {
             if (!mapData) {
                 const overRadius = Math.min(1.0, Number(radiusKm) || 1.0);
                 if (infoEl) infoEl.innerText = `🌐 Canlı Overpass'tan indiriliyor (${overRadius} km)...`;
-                showLoading(`🌐 Canlı Overpass'tan indiriliyor (${overRadius} km)...`);
+                if (!keepMenuOpen) showLoading(`🌐 Canlı Overpass'tan indiriliyor (${overRadius} km)...`);
                 mapData = await fetchOverpassWithMirrors(lat, lon, overRadius, mySignal);
                 if (myGen !== activeMapLoadGen) return;
                 dataSourceLabel = 'Canlı Overpass';
@@ -1465,7 +1477,19 @@ async function loadRegionFromServer() {
             if (typeof fetchHamburgPois === 'function') fetchHamburgPois().catch(() => {});
         }
         hideLoading();
-        closeGameMenu();
+        if (!keepMenuOpen) {
+            closeGameMenu();
+        }
+        window._loadedRegionKey = (opts && opts.targetRegionKey) ? opts.targetRegionKey : `${lat},${lon},${radiusKm}`;
+        if (keepMenuOpen && typeof window.setSupermanPrepState === 'function') {
+            window.setSupermanPrepState('ready', `✅ Bölge hazır: ${customAddressLabel || 'Seçili bölge'} (${radiusKm} km)`);
+        }
+        if (window._autoEnterSupermanAfterLoad) {
+            window._autoEnterSupermanAfterLoad = false;
+            if (typeof window.enterSupermanMode === 'function') {
+                window.enterSupermanMode({ startGrounded: true });
+            }
+        }
         const srcTag = dataSourceLabel ? ` [${dataSourceLabel}]` : '';
         const doneMsg = customAddressLabel
             ? `✅ Harita yüklendi: ${customAddressLabel}${srcTag}`
@@ -1484,6 +1508,9 @@ async function loadRegionFromServer() {
         const fallbackMsg = `⚠️ Harita yüklenemedi: ${errReason}. Lütfen tekrar deneyin.`;
         const errBanner = document.getElementById('region-error-msg');
         if (errBanner) { errBanner.style.display = 'block'; errBanner.innerText = fallbackMsg; }
+        if (keepMenuOpen && typeof window.setSupermanPrepState === 'function') {
+            window.setSupermanPrepState('error', fallbackMsg);
+        }
         showWarning(fallbackMsg);
         if (infoEl) infoEl.innerText = fallbackMsg;
     } finally {
@@ -1610,37 +1637,85 @@ renderer.domElement.addEventListener('pointerup', e => {
     }
 });
 
-window.enterSupermanMode = function () {
-    if (!window.SupermanMode || typeof window.SupermanMode.enter !== 'function') return;
-    if (typeof closeGameMenu === 'function') closeGameMenu();
-    speed = 0;
-    targetSpeed = 0;
-    isReverseKeyHeld = false;
-    heldDriveKeys.clear();
-    freeCamKeys.clear();
-    window._preSupermanFollowCam = followCamera;
-    window.SupermanMode.enter({ scene, car });
-};
+    const CAR_VARIANTS = {
+        volvo_silver: { tint: null, accelScale: 1.0 },
+        volvo_sport: { tint: 0xdc2626, accelScale: 1.18 },
+        volvo_night: { tint: 0x1e3a8a, accelScale: 0.95 }
+    };
+    window._activeCarVariant = 'volvo_silver';
 
-window.exitSupermanMode = function () {
-    if (!window.SupermanMode || typeof window.SupermanMode.exit !== 'function') return;
-    window.SupermanMode.exit();
-    followCamera = (window._preSupermanFollowCam !== undefined) ? window._preSupermanFollowCam : true;
-    controls.enabled = !followCamera;
-    if (car) {
-        camYaw = car.rotation.y;
-        if (followCamera) {
-            camera.position.set(
-                car.position.x - Math.sin(camYaw) * 10,
-                car.position.y + 4.5,
-                car.position.z - Math.cos(camYaw) * 10
-            );
-            camera.lookAt(car.position.x, car.position.y + 1.5, car.position.z);
+    window.applyCarVariant = function applyCarVariant(variantId) {
+        const v = CAR_VARIANTS[variantId] || CAR_VARIANTS.volvo_silver;
+        window._activeCarVariant = variantId || 'volvo_silver';
+        window._carAccelScale = v.accelScale || 1.0;
+        if (!car || typeof car.traverse !== 'function') return;
+        car.traverse((child) => {
+            if (!child.isMesh || !child.material) return;
+            const mats = Array.isArray(child.material) ? child.material : [child.material];
+            mats.forEach((m) => {
+                if (!m || !m.color) return;
+                if (m.userData._origColorHex === undefined) {
+                    m.userData._origColorHex = m.color.getHex();
+                }
+                const orig = m.userData._origColorHex;
+                // Cam, lastik ve siyah trim parçalarını koru; gövde boyasını güncelle
+                const r = ((orig >> 16) & 255) / 255;
+                const g = ((orig >> 8) & 255) / 255;
+                const b = (orig & 255) / 255;
+                const isDarkOrGlass = m.transparent || m.opacity < 0.9 || (r < 0.14 && g < 0.14 && b < 0.14);
+                if (isDarkOrGlass) return;
+                if (v.tint === null) {
+                    m.color.setHex(orig);
+                } else {
+                    m.color.setHex(v.tint);
+                }
+            });
+        });
+    };
+
+    window.onCarVariantSelectChange = function onCarVariantSelectChange() {
+        const sel = document.getElementById('car-model-select');
+        const opt = sel && sel.selectedOptions ? sel.selectedOptions[0] : null;
+        const variant = opt ? (opt.getAttribute('data-variant') || 'volvo_silver') : 'volvo_silver';
+        window.applyCarVariant(variant);
+        if (typeof window.renderLobbyCarCards === 'function') window.renderLobbyCarCards();
+    };
+
+    window.enterSupermanMode = function (opts) {
+        if (!window.SupermanMode || typeof window.SupermanMode.enter !== 'function') return;
+        if (typeof closeGameMenu === 'function') closeGameMenu();
+        speed = 0;
+        targetSpeed = 0;
+        isReverseKeyHeld = false;
+        heldDriveKeys.clear();
+        freeCamKeys.clear();
+        window._preSupermanFollowCam = followCamera;
+        if (opts && opts.hideCar && car) {
+            car.visible = false;
         }
-    }
-    camera.fov = 60;
-    camera.updateProjectionMatrix();
-};
+        window.SupermanMode.enter({ scene, car, startGrounded: !!(opts && opts.startGrounded) });
+    };
+
+    window.exitSupermanMode = function () {
+        if (!window.SupermanMode || typeof window.SupermanMode.exit !== 'function') return;
+        window.SupermanMode.exit();
+        followCamera = (window._preSupermanFollowCam !== undefined) ? window._preSupermanFollowCam : true;
+        controls.enabled = !followCamera;
+        if (car) {
+            car.visible = true;
+            camYaw = car.rotation.y;
+            if (followCamera) {
+                camera.position.set(
+                    car.position.x - Math.sin(camYaw) * 10,
+                    car.position.y + 4.5,
+                    car.position.z - Math.cos(camYaw) * 10
+                );
+                camera.lookAt(car.position.x, car.position.y + 1.5, car.position.z);
+            }
+        }
+        camera.fov = 60;
+        camera.updateProjectionMatrix();
+    };
 
 function updateSupermanStreetHUD(sx, sz) {
     if (typeof roadGraph === 'undefined' || !roadGraph || !streetHudEl) return;
@@ -1913,7 +1988,8 @@ window.addEventListener('blur', () => {
     }
 
     function updateMobileVisibility(enabled) {
-        mobileLayer.style.display = enabled ? 'block' : 'none';
+        mobileLayer.style.display = 'block';
+        document.body.classList.toggle('touch-controls-on', !!enabled);
         if (portraitHint) {
             const isPortrait = window.innerHeight > window.innerWidth;
             portraitHint.style.display = (enabled && isPortrait) ? 'block' : 'none';
@@ -2653,7 +2729,7 @@ if (shouldSkipLobby) {
         }
         const radEl = document.getElementById('region-radius');
         if (radEl) {
-            radEl.value = (savedRad && ['0.5', '1.0', '1.5', '2.0'].includes(savedRad)) ? savedRad : '1.0';
+            radEl.value = (savedRad && ['0.5', '1.0', '1.5', '2.0', '2.5', '3.0'].includes(savedRad)) ? savedRad : '1.0';
         }
     } catch (e) {}
     closeGameMenu();
@@ -4192,6 +4268,41 @@ function animate() {
     } else {
     const mustStopForPed = isFreeTrafficEnabled() ? checkZebraAndPedestrians() : false;
     const mustStopForCat = checkCrossingCats();
+
+    // Sağ sanal joystick: Araba modunda dönüş niyeti (sağ/sol/iptal) + fren
+    let joyBrakeActive = false;
+    if (window.simJoystick) {
+        const jx = typeof window.simJoystick.x === 'number' ? window.simJoystick.x : 0;
+        const jy = typeof window.simJoystick.y === 'number' ? window.simJoystick.y : 0;
+        const absX = Math.abs(jx);
+        const absY = Math.abs(jy);
+        const TH = 0.45;
+        let action = 'idle';
+        if (absX > TH && absX >= absY) {
+            action = jx > 0 ? 'right' : 'left';
+        } else if (absY > TH && absY > absX) {
+            // joystick.js: yukarı = +y, aşağı = -y
+            action = jy > 0 ? 'up' : 'down';
+        }
+        if (action === 'down') {
+            joyBrakeActive = true;
+            targetSpeed = 0;
+        }
+        if (action !== window._joyCarAction) {
+            if (action === 'right' || action === 'left') {
+                if (!(window.ExamArena && window.ExamArena.active)) {
+                    setTurnIntent(action, 'joystick');
+                }
+            } else if (action === 'up') {
+                if (!(window.ExamArena && window.ExamArena.active)) {
+                    setTurnIntent('straight', 'joystick');
+                }
+            }
+            if (action !== 'idle' || (absX < 0.25 && absY < 0.25)) {
+                window._joyCarAction = action;
+            }
+        }
+    }
     const busState = checkNearbyBuses();
 
     if (window.AutoAudit && window.AutoAudit.active) {
@@ -4222,6 +4333,13 @@ function animate() {
         } else {
             targetSpeed = 0;
             speed = Math.max(-3.2, speed - 5.5 * dt);
+        }
+    } else if (joyBrakeActive) {
+        targetSpeed = 0;
+        if (speed > 0.05) {
+            speed += (0 - speed) * Math.min(1, 14 * dt);
+        } else {
+            speed = 0;
         }
     } else if (speed < 0 && effSpeed <= 0) {
         speed = Math.min(0, speed + 8.0 * dt);
@@ -4324,7 +4442,6 @@ function animate() {
             if (targetSpeed > maxArenaMs) targetSpeed = maxArenaMs;
             if (speed > maxArenaMs) speed = Math.max(maxArenaMs, speed - 8.0 * dt);
         }
-        const joyX = (window.simJoystick && typeof window.simJoystick.x === 'number') ? window.simJoystick.x : 0;
         const steerL = (heldDriveKeys.has('a') || heldDriveKeys.has('arrowleft')) ? 1 : 0;
         const steerR = (heldDriveKeys.has('d') || heldDriveKeys.has('arrowright')) ? 1 : 0;
         window.ExamArena.update(dt, {
@@ -4332,9 +4449,9 @@ function animate() {
             turnSignal,
             leftSignal: turnSignal === 'left' || turnIntent === 'left',
             turnIntent,
-            steerInput: Math.max(-1, Math.min(1, (steerL - steerR) - joyX)),
-            rightLaneChoice: heldDriveKeys.has('d') || heldDriveKeys.has('arrowright') || joyX > 0.35,
-            leftLaneChoice: heldDriveKeys.has('a') || heldDriveKeys.has('arrowleft') || joyX < -0.35,
+            steerInput: steerL - steerR,
+            rightLaneChoice: heldDriveKeys.has('d') || heldDriveKeys.has('arrowright'),
+            leftLaneChoice: heldDriveKeys.has('a') || heldDriveKeys.has('arrowleft'),
             onCancelTurnSignal: () => { turnSignal = null; },
             onStopImmediate: () => { speed = 0; targetSpeed = 0; },
             reportViolation: typeof reportExamViolation === 'function' ? reportExamViolation : null,
@@ -4343,14 +4460,6 @@ function animate() {
     }
 
     if (!(window.ExamArena && window.ExamArena.active) && currentFromId && currentToId) {
-        const joyX = (window.simJoystick && typeof window.simJoystick.x === 'number') ? window.simJoystick.x : 0;
-        const nextJoyZone = joyX < -0.35 ? 'left' : (joyX > 0.35 ? 'right' : (Math.abs(joyX) <= 0.18 ? 'straight' : (window._joyTurnZone || 'straight')));
-        if (nextJoyZone !== (window._joyTurnZone || 'straight')) {
-            window._joyTurnZone = nextJoyZone;
-            if (nextJoyZone === 'left' || nextJoyZone === 'right') {
-                setTurnIntent(nextJoyZone, 'joystick');
-            }
-        }
         if (!activeTurnAnim) {
             edgeDist = Math.max(0, edgeDist + speed * dt);
         }

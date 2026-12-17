@@ -115,8 +115,15 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
     padding: 6px 16px; border-radius: 6px; font-size: 13px; font-weight: bold;
 }
 #bottom-right {
-    position: absolute; bottom: 20px; right: 20px;
-    display: flex; align-items: center; gap: 14px; pointer-events: none;
+    position: fixed;
+    bottom: max(22px, calc(env(safe-area-inset-bottom) + 14px));
+    right: calc(max(18px, env(safe-area-inset-right)) + 150px);
+    display: flex; align-items: center; gap: 10px; pointer-events: none;
+    z-index: 45;
+}
+body:not(.touch-controls-on) #mobile-controls .touch-cluster-left,
+body:not(.touch-controls-on) #mobile-controls .touch-cluster-top-right {
+    display: none;
 }
 #speed-sign-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 #zone-tag {
@@ -503,12 +510,12 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         border-color: rgba(248, 113, 113, 0.52) !important;
     }
 
-    /* Sol üst hız limiti + dijital hız kapsülü (Menü butonunun hemen sağında) */
+    /* Hız limiti + dijital hız kapsülü: Gaz/Fren pedallarının bir solunda */
     #bottom-right {
-        top: max(6px, env(safe-area-inset-top)) !important;
-        left: calc(max(8px, env(safe-area-inset-left)) + 42px) !important;
-        bottom: auto !important;
-        right: auto !important;
+        top: auto !important;
+        left: auto !important;
+        right: calc(max(18px, env(safe-area-inset-right)) + 142px) !important;
+        bottom: max(22px, calc(env(safe-area-inset-bottom) + 14px)) !important;
         transform: none !important;
         height: 38px;
         box-sizing: border-box;
@@ -629,11 +636,11 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         font-size: 11px;
     }
     #bottom-right {
-        left: 50% !important;
-        right: auto !important;
-        bottom: max(124px, calc(env(safe-area-inset-bottom) + 118px)) !important;
-        transform: translateX(-50%) scale(0.84) !important;
-        transform-origin: bottom center !important;
+        left: auto !important;
+        right: calc(max(10px, env(safe-area-inset-right)) + 132px) !important;
+        bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px)) !important;
+        transform: scale(0.84) !important;
+        transform-origin: bottom right !important;
         z-index: 45;
     }
 }
@@ -1302,7 +1309,8 @@ body.superman-active #mobile-controls,
 body.superman-active #bottom-right,
 body.superman-active #turn-hud,
 body.superman-active #priority-hud,
-body.superman-active #oneway-badge {
+body.superman-active #oneway-badge,
+body.superman-active #superman-hud-btn {
     display: none !important;
 }
 body.superman-active #top-hud {
@@ -1414,4 +1422,185 @@ body.superman-active #superman-mobile-controls {
 .superman-act-land.is-grounded {
     background: rgba(22, 163, 74, 0.72);
     border-color: rgba(74, 222, 128, 0.75);
+}
+
+/* =========================================================
+   SUPERMAN HUD ROZETİ (ALTINDA S AMBLEMİ)
+   ========================================================= */
+#superman-hud-btn {
+    position: fixed;
+    top: 90px;
+    left: 10px;
+    z-index: 48;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 5px 10px 4px;
+    border-radius: 9px;
+    background: linear-gradient(180deg, #1b2436 0%, #0f1624 100%);
+    border: 1.5px solid rgba(56, 189, 248, 0.42);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 12px rgba(0, 0, 0, 0.45);
+    color: #e2e8f0;
+    cursor: pointer;
+    transition: transform 0.1s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+#superman-hud-btn:hover {
+    border-color: #fbbf24;
+}
+#superman-hud-btn:active {
+    transform: translateY(1px) scale(0.97);
+}
+#superman-hud-btn.is-active {
+    border-color: #ef4444;
+    background: linear-gradient(180deg, #1e3a8a 0%, #7f1d1d 100%);
+    box-shadow: 0 0 14px rgba(239, 68, 68, 0.55);
+}
+.superman-badge-title {
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: #93c5fd;
+    line-height: 1;
+}
+#superman-hud-btn.is-active .superman-badge-title {
+    color: #fef08a;
+}
+.superman-s-emblem {
+    display: block;
+    filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.6));
+}
+
+@media (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
+    #superman-hud-btn {
+        top: max(84px, calc(env(safe-area-inset-top) + 80px));
+        left: max(8px, env(safe-area-inset-left));
+        padding: 4px 8px 3px;
+    }
+}
+@media (pointer: coarse) and (orientation: portrait) {
+    #superman-hud-btn {
+        top: max(88px, calc(env(safe-area-inset-top) + 84px));
+        left: max(10px, env(safe-area-inset-left));
+        padding: 4px 8px 3px;
+    }
+}
+
+/* =========================================================
+   ADIM ADIM AĞAÇ MENÜSÜ (#lobby-step-bar & .lobby-choice-grid)
+   ========================================================= */
+#lobby-step-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+#lobby-back-btn {
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: rgba(30, 41, 59, 0.9);
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+#lobby-back-btn:hover { background: rgba(51, 65, 85, 0.95); }
+#lobby-step-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #38bdf8;
+    letter-spacing: 0.3px;
+}
+.lobby-step-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #f8fafc;
+    margin-bottom: 8px;
+}
+.lobby-choice-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+}
+.lobby-choice-grid-sm {
+    grid-template-columns: 1fr 1fr;
+}
+.lobby-choice-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1.5px solid rgba(148, 163, 184, 0.28);
+    background: rgba(30, 41, 59, 0.85);
+    color: #f8fafc;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+}
+.lobby-choice-card:hover {
+    border-color: rgba(56, 189, 248, 0.65);
+    background: rgba(30, 41, 59, 0.98);
+}
+.lobby-choice-card:active {
+    transform: scale(0.985);
+}
+.lobby-choice-card.is-selected {
+    border-color: #22c55e;
+    background: rgba(22, 163, 74, 0.24);
+}
+.choice-ico {
+    font-size: 18px;
+    line-height: 1.1;
+}
+.choice-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #f8fafc;
+}
+.choice-desc {
+    font-size: 11px;
+    color: #cbd5e1;
+    line-height: 1.3;
+}
+.lobby-summary-pill {
+    margin: 8px 0 4px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: #bae6fd;
+    font-size: 11.5px;
+    font-weight: 600;
+    text-align: center;
+}
+.superman-prep-status {
+    margin-top: 6px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    background: rgba(15, 23, 42, 0.82);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    color: #cbd5e1;
+    font-size: 11.5px;
+    font-weight: 600;
+    text-align: center;
+}
+.superman-prep-status.is-ready {
+    border-color: rgba(34, 197, 94, 0.5);
+    color: #bbf7d0;
+}
+.superman-prep-status.is-error {
+    border-color: rgba(239, 68, 68, 0.55);
+    color: #fecaca;
+}
+#step2-superman-start-btn:disabled {
+    opacity: 0.52;
+    cursor: not-allowed;
+    filter: grayscale(0.45);
+    transform: none;
 }

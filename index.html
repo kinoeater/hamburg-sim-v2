@@ -417,97 +417,146 @@
         <span class="cassette-badge-lcd"><span class="cassette-badge-viewport"><span class="cassette-badge-marquee"><span class="cassette-badge-name">Oto Teyp</span></span></span></span>
     </button>
 
+    <button id="superman-hud-btn" type="button" class="superman-badge" aria-label="Superman Modu" title="Superman Modu (Başlat / Çık)">
+        <span class="superman-badge-title">Superman</span>
+        <svg class="superman-s-emblem" viewBox="0 0 32 24" width="26" height="20" aria-hidden="true">
+            <polygon points="6,2 26,2 30,8 16,22 2,8" fill="#b91c1c" stroke="#fbbf24" stroke-width="2"/>
+            <text x="16" y="15.5" text-anchor="middle" fill="#fbbf24" font-size="13" font-weight="900" font-family="system-ui, -apple-system, sans-serif">S</text>
+        </svg>
+    </button>
+
     <div id="game-menu-overlay">
         <div class="lobby-card">
             <div class="lobby-header">
-                <div class="lobby-title">🚗 Hamburg StVO 3D</div>
+                <div class="lobby-title">🚗 Hamburg Simülatörü</div>
                 <button type="button" id="lobby-close-btn" onclick="closeGameMenu(); this.blur();">✕ Sürüşe Dön</button>
             </div>
             <div id="info-text" style="display:none;">Harita ve StVO trafik levhaları yükleniyor...</div>
 
-            <div id="car-model-row" style="margin:0;">
-                <label for="car-model-select" style="font-size:12px; font-weight:700; color:#93c5fd;">🚘 1. Araç Seçimi:</label>
-                <select id="car-model-select" onchange="loadCarModel(this.value); this.blur();" style="flex:1; padding:6px 8px; border-radius:8px; background:#1e293b; color:#fff; border:1px solid rgba(148,163,184,0.3); font-size:13px;">
-                    <option value="./models/2019_volvo_s60.glb" data-rot-y="3.14159265" selected>2019 Volvo S60</option>
-                </select>
+            <div id="lobby-step-bar">
+                <button type="button" id="lobby-back-btn" style="display:none;" onclick="window.lobbyGoBack(); this.blur();">← Geri</button>
+                <span id="lobby-step-label">Adım 1/3 · Mod Seçimi</span>
             </div>
 
-            <div class="lobby-tabs">
-                <button type="button" id="tab-btn-scenario" class="lobby-tab-btn active">🎯 Sınav Senaryoları</button>
-                <button type="button" id="tab-btn-map" class="lobby-tab-btn map-highlight">🗺️ Harita Seç: TÜV Wandsbek</button>
+            <!-- ADIM 1: MOD SEÇİMİ (3 ANA DAL) -->
+            <div id="lobby-step-1" class="lobby-step-panel">
+                <div class="lobby-step-title">Sürüş Modunu Seçin</div>
+                <div class="lobby-choice-grid">
+                    <button type="button" class="lobby-choice-card" data-mode="practice_drive" onclick="window.selectLobbyMode('practice_drive'); this.blur();">
+                        <span class="choice-ico">🚗</span>
+                        <span class="choice-title">Pratik — Serbest Sürüş</span>
+                        <span class="choice-desc">Hamburg sokaklarında trafik kuralları ve serbest sürüş pratiği</span>
+                    </button>
+                    <button type="button" class="lobby-choice-card" data-mode="practice_superman" onclick="window.selectLobbyMode('practice_superman'); this.blur();">
+                        <span class="choice-ico">🦸</span>
+                        <span class="choice-title">Pratik — Superman ile Keşif</span>
+                        <span class="choice-desc">Arabasız doğrudan haritada belirip uçarak şehri keşfet</span>
+                    </button>
+                    <button type="button" class="lobby-choice-card" data-mode="exam" onclick="window.selectLobbyMode('exam'); this.blur();">
+                        <span class="choice-ico">🎯</span>
+                        <span class="choice-title">Sınav Senaryoları Modu</span>
+                        <span class="choice-desc">Führerschein StVO sınav senaryoları ve hata denetimi</span>
+                    </button>
+                </div>
             </div>
 
-            <div id="tab-panel-scenario">
-                <div id="scenario-box" style="display:flex; flex-direction:column; gap:6px;">
-                    <label for="scenario-select" style="font-size:12px; font-weight:700; color:#93c5fd;">🎯 Sürüş Modu / Sınav Senaryosu</label>
-                    <select id="scenario-select" onchange="startScenario(this.value); if (window.updateLobbyFlowUI) window.updateLobbyFlowUI(); this.blur();" style="width:100%; padding:8px; border-radius:8px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.25); font-size:13px;">
+            <!-- ADIM 2: ALT SEÇENEK -->
+            <div id="lobby-step-2" class="lobby-step-panel" style="display:none;">
+                <div id="step2-practice">
+                    <div id="step2-practice-title" class="lobby-step-title">Başlangıç Bölgesi &amp; Yarıçap Seçin</div>
+                    <div class="region-box">
+                        <div style="font-size:12px; font-weight:bold; margin-bottom:5px; color:#93c5fd;">📍 Hamburg Başlangıç Bölgesi</div>
+                        <select id="region-preset" style="display:none;" onchange="applyRegionPreset(this.value); this.blur();">
+                            <option value="53.589691,10.103539">📍 TÜV Wandsbek (Çıkış)</option>
+                            <option value="53.569763,10.058344">📍 Wandsbek - Edeka Autopark (Çıkış)</option>
+                            <option value="53.54426680281585,10.14835330432247">📍 Selgros Autopark / Billstedt (Çıkış)</option>
+                            <option value="53.573205,9.938789">📍 Altona TÜV Nord / Stellingen (Çıkış)</option>
+                            <option value="53.489086,10.202316">📍 Bergedorf TÜV (Çıkış)</option>
+                            <option value="53.57993839188008,10.057846759428672">📍 Dulsberg</option>
+                            <option value="53.53964711896709,10.103325819438158">📍 Billstedt Center</option>
+                            <option value="53.545507,10.038933">📍 Hamburg Mitte</option>
+                            <option value="custom_address">🔍 Özel Konum / Adres Gir...</option>
+                        </select>
+                        <div id="region-btn-grid">
+                            <button type="button" class="region-grid-btn active" data-coords="53.589691,10.103539">📍 TÜV Wandsbek</button>
+                            <button type="button" class="region-grid-btn" data-coords="53.569763,10.058344">📍 Wandsbek Edeka</button>
+                            <button type="button" class="region-grid-btn" data-coords="53.54426680281585,10.14835330432247">📍 Selgros</button>
+                            <button type="button" class="region-grid-btn" data-coords="53.573205,9.938789">📍 Altona</button>
+                            <button type="button" class="region-grid-btn" data-coords="53.489086,10.202316">📍 Bergedorf TÜV</button>
+                            <button type="button" class="region-grid-btn" data-coords="53.53964711896709,10.103325819438158">📍 Billstedt</button>
+                            <button type="button" class="region-grid-btn" data-coords="53.545507,10.038933">📍 Hamburg Mitte</button>
+                            <button type="button" class="region-grid-btn full-span" data-coords="custom_address">🔍 Özel Konum Gir</button>
+                        </div>
+                        <div id="addressInputRow" class="mode-row" style="display:none; margin-bottom:5px;">
+                            <input type="text" id="addressInput" placeholder="Adres gir (örn. Mönckebergstraße 7, 20095)" style="flex:1; padding:6px 8px; border-radius:6px; border:1px solid rgba(255,255,255,0.22); background:#1e293b; color:#fff; font-size:12px; min-width:0;">
+                        </div>
+                        <div id="addressSuggestions" style="display:none; flex-direction:column; gap:2px; margin-bottom:6px; max-height:130px; overflow-y:auto; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.45); border-radius:6px; padding:4px;"></div>
+                        <div class="mode-row" style="margin-top:4px;">
+                            <span style="font-size:12px; color:#cbd5e1;">Yarıçap:</span>
+                            <select id="region-radius" style="width:92px; padding:5px 8px; border-radius:6px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.25); font-size:12px;" onchange="this.blur();">
+                                <option value="0.5">0.5 km</option>
+                                <option value="1.0" selected>1.0 km</option>
+                                <option value="1.5">1.5 km</option>
+                                <option value="2.0">2.0 km</option>
+                                <option value="2.5">2.5 km</option>
+                                <option value="3.0">3.0 km</option>
+                            </select>
+                        </div>
+                        <input id="coord-lat" type="text" value="53.589691" placeholder="Lat" style="display:none;">
+                        <input id="coord-lon" type="text" value="10.103539" placeholder="Lon" style="display:none;">
+                    </div>
+                    <div id="region-error-msg" style="display:none; margin-top:6px; padding:7px 10px; border-radius:8px; background:rgba(220,38,38,0.22); border:1px solid #ef4444; color:#fecaca; font-size:12px; font-weight:700;"></div>
+                    <div id="step2-superman-status" class="superman-prep-status" style="display:none;"></div>
+                    <button type="button" id="step2-drive-next-btn" class="lobby-cta-btn" onclick="window.setLobbyStep(3); this.blur();">Devam: Araç Seçimi →</button>
+                    <button type="button" id="step2-superman-start-btn" class="lobby-cta-btn superman-menu-btn" style="display:none;" onclick="window.launchSupermanDiscovery(); this.blur();">🦸 Süpermen ile Başla</button>
+                </div>
+
+                <div id="step2-exam" style="display:none;">
+                    <div class="lobby-step-title">Sınav Senaryosunu Seçin</div>
+                    <select id="scenario-select" style="display:none;" onchange="startScenario(this.value); if (window.updateLobbyFlowUI) window.updateLobbyFlowUI(); this.blur();">
                         <option value="free_drive" selected>🚗 Serbest Sürüş (Trafiksiz — Levha & Kural)</option>
                         <option value="left_turn_oststeinbeker">⬅️ Kavşakta Sola Dönüş</option>
                     </select>
+                    <div class="lobby-choice-grid">
+                        <button type="button" class="lobby-choice-card" data-scenario="left_turn_oststeinbeker" onclick="window.selectExamScenario('left_turn_oststeinbeker'); this.blur();">
+                            <span class="choice-ico">⬅️</span>
+                            <span class="choice-title">Kavşakta Sola Dönüş (StVO § 9)</span>
+                            <span class="choice-desc">Karşı trafik, sinyal, omuz bakışı ve güvenli sola dönüş</span>
+                        </button>
+                    </div>
                 </div>
-                <button id="loadScenarioBtn" class="lobby-cta-btn" onclick="loadSelectedScenario(); this.blur();">▶ Başlat (TÜV Wandsbek)</button>
             </div>
 
-            <div id="tab-panel-map" style="display:none;">
-                <div class="region-box">
-                    <div style="font-size:12px; font-weight:bold; margin-bottom:5px; color:#93c5fd;">📍 Hamburg Haritası &amp; Başlangıç Noktası</div>
-                    <select id="region-preset" style="display:none;" onchange="applyRegionPreset(this.value); this.blur();">
-                        <option value="53.589691,10.103539">📍 TÜV Wandsbek (Çıkış)</option>
-                        <option value="53.569763,10.058344">📍 Wandsbek - Edeka Autopark (Çıkış)</option>
-                        <option value="53.54426680281585,10.14835330432247">📍 Selgros Autopark / Billstedt (Çıkış)</option>
-                        <option value="53.573205,9.938789">📍 Altona TÜV Nord / Stellingen (Çıkış)</option>
-                        <option value="53.489086,10.202316">📍 Bergedorf TÜV (Çıkış)</option>
-                        <option value="53.57993839188008,10.057846759428672">📍 Dulsberg</option>
-                        <option value="53.53964711896709,10.103325819438158">📍 Billstedt Center</option>
-                        <option value="53.545507,10.038933">📍 Hamburg Mitte</option>
-                        <option value="custom_address">🔍 Özel Konum / Adres Gir...</option>
-                    </select>
-                    <div id="region-btn-grid">
-                        <button type="button" class="region-grid-btn active" data-coords="53.589691,10.103539">📍 TÜV Wandsbek</button>
-                        <button type="button" class="region-grid-btn" data-coords="53.569763,10.058344">📍 Wandsbek Edeka</button>
-                        <button type="button" class="region-grid-btn" data-coords="53.54426680281585,10.14835330432247">📍 Selgros</button>
-                        <button type="button" class="region-grid-btn" data-coords="53.573205,9.938789">📍 Altona</button>
-                        <button type="button" class="region-grid-btn" data-coords="53.489086,10.202316">📍 Bergedorf TÜV</button>
-                        <button type="button" class="region-grid-btn" data-coords="53.53964711896709,10.103325819438158">📍 Billstedt</button>
-                        <button type="button" class="region-grid-btn" data-coords="53.545507,10.038933">📍 Hamburg Mitte</button>
-                        <button type="button" class="region-grid-btn full-span" data-coords="custom_address">🔍 Özel Konum Gir</button>
-                    </div>
-                    <div id="addressInputRow" class="mode-row" style="display:none; margin-bottom:5px;">
-                        <input type="text" id="addressInput" placeholder="Adres gir (örn. Mönckebergstraße 7, 20095)" style="flex:1; padding:6px 8px; border-radius:6px; border:1px solid rgba(255,255,255,0.22); background:#1e293b; color:#fff; font-size:12px; min-width:0;">
-                    </div>
-                    <div id="addressSuggestions" style="display:none; flex-direction:column; gap:2px; margin-bottom:6px; max-height:130px; overflow-y:auto; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.45); border-radius:6px; padding:4px;"></div>
-                    <div class="mode-row" style="margin-top:4px;">
-                        <span style="font-size:12px; color:#cbd5e1;">Yarıçap:</span>
-                        <select id="region-radius" style="width:92px; padding:5px 8px; border-radius:6px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.25); font-size:12px;" onchange="this.blur();">
-                            <option value="0.5">0.5 km</option>
-                            <option value="1.0" selected>1.0 km</option>
-                            <option value="1.5">1.5 km</option>
-                            <option value="2.0">2.0 km</option>
+            <!-- ADIM 3: ARAÇ SEÇİMİ & BAŞLAT -->
+            <div id="lobby-step-3" class="lobby-step-panel" style="display:none;">
+                <div class="lobby-step-title">Aracınızı Seçin</div>
+                <select id="car-model-select" style="display:none;" onchange="loadCarModel(this.value); if (window.onCarVariantSelectChange) window.onCarVariantSelectChange(); this.blur();">
+                    <option value="./models/2019_volvo_s60.glb" data-rot-y="3.14159265" data-variant="volvo_silver" data-desc="Dengeli standart şehir içi sürüş" selected>2019 Volvo S60 (Gümüş)</option>
+                    <option value="./models/2019_volvo_s60.glb" data-rot-y="3.14159265" data-variant="volvo_sport" data-desc="Kırmızı gövde · seri ivmelenme">Volvo S60 Sport (Kırmızı)</option>
+                    <option value="./models/2019_volvo_s60.glb" data-rot-y="3.14159265" data-variant="volvo_night" data-desc="Lacivert gövde · konforlu tepki">Volvo S60 Executive (Lacivert)</option>
+                </select>
+                <div id="lobby-car-cards" class="lobby-choice-grid"></div>
+                <div id="lobby-summary-pill" class="lobby-summary-pill"></div>
+                <button type="button" id="lobby-final-start-btn" class="lobby-cta-btn" onclick="window.launchFromLobbyTree(); this.blur();">▶ Yola Çık / Başlat</button>
+
+                <details class="menu-section" style="margin-top:8px;">
+                    <summary>🧭 İsteğe Bağlı Varış Rotası</summary>
+                    <div id="nav-box" style="margin-top:6px;">
+                        <select id="nav-dest-select" onchange="onNavDestSelectChange(this.value); this.blur();" style="width:100%; padding:5px; border-radius:5px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.2); font-size:12px; margin-bottom:5px;">
+                            <option value="">🏁 Varış Noktası Seç (2–3 km)...</option>
+                            <option value="custom_dest">🔍 Özel Varış Adresi Gir...</option>
                         </select>
+                        <div id="destAddressRow" style="display:none; margin-bottom:5px;">
+                            <input type="text" id="destAddressInput" placeholder="Varış adresi gir (2–3 km)" style="width:100%; box-sizing:border-box; padding:5px 8px; border-radius:6px; border:1px solid rgba(255,255,255,0.22); background:#1e293b; color:#fff; font-size:12px;">
+                        </div>
+                        <div id="destAddressSuggestions" style="display:none; flex-direction:column; gap:2px; margin-bottom:5px; max-height:110px; overflow-y:auto; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.45); border-radius:6px; padding:4px;"></div>
+                        <div style="display:flex; gap:5px; margin-bottom:6px;">
+                            <button type="button" onclick="startNavToSelectedStreet(); this.blur();" style="flex:1; padding:5px; border-radius:5px; background:#0284c7; color:#fff; border:none; font-size:12px; cursor:pointer;">Rotayı Başlat</button>
+                            <button type="button" onclick="clearNavigation(); this.blur();" style="padding:5px 8px; border-radius:5px; background:#475569; color:#fff; border:none; font-size:12px; cursor:pointer;">İptal</button>
+                        </div>
                     </div>
-                    <input id="coord-lat" type="text" value="53.589691" placeholder="Lat" style="display:none;">
-                    <input id="coord-lon" type="text" value="10.103539" placeholder="Lon" style="display:none;">
-                </div>
-                <div id="region-error-msg" style="display:none; margin-top:6px; padding:7px 10px; border-radius:8px; background:rgba(220,38,38,0.22); border:1px solid #ef4444; color:#fecaca; font-size:12px; font-weight:700;"></div>
-                <button id="btn-load-region" class="lobby-cta-btn" onclick="loadRegionFromServer(); this.blur();">🌍 Haritayı Yükle ve Başla</button>
-                <div id="nav-box" style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.15);">
-                    <div style="font-size:12px; font-weight:bold; margin-bottom:5px; color:#38bdf8;">🧭 Rota Öğrenme (İsteğe Bağlı Varış Noktası)</div>
-                    <select id="nav-dest-select" onchange="onNavDestSelectChange(this.value); this.blur();" style="width:100%; padding:5px; border-radius:5px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.2); font-size:12px; margin-bottom:5px;">
-                        <option value="">🏁 Varış Noktası Seç (2–3 km)...</option>
-                        <option value="custom_dest">🔍 Özel Varış Adresi Gir...</option>
-                    </select>
-                    <div id="destAddressRow" style="display:none; margin-bottom:5px;">
-                        <input type="text" id="destAddressInput" placeholder="Varış adresi gir (2–3 km)" style="width:100%; box-sizing:border-box; padding:5px 8px; border-radius:6px; border:1px solid rgba(255,255,255,0.22); background:#1e293b; color:#fff; font-size:12px;">
-                    </div>
-                    <div id="destAddressSuggestions" style="display:none; flex-direction:column; gap:2px; margin-bottom:5px; max-height:110px; overflow-y:auto; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.45); border-radius:6px; padding:4px;"></div>
-                    <div style="display:flex; gap:5px; margin-bottom:6px;">
-                        <button type="button" onclick="startNavToSelectedStreet(); this.blur();" style="flex:1; padding:5px; border-radius:5px; background:#0284c7; color:#fff; border:none; font-size:12px; cursor:pointer;">Rotayı Başlat</button>
-                        <button type="button" onclick="clearNavigation(); this.blur();" style="padding:5px 8px; border-radius:5px; background:#475569; color:#fff; border:none; font-size:12px; cursor:pointer;">İptal</button>
-                    </div>
-                </div>
+                </details>
             </div>
-
-            <button type="button" id="btn-superman-mode" class="superman-menu-btn" onclick="enterSupermanMode(); this.blur();">🦸 Superman Modu (Şehri Uçarak Keşfet)</button>
 
             <details class="menu-section">
                 <summary>⌨️ / 📱 Kontroller</summary>
@@ -600,10 +649,12 @@
     </div>
     <script>
         (function () {
-            const tabScen = document.getElementById('tab-btn-scenario');
-            const tabMap = document.getElementById('tab-btn-map');
-            const panelScen = document.getElementById('tab-panel-scenario');
-            const panelMap = document.getElementById('tab-panel-map');
+            const lobbyState = {
+                step: 1,
+                mode: 'practice_drive', // 'practice_drive' | 'practice_superman' | 'exam'
+                regionChanged: false,
+                supermanRegionSelected: false
+            };
 
             function getSelectedRegionLabel() {
                 const activeBtn = document.querySelector('#region-btn-grid .region-grid-btn.active');
@@ -611,43 +662,230 @@
                 return activeBtn.textContent.replace(/^[^\w\p{L}]+/u, '').trim() || 'TÜV Wandsbek';
             }
 
-            function showScenarioTab() {
-                if (tabScen) tabScen.classList.add('active');
-                if (tabMap) tabMap.classList.remove('active');
-                if (panelScen) panelScen.style.display = 'block';
-                if (panelMap) panelMap.style.display = 'none';
-            }
+            window.renderLobbyCarCards = function renderLobbyCarCards() {
+                const sel = document.getElementById('car-model-select');
+                const wrap = document.getElementById('lobby-car-cards');
+                if (!sel || !wrap) return;
+                wrap.innerHTML = '';
+                Array.from(sel.options).forEach((opt, idx) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    const isSel = idx === sel.selectedIndex;
+                    btn.className = 'lobby-choice-card' + (isSel ? ' is-selected' : '');
+                    const desc = opt.getAttribute('data-desc') || 'Seçili sürüş aracı';
+                    const ico = idx === 1 ? '🏎️' : (idx === 2 ? '🚙' : '🚘');
+                    btn.innerHTML = `<span class="choice-ico">${ico}</span><span class="choice-title"></span><span class="choice-desc"></span>`;
+                    btn.querySelector('.choice-title').textContent = opt.textContent;
+                    btn.querySelector('.choice-desc').textContent = desc;
+                    btn.addEventListener('click', () => {
+                        sel.selectedIndex = idx;
+                        const variant = opt.getAttribute('data-variant') || 'volvo_silver';
+                        if (typeof window.applyCarVariant === 'function') window.applyCarVariant(variant);
+                        window.renderLobbyCarCards();
+                        window.updateLobbyFlowUI();
+                        btn.blur();
+                    });
+                    wrap.appendChild(btn);
+                });
+            };
 
-            function showMapTab() {
-                if (tabMap) tabMap.classList.add('active');
-                if (tabScen) tabScen.classList.remove('active');
-                if (panelMap) panelMap.style.display = 'block';
-                if (panelScen) panelScen.style.display = 'none';
-            }
+            window.setLobbyStep = function setLobbyStep(step) {
+                lobbyState.step = Math.max(1, Math.min(3, step));
+                const s1 = document.getElementById('lobby-step-1');
+                const s2 = document.getElementById('lobby-step-2');
+                const s3 = document.getElementById('lobby-step-3');
+                const p2Prac = document.getElementById('step2-practice');
+                const p2Exam = document.getElementById('step2-exam');
+                const p2Title = document.getElementById('step2-practice-title');
+                const nextBtn = document.getElementById('step2-drive-next-btn');
+                const supBtn = document.getElementById('step2-superman-start-btn');
+                const backBtn = document.getElementById('lobby-back-btn');
+                const lbl = document.getElementById('lobby-step-label');
 
-            if (tabScen) tabScen.addEventListener('click', showScenarioTab);
-            if (tabMap) tabMap.addEventListener('click', showMapTab);
+                const isSup = lobbyState.mode === 'practice_superman';
+                const isExam = lobbyState.mode === 'exam';
+
+                if (s1) s1.style.display = lobbyState.step === 1 ? 'block' : 'none';
+                if (s2) s2.style.display = lobbyState.step === 2 ? 'block' : 'none';
+                if (s3) s3.style.display = lobbyState.step === 3 ? 'block' : 'none';
+                if (p2Prac) p2Prac.style.display = !isExam ? 'block' : 'none';
+                if (p2Exam) p2Exam.style.display = isExam ? 'block' : 'none';
+                if (p2Title) p2Title.textContent = isSup ? 'Superman Keşif Bölgesi & Yarıçap (2–3 km)' : 'Başlangıç Bölgesi & Yarıçap Seçin';
+                if (nextBtn) nextBtn.style.display = isSup ? 'none' : 'block';
+                if (supBtn) supBtn.style.display = isSup ? 'block' : 'none';
+                const supStatus = document.getElementById('step2-superman-status');
+                if (supStatus) supStatus.style.display = (isSup && lobbyState.step === 2) ? 'block' : 'none';
+                if (backBtn) backBtn.style.display = lobbyState.step > 1 ? 'inline-flex' : 'none';
+
+                if (lbl) {
+                    const totalSteps = isSup ? 2 : 3;
+                    const titles = {
+                        1: `Adım 1/${totalSteps} · Mod Seçimi`,
+                        2: isExam ? 'Adım 2/3 · Sınav Senaryosu' : (isSup ? 'Adım 2/2 · Superman Bölgesi' : 'Adım 2/3 · Bölge Seçimi'),
+                        3: 'Adım 3/3 · Araç & Başlat'
+                    };
+                    lbl.textContent = titles[lobbyState.step] || '';
+                }
+                if (lobbyState.step === 3) {
+                    window.renderLobbyCarCards();
+                    window.updateLobbyFlowUI();
+                }
+            };
+
+            window.lobbyGoBack = function lobbyGoBack() {
+                window.setLobbyStep(lobbyState.step - 1);
+            };
+
+            window.setSupermanPrepState = function setSupermanPrepState(stateKind, msg) {
+                const supBtn = document.getElementById('step2-superman-start-btn');
+                const supStatus = document.getElementById('step2-superman-status');
+                if (supStatus) {
+                    supStatus.textContent = msg || '';
+                    supStatus.className = 'superman-prep-status' + (stateKind === 'error' ? ' is-error' : (stateKind === 'ready' ? ' is-ready' : ''));
+                }
+                if (!supBtn) return;
+                if (stateKind === 'loading') {
+                    supBtn.disabled = true;
+                    supBtn.textContent = '⏳ Bölge Yükleniyor...';
+                } else if (stateKind === 'pick_region') {
+                    supBtn.disabled = true;
+                    supBtn.textContent = '📍 Önce Bölge Seçin';
+                } else if (stateKind === 'waiting_addr') {
+                    supBtn.disabled = true;
+                    supBtn.textContent = '🔍 Önce adres girin...';
+                } else if (stateKind === 'error') {
+                    supBtn.disabled = false;
+                    supBtn.textContent = '🔄 Bölgeyi Tekrar Yükle';
+                } else {
+                    supBtn.disabled = false;
+                    supBtn.textContent = '🦸 Süpermen ile Başla';
+                }
+            };
+
+            window.prepareSupermanRegionIfNeeded = function prepareSupermanRegionIfNeeded(forceReload = false) {
+                if (lobbyState.mode !== 'practice_superman') return;
+                if (!lobbyState.supermanRegionSelected) {
+                    window.setSupermanPrepState('pick_region', 'Lütfen keşfetmek istediğiniz bölgeyi ve yarıçapı seçin.');
+                    return;
+                }
+                const presetVal = document.getElementById('region-preset')?.value || '';
+                const latVal = document.getElementById('coord-lat')?.value?.trim() || '';
+                const lonVal = document.getElementById('coord-lon')?.value?.trim() || '';
+                const radVal = document.getElementById('region-radius')?.value || '2.0';
+                const errBanner = document.getElementById('region-error-msg');
+                if (errBanner) errBanner.style.display = 'none';
+
+                if (presetVal === 'custom_address') {
+                    const addr = document.getElementById('addressInput')?.value?.trim() || '';
+                    if (!addr) {
+                        window.setSupermanPrepState('waiting_addr', 'Özel adres girip önerilerden seçin.');
+                        return;
+                    }
+                    const key = `custom:${addr}:${radVal}`;
+                    if (!forceReload && window._loadedRegionKey === key) {
+                        window.setSupermanPrepState('ready', `✅ Bölge hazır: ${addr} (${radVal} km)`);
+                        return;
+                    }
+                    window.setSupermanPrepState('loading', `⏳ Adres yükleniyor: ${addr}...`);
+                    if (typeof window.loadRegionFromServer === 'function') {
+                        window.loadRegionFromServer({ keepMenuOpen: true, targetRegionKey: key });
+                    }
+                    return;
+                }
+
+                const key = `${latVal},${lonVal},${radVal}`;
+                if (!forceReload && window._loadedRegionKey === key && typeof roadGraph !== 'undefined' && roadGraph && roadGraph.size > 0) {
+                    window.setSupermanPrepState('ready', `✅ Bölge hazır: ${getSelectedRegionLabel()} (${radVal} km)`);
+                    return;
+                }
+                window.setSupermanPrepState('loading', `⏳ ${getSelectedRegionLabel()} (${radVal} km) yükleniyor...`);
+                if (typeof window.loadRegionFromServer === 'function') {
+                    window.loadRegionFromServer({ keepMenuOpen: true, targetRegionKey: key });
+                }
+            };
+
+            window.selectLobbyMode = function selectLobbyMode(mode) {
+                lobbyState.mode = mode;
+                const scenSel = document.getElementById('scenario-select');
+                const radSel = document.getElementById('region-radius');
+                if (mode === 'practice_drive' && scenSel) {
+                    scenSel.value = 'free_drive';
+                    if (typeof window.startScenario === 'function') window.startScenario('free_drive');
+                    const gridEl = document.getElementById('region-btn-grid');
+                    if (gridEl && !gridEl.querySelector('.region-grid-btn.active')) {
+                        const firstBtn = gridEl.querySelector('.region-grid-btn');
+                        if (firstBtn) firstBtn.classList.add('active');
+                    }
+                }
+                if (mode === 'practice_superman') {
+                    lobbyState.supermanRegionSelected = false;
+                    document.querySelectorAll('#region-btn-grid .region-grid-btn').forEach(b => b.classList.remove('active'));
+                    if (radSel && parseFloat(radSel.value) < 2.0) {
+                        radSel.value = '2.0';
+                    }
+                    window.setLobbyStep(2);
+                    window.setSupermanPrepState('pick_region', 'Lütfen keşfetmek istediğiniz bölgeyi ve yarıçapı seçin.');
+                    return;
+                }
+                window.setLobbyStep(2);
+            };
+
+            window.selectExamScenario = function selectExamScenario(scenId) {
+                const scenSel = document.getElementById('scenario-select');
+                if (scenSel) scenSel.value = scenId;
+                document.querySelectorAll('#step2-exam .lobby-choice-card[data-scenario]').forEach(b => {
+                    b.classList.toggle('is-selected', b.getAttribute('data-scenario') === scenId);
+                });
+                if (typeof window.startScenario === 'function') window.startScenario(scenId);
+                window.setLobbyStep(3);
+            };
 
             window.updateLobbyFlowUI = function updateLobbyFlowUI() {
-                const scenSel = document.getElementById('scenario-select');
-                const scenBtn = document.getElementById('loadScenarioBtn');
-                const val = scenSel ? scenSel.value : 'free_drive';
-                const isFreeDrive = val === 'free_drive';
+                const pill = document.getElementById('lobby-summary-pill');
+                const startBtn = document.getElementById('lobby-final-start-btn');
+                const carSel = document.getElementById('car-model-select');
+                const carLabel = (carSel && carSel.selectedOptions[0]) ? carSel.selectedOptions[0].textContent : '2019 Volvo S60';
                 const regionLabel = getSelectedRegionLabel();
 
-                if (tabMap) {
-                    tabMap.style.display = isFreeDrive ? 'block' : 'none';
-                    tabMap.textContent = `🗺️ Harita Seç: ${regionLabel}`;
+                if (pill) {
+                    if (lobbyState.mode === 'exam') {
+                        pill.textContent = `Sınav: Kavşakta Sola Dönüş · Araç: ${carLabel}`;
+                    } else {
+                        pill.textContent = `Pratik: Serbest Sürüş · Bölge: ${regionLabel} · Araç: ${carLabel}`;
+                    }
                 }
-                if (tabScen) {
-                    tabScen.style.gridColumn = isFreeDrive ? '' : '1 / -1';
+                if (startBtn) {
+                    startBtn.textContent = lobbyState.mode === 'exam' ? '▶ Sınavı Başlat' : `▶ Yola Çık (${regionLabel})`;
                 }
-                if (!isFreeDrive) {
-                    showScenarioTab();
+            };
+
+            window.launchSupermanDiscovery = function launchSupermanDiscovery() {
+                const supBtn = document.getElementById('step2-superman-start-btn');
+                if (supBtn && supBtn.textContent.includes('Tekrar')) {
+                    window.prepareSupermanRegionIfNeeded(true);
+                    return;
                 }
-                if (scenBtn) {
-                    scenBtn.style.display = 'block';
-                    scenBtn.textContent = isFreeDrive ? `▶ Başlat (${regionLabel})` : '▶ Başlat';
+                if (supBtn && supBtn.disabled) return;
+                if (typeof window.closeGameMenu === 'function') window.closeGameMenu();
+                if (window.simJoystick && typeof window.simJoystick.reset === 'function') {
+                    window.simJoystick.reset();
+                }
+                if (typeof window.enterSupermanMode === 'function') {
+                    window.enterSupermanMode({ startGrounded: true });
+                }
+            };
+
+            window.launchFromLobbyTree = function launchFromLobbyTree() {
+                if (lobbyState.mode === 'exam') {
+                    if (typeof window.loadSelectedScenario === 'function') window.loadSelectedScenario();
+                    return;
+                }
+                const isCustom = document.getElementById('region-preset')?.value === 'custom_address';
+                if ((isCustom || lobbyState.regionChanged) && typeof window.loadRegionFromServer === 'function') {
+                    lobbyState.regionChanged = false;
+                    window.loadRegionFromServer();
+                } else if (typeof window.loadSelectedScenario === 'function') {
+                    window.loadSelectedScenario();
                 }
             };
 
@@ -661,6 +899,8 @@
                 grid.addEventListener('click', (e) => {
                     const btn = e.target.closest('.region-grid-btn');
                     if (!btn) return;
+                    lobbyState.regionChanged = true;
+                    lobbyState.supermanRegionSelected = true;
                     const coords = btn.getAttribute('data-coords') || '';
                     grid.querySelectorAll('.region-grid-btn').forEach(b => b.classList.remove('active'));
                     btn.classList.add('active');
@@ -679,10 +919,21 @@
                         presetSel.dispatchEvent(new Event('change'));
                     }
                     window.updateLobbyFlowUI();
+                    if (lobbyState.mode === 'practice_superman') {
+                        window.prepareSupermanRegionIfNeeded(true);
+                    }
                     btn.blur();
                 });
             }
-            window.updateLobbyFlowUI();
+            const radSelEl = document.getElementById('region-radius');
+            if (radSelEl) {
+                radSelEl.addEventListener('change', () => {
+                    if (lobbyState.mode === 'practice_superman' && lobbyState.supermanRegionSelected) {
+                        window.prepareSupermanRegionIfNeeded(true);
+                    }
+                });
+            }
+            window.setLobbyStep(1);
         })();
     </script>
 
@@ -813,6 +1064,8 @@
         <div class="superman-hud-pill"><span>İRTİFA</span><strong id="superman-alt">0 m</strong></div>
         <div class="superman-hud-pill"><span>HIZ</span><strong id="superman-spd">0 km/h</strong></div>
         <button type="button" id="superman-lock-btn" class="superman-hud-btn">🔓 İrtifa Kilidi</button>
+        <button type="button" id="superman-theme-btn" class="superman-hud-btn is-active">🎵 Tema: Açık</button>
+        <button type="button" id="superman-theme-style-btn" class="superman-hud-btn">🎺 Kahraman</button>
         <button type="button" id="superman-exit-btn" class="superman-hud-btn superman-exit-btn">🚗 Arabaya Dön</button>
     </div>
 
