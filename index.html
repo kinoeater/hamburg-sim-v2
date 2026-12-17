@@ -418,10 +418,6 @@
                 <label for="car-model-select" style="font-size:12px; font-weight:700; color:#93c5fd;">🚘 1. Araç Seçimi:</label>
                 <select id="car-model-select" onchange="loadCarModel(this.value); this.blur();" style="flex:1; padding:6px 8px; border-radius:8px; background:#1e293b; color:#fff; border:1px solid rgba(148,163,184,0.3); font-size:13px;">
                     <option value="./models/2019_volvo_s60.glb" data-rot-y="3.14159265" selected>2019 Volvo S60</option>
-                    <option value="./models/porsche_911_carrera_4s.glb">Porsche 911 Carrera 4s</option>
-                    <option value="./models/renault_9_broadway.glb">Renault 9 Broadway</option>
-                    <option value="./models/ford_mustang_1965.glb">Ford Mustang 1965</option>
-                    <option value="./models/2026_mercedes-benz_cla_sedan_ev.glb">2026 Mercedes-Benz CLA Sedan EV</option>
                 </select>
             </div>
 
@@ -650,7 +646,7 @@
                 }
                 if (scenBtn) {
                     scenBtn.style.display = 'block';
-                    scenBtn.textContent = isFreeDrive ? `▶ Başlat (${regionLabel})` : '▶ Senaryoyu Başlat';
+                    scenBtn.textContent = isFreeDrive ? `▶ Başlat (${regionLabel})` : '▶ Başlat';
                 }
             };
 

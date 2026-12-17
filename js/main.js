@@ -447,7 +447,11 @@ window.loadSelectedScenario = async function loadSelectedScenario() {
             showWarning('⚠️ Senaryo yüklenirken sunucuya bağlanılamadı.');
         } finally {
             isRegionLoading = false;
-            if (loadBtn) { loadBtn.disabled = false; loadBtn.innerText = '🚀 Senaryoyu Yükle'; }
+            if (loadBtn) {
+                loadBtn.disabled = false;
+                if (typeof window.updateLobbyFlowUI === 'function') window.updateLobbyFlowUI();
+                else loadBtn.innerText = '▶ Başlat';
+            }
         }
     }
 };

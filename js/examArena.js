@@ -708,10 +708,26 @@ window.ExamArena = (function () {
         return { x: nx, z: nz };
     }
 
+    const MODEL_ROT_Y = {
+        './models/traffic/T1.glb': 0,
+        './models/traffic/T3.glb': 0,
+        './models/traffic/T4.glb': Math.PI,
+        './models/traffic/T6.glb': 0,
+        './models/traffic/japanese_bus_toei_bus_tokyo.glb': 0
+    };
+
     function spawnArenaNpcsAndPeds(grp) {
-        const makeVeh = typeof window.createExamVehicleMesh === 'function'
+        const rawMakeVeh = typeof window.createExamVehicleMesh === 'function'
             ? window.createExamVehicleMesh
             : () => (typeof window.createScenarioNpcMesh === 'function' ? window.createScenarioNpcMesh(0) : new THREE.Group());
+        const makeVeh = (modelPath, targetLen) => {
+            const grpVeh = rawMakeVeh(modelPath, targetLen);
+            const rotOffset = MODEL_ROT_Y[modelPath] || 0;
+            if (rotOffset !== 0 && grpVeh && grpVeh.children && grpVeh.children[0]) {
+                grpVeh.children[0].rotation.y = rotOffset;
+            }
+            return grpVeh;
+        };
 
         state.npcs = [];
         state.pedestrians = [];
@@ -738,7 +754,7 @@ window.ExamArena = (function () {
         }
 
         if (state.mode === 'rvl') {
-            const rvlCar = makeVeh('./models/traffic/2025_volkswagen_golf_r.glb');
+            const rvlCar = makeVeh('./models/traffic/T1.glb');
             rvlCar.position.set(28.0, ASPHALT_Y + 0.05, -4.75);
             rvlCar.rotation.y = -Math.PI / 2;
             grp.add(rvlCar);
@@ -747,11 +763,11 @@ window.ExamArena = (function () {
         }
 
         const northSpecs = [
-            { path: './models/2026_mercedes-benz_cla_sedan_ev.glb', x: -4.75, z: -28, type: 'straight', speed: 8.8 },
-            { path: './models/traffic/2025_volkswagen_golf_r.glb', x: -8.25, z: -46, type: 'right', speed: 7.4 },
+            { path: './models/traffic/T3.glb', x: -4.75, z: -28, type: 'straight', speed: 8.8 },
+            { path: './models/traffic/T4.glb', x: -8.25, z: -46, type: 'right', speed: 7.4 },
             { path: './models/traffic/japanese_bus_toei_bus_tokyo.glb', x: -4.75, z: -66, type: 'straight', speed: 7.2 },
-            { path: './models/porsche_911_carrera_4s.glb', x: -1.25, z: -84, type: 'left_east', speed: 7.0 },
-            { path: './models/traffic/mercedes_benz_190.glb', x: -4.75, z: -102, type: 'straight', speed: 8.6 }
+            { path: './models/traffic/T6.glb', x: -1.25, z: -84, type: 'left_east', speed: 7.0 },
+            { path: './models/traffic/T1.glb', x: -4.75, z: -102, type: 'straight', speed: 8.6 }
         ];
         northSpecs.forEach((sp) => {
             const m = makeVeh(sp.path);
@@ -771,8 +787,8 @@ window.ExamArena = (function () {
         });
 
         [
-            { path: './models/renault_9_broadway.glb', x: 4.75, z: 26, speed: 8.5 },
-            { path: './models/traffic/2015_mercedes-benz_cla_45_amg_racing_series.glb', x: 8.25, z: 42, speed: 9.0 }
+            { path: './models/traffic/T4.glb', x: 4.75, z: 26, speed: 8.5 },
+            { path: './models/traffic/T6.glb', x: 8.25, z: 42, speed: 9.0 }
         ].forEach((sp) => {
             const m = makeVeh(sp.path);
             m.position.set(sp.x, ASPHALT_Y + 0.05, sp.z);
@@ -800,13 +816,13 @@ window.ExamArena = (function () {
         });
 
         [
-            { path: './models/traffic/T2.glb', x: -21, z: 4.75 },
+            { path: './models/traffic/T6.glb', x: -21, z: 4.75 },
             { path: './models/traffic/T4.glb', x: -30, z: 8.25 },
-            { path: './models/traffic/T5.glb', x: -39, z: 4.75 }
+            { path: './models/traffic/T1.glb', x: -39, z: 4.75 }
         ].forEach((sp) => {
             const m = makeVeh(sp.path);
             m.position.set(sp.x, ASPHALT_Y + 0.05, sp.z);
-            m.rotation.y = -Math.PI / 2;
+            m.rotation.y = Math.PI / 2;
             grp.add(m);
             state.npcs.push({ mesh: m, arm: 'west', type: 'parked_red', speed: 0, cleared: true });
         });
