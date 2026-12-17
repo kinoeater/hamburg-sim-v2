@@ -399,7 +399,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
     /* Üst orta HUD: sokak, öncelik, yönlendirme ve bildirimler çakışmasın */
     #top-hud {
         top: max(4px, env(safe-area-inset-top));
-        max-width: min(56vw, 460px);
+        max-width: min(48vw, 400px);
         flex-direction: row;
         flex-wrap: wrap;
         justify-content: center;
@@ -475,67 +475,73 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         font-size: 11px !important;
     }
 
-    /* Alt sürüş kontrolleri: kompakt ve yarı saydam */
+    /* Alt sürüş kontrolleri: başparmak ergonomisi ve yarı saydam görünüm */
     #mobile-controls .touch-cluster-left {
-        left: max(10px, env(safe-area-inset-left));
-        bottom: max(12px, env(safe-area-inset-bottom));
-        gap: 5px;
+        left: max(18px, calc(env(safe-area-inset-left) + 12px));
+        bottom: max(22px, calc(env(safe-area-inset-bottom) + 14px));
+        gap: 7px;
     }
     #mobile-controls .touch-cluster-right {
-        right: max(10px, env(safe-area-inset-right));
-        bottom: max(12px, env(safe-area-inset-bottom));
-        gap: 5px;
+        right: max(18px, calc(env(safe-area-inset-right) + 12px));
+        bottom: max(22px, calc(env(safe-area-inset-bottom) + 14px));
+        gap: 7px;
     }
     #mobile-controls .touch-row {
-        gap: 5px;
+        gap: 7px;
+        align-items: flex-end;
     }
     #mobile-controls .touch-btn {
         background: rgba(15, 23, 42, 0.46);
         border-color: rgba(255, 255, 255, 0.24);
     }
     #mobile-controls .touch-btn-sm {
-        min-width: 34px;
-        height: 30px;
-        padding: 0 7px;
+        min-width: 38px;
+        height: 36px;
+        padding: 0 9px;
         font-size: 12px;
-        border-radius: 8px;
+        border-radius: 9px;
     }
     #mobile-controls .touch-btn-steer {
         width: 54px;
-        height: 46px;
+        height: 50px;
         font-size: 19px;
     }
     #mobile-controls .touch-btn-pedal {
-        width: 60px;
-        height: 52px;
         font-size: 12px;
     }
     #mobile-controls .touch-btn-gas {
+        width: 54px;
+        height: 68px;
         background: rgba(22, 163, 74, 0.46) !important;
         border-color: rgba(74, 222, 128, 0.52) !important;
     }
     #mobile-controls .touch-btn-brake {
+        width: 58px;
+        height: 52px;
         background: rgba(220, 38, 38, 0.46) !important;
         border-color: rgba(248, 113, 113, 0.52) !important;
     }
 
-    /* Alt orta hız limiti + dijital hız kapsülü */
+    /* Sol üst hız limiti + dijital hız kapsülü (Menü butonunun hemen sağında) */
     #bottom-right {
-        left: 50% !important;
+        top: max(6px, env(safe-area-inset-top)) !important;
+        left: calc(max(8px, env(safe-area-inset-left)) + 42px) !important;
+        bottom: auto !important;
         right: auto !important;
-        bottom: max(12px, env(safe-area-inset-bottom)) !important;
-        transform: translateX(-50%) !important;
-        background: rgba(15, 23, 42, 0.5);
+        transform: none !important;
+        height: 34px;
+        box-sizing: border-box;
+        background: rgba(15, 23, 42, 0.52);
         backdrop-filter: blur(4px);
         border: 1px solid rgba(255, 255, 255, 0.22);
         border-radius: 999px;
-        padding: 4px 12px 4px 6px;
-        gap: 8px;
+        padding: 2px 10px 2px 4px;
+        gap: 6px;
         z-index: 45;
     }
     #speed-sign-wrap {
         flex-direction: row;
-        gap: 4px;
+        gap: 3px;
     }
     #zone-tag {
         font-size: 8px;
@@ -543,29 +549,29 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         border-width: 1px;
     }
     #speed-sign {
-        width: 34px;
-        height: 34px;
-        border-width: 3.5px;
-        font-size: 13px;
+        width: 26px;
+        height: 26px;
+        border-width: 3px;
+        font-size: 11px;
         box-shadow: none;
     }
     #speed-sign.richt-sign {
         border-width: 2px;
-        font-size: 12px;
+        font-size: 10px;
     }
     #hud {
         background: transparent;
         padding: 0;
         min-width: 0;
-        font-size: 16px;
+        font-size: 14px;
         text-align: left;
         display: flex;
         align-items: baseline;
-        gap: 3px;
+        gap: 2px;
     }
     #hud span {
         display: inline;
-        font-size: 10px;
+        font-size: 9px;
     }
     #exam-dest-hud {
         bottom: max(60px, calc(env(safe-area-inset-bottom) + 52px)) !important;
@@ -643,10 +649,4 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         transform-origin: bottom center !important;
         z-index: 45;
     }
-}
-
-#mobile-controls .touch-btn.signal-active {
-    background: rgba(245, 158, 11, 0.45) !important;
-    border-color: #fbbf24 !important;
-    color: #fef08a !important;
 }
