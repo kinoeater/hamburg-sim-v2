@@ -850,6 +850,9 @@
             buildHeroAndEffects(scene);
             playTakeoffTensionSFX();
             flightTheme.playTakeoffMotif();
+            if (window.SfxEngine && typeof window.SfxEngine.playSupermanTakeoff === 'function') {
+                window.SfxEngine.playSupermanTakeoff();
+            }
             setStage('kalkis-comelme');
         }
 
@@ -864,6 +867,9 @@
         state.takeoffPhase1 = 0.65;
         state.takeoffPhase2 = 1.35;
         state.speed = 0;
+        if (window.SfxEngine && typeof window.SfxEngine.playSupermanTakeoff === 'function') {
+            window.SfxEngine.playSupermanTakeoff();
+        }
         state.velY = 0;
         state.bankAngle = 0;
         state.flightPitch = 0;
@@ -1109,6 +1115,9 @@
                 armLPivot.rotation.x = 0;
                 state.phase = 'grounded';
                 setStage('yerde');
+                if (window.SfxEngine && typeof window.SfxEngine.playSupermanLand === 'function') {
+                    window.SfxEngine.playSupermanLand();
+                }
                 syncHUD();
             }
         } else if (state.phase === 'grounded') {
@@ -1227,6 +1236,9 @@
                 legR.rotation.set(0, 0, 0);
                 state.phase = 'grounded';
                 setStage('yerde');
+                if (window.SfxEngine && typeof window.SfxEngine.playSupermanLand === 'function') {
+                    window.SfxEngine.playSupermanLand();
+                }
                 syncHUD();
             }
         } else {
@@ -1450,6 +1462,9 @@
 
     window.SupermanMode = {
         get active() { return state.active; },
+        get phase() { return state.phase; },
+        get speed() { return Math.abs(state.speed || 0); },
+        get turboActive() { return !!(keysHeld.has('e') || touchState.turbo); },
         get stage() { return state.stage; },
         get position() { return state.pos; },
         get yaw() { return state.yaw; },

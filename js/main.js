@@ -2734,10 +2734,12 @@ function tryShiftLeftLane() {
         laneIndexFromRight++;
         const label = (maxIdx >= 2 && laneIndexFromRight === 1) ? "Orta şeride" : "Sol şeride";
         showWarning(`⬅️ ${label} geçiliyor (Sağ şerit: G)`);
+        if (window.SfxEngine && typeof window.SfxEngine.playBlinkerTick === 'function') window.SfxEngine.playBlinkerTick(true);
     } else if (busAheadForPass || currentLatOffset > -2.0) {
         forceLeftPass = true;
         if (laneIndexFromRight === 0) laneIndexFromRight = 1;
         showWarning(busAheadForPass ? '⚠️ Otobüsü geçmek için sol şeride geçildi — Dikkatli ol! (Sağ şerit: G)' : '⬅️ Sol kenara yaklaşılıyor (Sağ şerit: G)');
+        if (window.SfxEngine && typeof window.SfxEngine.playBlinkerTick === 'function') window.SfxEngine.playBlinkerTick(true);
     } else {
         showWarning("⬅️ Zaten en sol şerittesiniz (Sağ şerit: G)");
     }
@@ -2799,6 +2801,7 @@ function performUTurn() {
             const maxIdx = getMaxLaneIndex(currentEdge);
             const label = (maxIdx >= 2 && laneIndexFromRight === 1) ? "Orta şeride" : "Sağ şeride";
             showWarning(`➡️ ${label} geçiliyor (Sol şerit: F)`);
+            if (window.SfxEngine && typeof window.SfxEngine.playBlinkerTick === 'function') window.SfxEngine.playBlinkerTick(false);
         } else {
             showWarning("➡️ Zaten en sağ şerittesiniz");
         }
@@ -4722,6 +4725,9 @@ function animate() {
     requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
     if (window.isSimulationPaused && window.isSimulationPaused()) {
+        if (window.SfxEngine && typeof window.SfxEngine.update === 'function') {
+            window.SfxEngine.update({ dt, mode: 'menu' });
+        }
         if (typeof window.updateStreetLabels === 'function') window.updateStreetLabels(camera);
     renderer.render(scene, camera);
         return;
@@ -6256,6 +6262,41 @@ function animate() {
         }
     }
 
+    if (window.SfxEngine && typeof window.SfxEngine.update === 'function') {
+        let nearestNpcDist = Infinity;
+        let nearestNpcSpeedKmh = 0;
+        const listenerPos = (isSuperman && window.SupermanMode && window.SupermanMode.position)
+            ? window.SupermanMode.position
+            : (car ? car.position : null);
+        if (listenerPos && typeof trafficCars !== 'undefined' && Array.isArray(trafficCars)) {
+            for (let i = 0; i < trafficCars.length; i++) {
+                const tc = trafficCars[i];
+                if (!tc || !tc.group || !tc.group.visible) continue;
+                const d = Math.hypot(tc.group.position.x - listenerPos.x, tc.group.position.z - listenerPos.z);
+                if (d < nearestNpcDist) {
+                    nearestNpcDist = d;
+                    nearestNpcSpeedKmh = Math.abs((tc.currentSpeed || 0) * 3.6);
+                }
+            }
+        }
+        window.SfxEngine.update({
+            dt,
+            mode: isSuperman ? 'superman' : 'car',
+            speedKmh: Math.abs((speed || 0) * 3.6),
+            braking: !!(isReverseKeyHeld || heldDriveKeys.has('s') || heldDriveKeys.has('arrowdown')),
+            turnSignal,
+            weatherMode: (typeof skyAtmosphere !== 'undefined' && skyAtmosphere && typeof skyAtmosphere.getWeatherMode === 'function')
+                ? skyAtmosphere.getWeatherMode()
+                : 'sunny',
+            supermanPhase: window.SupermanMode ? window.SupermanMode.phase : 'idle',
+            supermanSpeed: window.SupermanMode ? window.SupermanMode.speed : 0,
+            supermanAltitude: (window.SupermanMode && window.SupermanMode.position) ? (window.SupermanMode.position.y || 0) : 0,
+            supermanTurbo: window.SupermanMode ? window.SupermanMode.turboActive : false,
+            nearestNpcDist,
+            nearestNpcSpeedKmh
+        });
+    }
+
     if (typeof window.updateStreetLabels === 'function') window.updateStreetLabels(camera);
     renderer.render(scene, camera);
 }
@@ -7211,6 +7252,9 @@ window.addEventListener('resize', () => {
     function applySimMute(muted) {
         simMuted = !!muted;
         window.__simAudioMuted = simMuted;
+        if (window.SfxEngine && typeof window.SfxEngine.setMuted === 'function') {
+            window.SfxEngine.setMuted(simMuted);
+        }
         try {
             document.querySelectorAll('audio, video').forEach(el => { el.muted = simMuted; });
             if (simMuted && window.speechSynthesis) window.speechSynthesis.cancel();
