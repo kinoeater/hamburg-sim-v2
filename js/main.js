@@ -2939,6 +2939,22 @@ function updateUpcomingPriority() {
     else priorityHudEl.style.display = 'none';
 }
 
+function hasForwardContinuation(fromId, edge, depth = 2) {
+    if (!edge || !roadGraph) return 0;
+    const n1 = roadGraph.get(edge.to);
+    if (!n1) return 0;
+    const next1 = (n1.neighbors || []).filter(ne => ne && ne.to !== fromId);
+    if (next1.length === 0) return 0;
+    if (depth <= 1) return 1;
+    for (let i = 0; i < next1.length; i++) {
+        const n2 = roadGraph.get(next1[i].to);
+        if (!n2) continue;
+        const next2 = (n2.neighbors || []).filter(ne2 => ne2 && ne2.to !== edge.to);
+        if (next2.length > 0) return 2;
+    }
+    return 1;
+}
+
 function pickNextEdge(prevId, currId, intent, consumeIntent = true) {
     const pn = roadGraph.get(prevId), cn = roadGraph.get(currId);
     if (!pn || !cn) return null;
@@ -2954,14 +2970,15 @@ function pickNextEdge(prevId, currId, intent, consumeIntent = true) {
 
     const scoreCandidate = (edge) => {
         const nn = roadGraph.get(edge.to);
-        if (!nn) return { edge, angle: 0, fwdDot: 1, rightDot: 0 };
+        const contDepth = hasForwardContinuation(currId, edge, 2);
+        if (!nn) return { edge, angle: 0, fwdDot: 1, rightDot: 0, contDepth };
         const dx = nn.x - cn.x, dz = nn.z - cn.z;
         const l = Math.hypot(dx, dz) || 1;
         const cx = dx / l, cz = dz / l;
         const fwdDot = cx * curDirX + cz * curDirZ;
         const rightDot = cx * rightX + cz * rightZ;
         const angle = normalizeAngle(Math.atan2(dx, dz) - inH);
-        return { edge, angle, fwdDot, rightDot };
+        return { edge, angle, fwdDot, rightDot, contDepth };
     };
 
     if (cands.length === 1) {
@@ -3047,18 +3064,30 @@ function pickNextEdge(prevId, currId, intent, consumeIntent = true) {
         }
     }
 
-    if (intent === 'straight' || (!intent && true)) {
+    if (intent === 'straight' || !intent) {
         const curName = (typeof currentEdge !== 'undefined' && currentEdge && currentEdge.name)
             ? String(currentEdge.name).trim().toLowerCase()
             : '';
+        const hasFullCont = scored.some(s => s.contDepth >= 2 && s.fwdDot > 0.25);
+        const hasAnyCont = scored.some(s => s.contDepth >= 1 && s.fwdDot > 0.25);
+        const straightScore = (s) => {
+            const sName = s.edge && s.edge.name ? String(s.edge.name).trim().toLowerCase() : '';
+            let sc = s.fwdDot;
+            if (hasFullCont && s.contDepth < 2) sc -= (s.contDepth === 0 ? 2.0 : 0.85);
+            else if (hasAnyCont && s.contDepth === 0) sc -= 2.0;
+            if (s.edge && s.edge.isOneway && s.fwdDot > 0.45) sc += 0.08;
+            if (curName && sName === curName && s.fwdDot > 0.35) sc += 0.18;
+            if (String(s.edge && s.edge.highway || '').endsWith('_link')) sc -= 0.12;
+            return sc;
+        };
         scored.sort((a, b) => {
-            const aName = a.edge && a.edge.name ? String(a.edge.name).trim().toLowerCase() : '';
-            const bName = b.edge && b.edge.name ? String(b.edge.name).trim().toLowerCase() : '';
-            const aBonus = (curName && aName === curName && a.fwdDot > 0.35 ? 0.22 : 0)
-                - (String(a.edge.highway || '').endsWith('_link') ? 0.12 : 0);
-            const bBonus = (curName && bName === curName && b.fwdDot > 0.35 ? 0.22 : 0)
-                - (String(b.edge.highway || '').endsWith('_link') ? 0.12 : 0);
-            return (b.fwdDot + bBonus) - (a.fwdDot + aBonus);
+            if (a.contDepth === b.contDepth && a.fwdDot > 0.5 && b.fwdDot > 0.5 && Math.abs(a.fwdDot - b.fwdDot) < 0.12) {
+                const aOneway = a.edge && a.edge.isOneway ? 1 : 0;
+                const bOneway = b.edge && b.edge.isOneway ? 1 : 0;
+                if (aOneway !== bOneway) return bOneway - aOneway;
+                if (Math.abs(b.rightDot - a.rightDot) > 0.03) return b.rightDot - a.rightDot;
+            }
+            return straightScore(b) - straightScore(a);
         });
         logTurnChoice(scored[0]);
         return scored[0];
