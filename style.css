@@ -121,9 +121,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
     display: flex; align-items: center; gap: 12px; pointer-events: none;
     z-index: 45;
 }
-body:not(.touch-controls-on) #mobile-controls .touch-cluster-top-right {
-    display: none;
-}
 #speed-sign-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 #zone-tag {
     display: none; background: #ffffff; color: #111;
@@ -344,23 +341,6 @@ body:not(.touch-controls-on) #mobile-controls .touch-cluster-top-right {
         right: auto !important;
         max-width: min(220px, 44vw) !important;
         max-height: min(220px, 48dvh) !important;
-    }
-    #mobile-controls .touch-cluster-top-right {
-        top: max(50px, calc(env(safe-area-inset-top) + 46px));
-        right: max(8px, env(safe-area-inset-right));
-        flex-direction: row;
-        align-items: center;
-        gap: 6px;
-    }
-    #mobile-controls .touch-cluster-top-right .touch-btn,
-    #mobile-controls .touch-cluster-top-right button {
-        width: 34px;
-        height: 34px;
-        padding: 0;
-        font-size: 15px;
-        border-radius: 8px;
-        background: rgba(15, 23, 42, 0.55);
-        border-color: rgba(255, 255, 255, 0.25);
     }
 
     /* Üst orta HUD: sokak, öncelik, yönlendirme ve bildirimler çakışmasın */
@@ -594,17 +574,6 @@ body:not(.touch-controls-on) #mobile-controls .touch-cluster-top-right {
     #warning-hud {
         font-size: 11px;
         padding: 4px 10px;
-    }
-    #mobile-controls .touch-cluster-top-right {
-        top: max(46px, calc(env(safe-area-inset-top) + 42px));
-        right: max(10px, env(safe-area-inset-right));
-        gap: 5px;
-    }
-    #mobile-controls .touch-cluster-top-right .touch-btn {
-        width: 34px;
-        height: 34px;
-        padding: 0;
-        font-size: 15px;
     }
     #mobile-portrait-hint {
         top: max(92px, calc(env(safe-area-inset-top) + 88px)) !important;
@@ -2011,19 +1980,33 @@ body.menu-open #top-right-toolbar {
     border-radius: 50% !important;
     transition: opacity 0.22s ease, transform 0.22s ease;
 }
+body.superman-active #hud-camera-btn {
+    display: none;
+}
 @media (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
     #top-right-toolbar {
         top: max(6px, env(safe-area-inset-top));
         right: max(8px, env(safe-area-inset-right));
-        gap: 6px;
+        gap: 5px;
     }
     .tr-icon-btn,
     #info-toggle-btn.tr-icon-btn,
     #hud-reset-btn.tr-icon-btn {
-        width: 34px;
-        height: 34px;
+        width: 32px;
+        height: 32px;
         border-radius: 50%;
-        font-size: 15px;
+        font-size: 14px;
+    }
+}
+@media (max-width: 900px), (max-height: 500px) {
+    #top-right-toolbar {
+        gap: 5px;
+    }
+    .tr-icon-btn,
+    #info-toggle-btn.tr-icon-btn,
+    #hud-reset-btn.tr-icon-btn {
+        width: 32px;
+        height: 32px;
     }
 }
 .address-confirm-btn {
@@ -2266,19 +2249,33 @@ body.menu-open #top-right-toolbar {
     border-radius: 50% !important;
     transition: opacity 0.22s ease, transform 0.22s ease;
 }
+body.superman-active #hud-camera-btn {
+    display: none;
+}
 @media (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
     #top-right-toolbar {
         top: max(6px, env(safe-area-inset-top));
         right: max(8px, env(safe-area-inset-right));
-        gap: 6px;
+        gap: 5px;
     }
     .tr-icon-btn,
     #info-toggle-btn.tr-icon-btn,
     #hud-reset-btn.tr-icon-btn {
-        width: 34px;
-        height: 34px;
+        width: 32px;
+        height: 32px;
         border-radius: 50%;
-        font-size: 15px;
+        font-size: 14px;
+    }
+}
+@media (max-width: 900px), (max-height: 500px) {
+    #top-right-toolbar {
+        gap: 5px;
+    }
+    .tr-icon-btn,
+    #info-toggle-btn.tr-icon-btn,
+    #hud-reset-btn.tr-icon-btn {
+        width: 32px;
+        height: 32px;
     }
 }
 .address-error-msg {

@@ -2522,6 +2522,26 @@ renderer.domElement.addEventListener('pointerup', e => {
         }
     };
 
+    function toggleCameraView() {
+        if (window.SupermanMode && window.SupermanMode.active) return;
+        followCamera = !followCamera;
+        controls.enabled = !followCamera;
+        if (!followCamera) {
+            camera.position.set(car.position.x, car.position.y + 80, car.position.z + 80);
+            controls.target.copy(car.position);
+        }
+        const camBtn = document.getElementById('hud-camera-btn');
+        if (camBtn) camBtn.setAttribute('aria-pressed', followCamera ? 'false' : 'true');
+    }
+
+    const _hudCamBtn = document.getElementById('hud-camera-btn');
+    if (_hudCamBtn) {
+        _hudCamBtn.addEventListener('click', () => {
+            toggleCameraView();
+            _hudCamBtn.blur();
+        });
+    }
+
     const _hudResetBtn = document.getElementById('hud-reset-btn');
     if (_hudResetBtn) {
         _hudResetBtn.addEventListener('click', () => {
@@ -2743,8 +2763,7 @@ function tryShiftLeftLane() {
         }
     } else if (k === 'r') resetCar();
     else if (k === 'c') {
-        followCamera = !followCamera; controls.enabled = !followCamera;
-        if (!followCamera) { camera.position.set(car.position.x, car.position.y + 80, car.position.z + 80); controls.target.copy(car.position); }
+        toggleCameraView();
     } else if (k === 'f') {
         tryShiftLeftLane();
     } else if (k === 'g') {

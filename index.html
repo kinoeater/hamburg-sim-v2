@@ -254,14 +254,6 @@
             gap: 6px;
             pointer-events: none;
         }
-        .touch-cluster-top-right {
-            position: absolute;
-            right: 14px;
-            top: 84px;
-            display: flex;
-            gap: 6px;
-            pointer-events: none;
-        }
         .touch-row {
             display: flex;
             gap: 6px;
@@ -1114,6 +1106,12 @@
                 <line x1="3" y1="18" x2="21" y2="18"/>
             </svg>
         </button>
+        <button type="button" id="hud-camera-btn" class="tr-icon-btn" title="Kamera (C)" data-tooltip="Kamera (C)" aria-label="Kamera" aria-pressed="false">
+            <svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M23 7l-7 5 7 5V7z"/>
+                <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+            </svg>
+        </button>
         <button type="button" id="hud-sound-btn" class="tr-icon-btn" title="Turn sound off" data-tooltip="Turn sound off" aria-label="Turn sound off" aria-pressed="false">
             <svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
@@ -1146,9 +1144,6 @@
 
     <div id="mobile-portrait-hint">📱 Daha rahat sürüş için telefonu yatay çevirin</div>
     <div id="mobile-controls">
-        <div class="touch-cluster-top-right">
-            <button type="button" class="touch-btn touch-btn-sm" data-key="c" aria-label="Kamera"><svg class="hud-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg><span class="btn-label"> Kamera</span></button>
-        </div>
         <div class="touch-cluster-left">
             <div class="touch-row">
                 <div class="shoulder-look-pod">
