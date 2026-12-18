@@ -1701,8 +1701,8 @@ function renderAddressSuggestions(results, queryText) {
                 if (typeof window.closeCustomLocationModal === 'function') {
                     window.closeCustomLocationModal();
                 }
-                if (typeof window.setLobbyStep === 'function') {
-                    window.setLobbyStep(3);
+                if (typeof window.closeGameMenu === 'function') {
+                    window.closeGameMenu();
                 }
                 if (typeof window.updateLobbyFlowUI === 'function') window.updateLobbyFlowUI();
             }

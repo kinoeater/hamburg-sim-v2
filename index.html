@@ -563,7 +563,7 @@
                     </div>
                     <div id="region-error-msg" style="display:none; margin-top:6px; padding:7px 10px; border-radius:8px; background:rgba(220,38,38,0.22); border:1px solid #ef4444; color:#fecaca; font-size:12px; font-weight:700;"></div>
                     <div id="step2-superman-status" class="superman-prep-status" style="display:none;"></div>
-                    <button type="button" id="step2-drive-next-btn" class="lobby-cta-btn" onclick="window.setLobbyStep(3); this.blur();">Devam: Araç Seçimi →</button>
+                    <button type="button" id="step2-drive-next-btn" class="lobby-cta-btn" onclick="window.launchFromLobbyTree(); this.blur();">🚗 Sürüşe Başla</button>
                     <button type="button" id="step2-superman-start-btn" class="lobby-cta-btn superman-menu-btn" style="display:none;" onclick="window.launchSupermanDiscovery(); this.blur();">🦸 Süpermen ile Başla</button>
                 </div>
 
@@ -583,62 +583,10 @@
                 </div>
             </div>
 
-            <!-- ADIM 3: ARAÇ SEÇİMİ & BAŞLAT -->
-            <div id="lobby-step-3" class="lobby-step-panel" style="display:none;">
-                <div class="lobby-step-title">Aracınızı Seçin</div>
+            <div style="display:none;" aria-hidden="true">
                 <select id="car-model-select" style="display:none;" onchange="loadCarModel(this.value); if (window.onCarVariantSelectChange) window.onCarVariantSelectChange(); this.blur();">
                     <option value="./models/2019_volvo_s60.glb" data-rot-y="3.14159265" data-variant="volvo_silver" data-desc="Dengeli standart şehir içi sürüş" selected>2019 Volvo S60 (Gümüş)</option>
-                    <option value="./models/2019_volvo_s60.glb" data-rot-y="3.14159265" data-variant="volvo_sport" data-desc="Kırmızı gövde · seri ivmelenme">Volvo S60 Sport (Kırmızı)</option>
-                    <option value="./models/2019_volvo_s60.glb" data-rot-y="3.14159265" data-variant="volvo_night" data-desc="Lacivert gövde · konforlu tepki">Volvo S60 Executive (Lacivert)</option>
                 </select>
-                <div id="lobby-car-cards" class="lobby-choice-grid"></div>
-                <div id="lobby-summary-pill" class="lobby-summary-pill"></div>
-                <button type="button" id="lobby-final-start-btn" class="lobby-cta-btn" onclick="window.launchFromLobbyTree(); this.blur();">▶ Yola Çık / Başlat</button>
-
-                <details class="menu-section" style="margin-top:8px;">
-                    <summary>🧭 İsteğe Bağlı Varış Rotası</summary>
-                    <div id="nav-box" style="margin-top:6px;">
-                        <select id="nav-dest-select" onchange="onNavDestSelectChange(this.value); this.blur();" style="width:100%; padding:5px; border-radius:5px; background:#1e293b; color:#fff; border:1px solid rgba(255,255,255,0.2); font-size:12px; margin-bottom:5px;">
-                            <option value="">🏁 Varış Noktası Seç (2–3 km)...</option>
-                            <option value="custom_dest">🔍 Özel Varış Adresi Gir...</option>
-                        </select>
-                        <div id="destAddressRow" style="display:none; margin-bottom:5px;">
-                            <input type="text" id="destAddressInput" placeholder="Varış adresi gir (2–3 km)" style="width:100%; box-sizing:border-box; padding:5px 8px; border-radius:6px; border:1px solid rgba(255,255,255,0.22); background:#1e293b; color:#fff; font-size:12px;">
-                        </div>
-                        <div id="destAddressSuggestions" style="display:none; flex-direction:column; gap:2px; margin-bottom:5px; max-height:110px; overflow-y:auto; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.45); border-radius:6px; padding:4px;"></div>
-                        <div style="display:flex; gap:5px; margin-bottom:6px;">
-                            <button type="button" onclick="startNavToSelectedStreet(); this.blur();" style="flex:1; padding:5px; border-radius:5px; background:#0284c7; color:#fff; border:none; font-size:12px; cursor:pointer;">Rotayı Başlat</button>
-                            <button type="button" onclick="clearNavigation(); this.blur();" style="padding:5px 8px; border-radius:5px; background:#475569; color:#fff; border:none; font-size:12px; cursor:pointer;">İptal</button>
-                        </div>
-                    </div>
-                </details>
-            </div>
-
-            <details class="menu-section">
-                <summary>⌨️ / 📱 Kontroller</summary>
-                <div style="margin-bottom:6px; display:flex; align-items:center; justify-content:space-between; padding:6px 8px; background:rgba(30,41,59,0.8); border:1px solid rgba(148,163,184,0.22); border-radius:6px; font-size:12px; color:#e2e8f0;">
-                    <label for="toggle-mobile-controls" style="cursor:pointer; display:flex; align-items:center; gap:6px; width:100%;">
-                        <input type="checkbox" id="toggle-mobile-controls">
-                        <span>📱 Dokunmatik Kontroller</span>
-                    </label>
-                </div>
-                <div id="controls-guide" style="padding:8px; background:rgba(30,41,59,0.8); border:1px solid rgba(148,163,184,0.22); border-radius:6px; font-size:11px; color:#cbd5e1;">
-                    <div style="font-weight:700; color:#93c5fd; margin-bottom:5px;">⌨️ Tuş Kontrolleri</div>
-                    <div style="display:grid; grid-template-columns:auto 1fr; gap:3px 8px; line-height:1.35;">
-                        <b style="color:#f8fafc;">W / ↑</b><span>İleri (Gaz)</span>
-                        <b style="color:#f8fafc;">S / ↓ / Space</b><span>Fren / Dur</span>
-                        <b style="color:#f8fafc;">A / ← ve D / →</b><span>Kavşak Yönü / Direksiyon</span>
-                        <b style="color:#f8fafc;">Q / E</b><span>Sol / Sağ Sinyal</span>
-                        <b style="color:#f8fafc;">F / G</b><span>Sol / Sağ Şerit Değiştir (Otobüs Sollama)</span>
-                        <b style="color:#f8fafc;">Z / X</b><span>Sol / Sağ Omuz Bakışı (<i>Schulterblick</i>)</span>
-                        <b style="color:#f8fafc;">C</b><span>Kamera Açısı Değiştir</span>
-                        <b style="color:#f8fafc;">M</b><span>Araç Radyosu Aç / Kapat</span>
-                        <b style="color:#f8fafc;">R</b><span>Başlangıca / Senaryoya Sıfırla</span>
-                    </div>
-                </div>
-            </details>
-
-            <div style="display:none;" aria-hidden="true">
                 <div id="exam-controls-box">
                     <select id="exam-mode-select" onchange="this.blur();">
                         <option value="uebung">📚 Alıştırma (Übung)</option>
@@ -807,7 +755,7 @@
             };
 
             window.setLobbyStep = function setLobbyStep(step) {
-                lobbyState.step = Math.max(1, Math.min(3, step));
+                lobbyState.step = Math.max(1, Math.min(2, step));
                 const s1 = document.getElementById('lobby-step-1');
                 const s2 = document.getElementById('lobby-step-2');
                 const s3 = document.getElementById('lobby-step-3');
@@ -824,7 +772,7 @@
 
                 if (s1) s1.style.display = lobbyState.step === 1 ? 'block' : 'none';
                 if (s2) s2.style.display = lobbyState.step === 2 ? 'block' : 'none';
-                if (s3) s3.style.display = lobbyState.step === 3 ? 'block' : 'none';
+                if (s3) s3.style.display = 'none';
                 if (p2Prac) p2Prac.style.display = !isExam ? 'block' : 'none';
                 if (p2Exam) p2Exam.style.display = isExam ? 'block' : 'none';
                 if (p2Title) p2Title.textContent = isSup ? 'Superman Keşif Bölgesi & Yarıçap (2–3 km)' : 'Başlangıç Bölgesi & Yarıçap Seçin';
@@ -835,17 +783,11 @@
                 if (backBtn) backBtn.style.display = lobbyState.step > 1 ? 'inline-flex' : 'none';
 
                 if (lbl) {
-                    const totalSteps = isSup ? 2 : 3;
                     const titles = {
-                        1: `Adım 1/${totalSteps} · Mod Seçimi`,
-                        2: isExam ? 'Adım 2/3 · Sınav Senaryosu' : (isSup ? 'Adım 2/2 · Superman Bölgesi' : 'Adım 2/3 · Bölge Seçimi'),
-                        3: 'Adım 3/3 · Araç & Başlat'
+                        1: 'Adım 1/2 · Mod Seçimi',
+                        2: isExam ? 'Adım 2/2 · Sınav Senaryosu' : (isSup ? 'Adım 2/2 · Superman Bölgesi' : 'Adım 2/2 · Bölge Seçimi')
                     };
                     lbl.textContent = titles[lobbyState.step] || '';
-                }
-                if (lobbyState.step === 3) {
-                    window.renderLobbyCarCards();
-                    window.updateLobbyFlowUI();
                 }
             };
 
@@ -957,7 +899,7 @@
                     b.classList.toggle('is-selected', b.getAttribute('data-scenario') === scenId);
                 });
                 if (typeof window.startScenario === 'function') window.startScenario(scenId);
-                window.setLobbyStep(3);
+                window.launchFromLobbyTree();
             };
 
             window.updateLobbyFlowUI = function updateLobbyFlowUI() {
