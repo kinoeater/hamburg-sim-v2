@@ -764,8 +764,12 @@
                 const radMain = document.getElementById('region-radius');
                 const radModal = document.getElementById('custom-loc-radius');
                 const addrEl = document.getElementById('addressInput');
-                const supStartBtn = document.getElementById('custom-loc-superman-start-btn');
-                if (supStartBtn) supStartBtn.style.display = 'none';
+                if (typeof window.resetCustomLocationModalState === 'function') {
+                    window.resetCustomLocationModalState();
+                } else {
+                    const supStartBtn = document.getElementById('custom-loc-superman-start-btn');
+                    if (supStartBtn) supStartBtn.style.display = 'none';
+                }
                 if (radMain && radModal) radModal.value = radMain.value;
                 if (modal) modal.style.display = 'flex';
                 if (addrEl) setTimeout(() => addrEl.focus(), 20);
@@ -1009,7 +1013,12 @@
                         return;
                     }
                     const customKey = `custom:${validAddr.label}:${validAddr.lat.toFixed(5)},${validAddr.lon.toFixed(5)}:${radVal}`;
-                    if (window._loadedRegionKey === customKey && typeof roadGraph !== 'undefined' && roadGraph && roadGraph.size > 0) {
+                    const loadedMeta = window._loadedRegionMeta;
+                    const coordsMatch = loadedMeta
+                        && Math.abs(loadedMeta.lat - validAddr.lat) < 0.0002
+                        && Math.abs(loadedMeta.lon - validAddr.lon) < 0.0002
+                        && String(loadedMeta.radiusKm) === String(radVal);
+                    if (window._loadedRegionKey === customKey && coordsMatch && typeof roadGraph !== 'undefined' && roadGraph && roadGraph.size > 0) {
                         lobbyState.regionChanged = false;
                         if (typeof window.closeGameMenu === 'function') window.closeGameMenu();
                         return;
