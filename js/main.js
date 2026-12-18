@@ -742,6 +742,22 @@ function getMaxLaneIndex(edge) {
     return Math.max(0, own - 1);
 }
 
+let _lastTouchMultiLane = null;
+function updateTouchLaneButtonsVisibility(isSuperman) {
+    const targetEdge = (activeTurnAnim && activeTurnAnim.nextEdge) ? activeTurnAnim.nextEdge : currentEdge;
+    const isMultiLane = !isSuperman && !!(
+        (targetEdge && getMaxLaneIndex(targetEdge) >= 1) ||
+        onAuxAccelLane ||
+        inAccelLane ||
+        forceLeftPass ||
+        laneIndexFromRight > 0
+    );
+    if (isMultiLane === _lastTouchMultiLane) return;
+    _lastTouchMultiLane = isMultiLane;
+    const laneRow = document.getElementById('touch-lane-row');
+    if (laneRow) laneRow.classList.toggle('is-multi-lane', isMultiLane);
+}
+
 function getTargetLaneOffset(edge, intent, distLeft) {
     const w = (edge && edge.width) ? edge.width : 7.0;
     const halfW = w * 0.5;
@@ -2841,20 +2857,21 @@ window.addEventListener('blur', () => {
     });
 
     const activeTouchKeys = new Set();
-    const shoulderTimers = new Map();
+    const buttonPointers = new Map();
 
     function fireKey(type, key) {
-        if (key === 'x') {
-            window.dispatchEvent(new KeyboardEvent(type, { key: 'arrowright', shiftKey: true, bubbles: true }));
-            return;
-        }
         window.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
     }
 
-    function releaseKey(btn, key) {
+    function releaseButton(btn, key) {
+        buttonPointers.delete(btn);
         if (btn) btn.classList.remove('active');
-        if (key === 'z' || key === 'x') return; // 900 ms zamanlayıcı serbest bırakır
-        if (activeTouchKeys.has(key)) {
+        // Başka bir buton aynı tuşu tutmuyorsa keyup gönder
+        let stillHeld = false;
+        buttonPointers.forEach((_, otherBtn) => {
+            if (otherBtn.getAttribute('data-key') === key) stillHeld = true;
+        });
+        if (!stillHeld && activeTouchKeys.has(key)) {
             activeTouchKeys.delete(key);
             fireKey('keyup', key);
         }
@@ -2865,37 +2882,96 @@ window.addEventListener('blur', () => {
         if (!key) return;
 
         btn.addEventListener('pointerdown', (e) => {
+            if (buttonPointers.has(btn)) return;
             e.preventDefault();
+            e.stopPropagation();
+            buttonPointers.set(btn, e.pointerId);
+            try { btn.setPointerCapture(e.pointerId); } catch (_) {}
             btn.classList.add('active');
-            if (key === 'z' || key === 'x') {
-                if (shoulderTimers.has(key)) clearTimeout(shoulderTimers.get(key));
+            if (!activeTouchKeys.has(key)) {
                 activeTouchKeys.add(key);
                 fireKey('keydown', key);
-                shoulderTimers.set(key, setTimeout(() => {
-                    shoulderTimers.delete(key);
-                    activeTouchKeys.delete(key);
-                    fireKey('keyup', key);
-                }, 900));
-            } else {
-                if (!activeTouchKeys.has(key)) {
-                    activeTouchKeys.add(key);
-                    fireKey('keydown', key);
-                }
             }
         });
 
-        ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => {
+        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => {
             btn.addEventListener(ev, (e) => {
+                const pid = buttonPointers.get(btn);
+                if (pid !== undefined && e.pointerId !== undefined && e.pointerId !== pid) return;
                 e.preventDefault();
-                releaseKey(btn, key);
+                try {
+                    if (e.pointerId !== undefined && btn.hasPointerCapture && btn.hasPointerCapture(e.pointerId)) {
+                        btn.releasePointerCapture(e.pointerId);
+                    }
+                } catch (_) {}
+                releaseButton(btn, key);
             });
         });
     });
 
+    // Boş üst/orta sahne alanında yatay kaydır-tut ile omuz bakışı (yalnızca Araba modunda)
+    const swipeTarget = (typeof renderer !== 'undefined' && renderer && renderer.domElement) ? renderer.domElement : document;
+    const HUD_GUARD_SELECTOR = 'button, a, input, select, textarea, #mobile-controls, #top-right-toolbar, #left-hud-dock, #cassette-deck-panel, #minimap-canvas, #sim-joystick-wrap, #superman-mobile-controls, #game-menu-overlay, #error-overlay, #exam-result-modal, #custom-location-modal';
+    let swipePointerId = null;
+    let swipeStartX = 0;
+    let swipeActiveDir = 0;
+    const SWIPE_THRESHOLD_PX = 28;
+
+    function resetSwipeShoulderLook() {
+        swipePointerId = null;
+        if (swipeActiveDir !== 0) {
+            swipeActiveDir = 0;
+            shoulderLookHold = 0;
+            shoulderLookMinTimer = 0;
+        }
+    }
+
+    swipeTarget.addEventListener('pointerdown', (e) => {
+        if (e.pointerType !== 'touch' || swipePointerId !== null) return;
+        if (window.SupermanMode && window.SupermanMode.active) return;
+        if (document.body.classList.contains('menu-open')) return;
+        if (e.target && typeof e.target.closest === 'function' && e.target.closest(HUD_GUARD_SELECTOR)) return;
+        swipePointerId = e.pointerId;
+        swipeStartX = e.clientX;
+        swipeActiveDir = 0;
+    }, { passive: true });
+
+    window.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== swipePointerId) return;
+        if ((window.SupermanMode && window.SupermanMode.active) || document.body.classList.contains('menu-open')) {
+            resetSwipeShoulderLook();
+            return;
+        }
+        const dx = e.clientX - swipeStartX;
+        if (dx < -SWIPE_THRESHOLD_PX) {
+            swipeActiveDir = -1;
+            shoulderLookHold = -1;
+            shoulderLookMinTimer = Math.max(shoulderLookMinTimer, 0.15);
+        } else if (dx > SWIPE_THRESHOLD_PX) {
+            swipeActiveDir = 1;
+            shoulderLookHold = 1;
+            shoulderLookMinTimer = Math.max(shoulderLookMinTimer, 0.15);
+        } else if (swipeActiveDir !== 0 && Math.abs(dx) < 18) {
+            swipeActiveDir = 0;
+            shoulderLookHold = 0;
+            shoulderLookMinTimer = 0;
+        }
+    }, { passive: true });
+
+    ['pointerup', 'pointercancel'].forEach((ev) => {
+        window.addEventListener(ev, (e) => {
+            if (e.pointerId === swipePointerId) {
+                resetSwipeShoulderLook();
+            }
+        }, { passive: true });
+    });
+
     window.addEventListener('blur', () => {
+        buttonPointers.clear();
         activeTouchKeys.forEach((k) => fireKey('keyup', k));
         activeTouchKeys.clear();
         mobileLayer.querySelectorAll('.touch-btn.active').forEach((b) => b.classList.remove('active'));
+        resetSwipeShoulderLook();
     });
 })();
 
@@ -5147,9 +5223,9 @@ function animate() {
     const mustStopForPed = isFreeTrafficEnabled() ? checkZebraAndPedestrians() : false;
     const mustStopForCat = checkCrossingCats();
 
-    // Sağ sanal joystick: Araba modunda dönüş niyeti (sağ/sol/iptal) + fren
+    // Sağ sanal joystick: Araba modunda gizli (yalnızca Superman modunda aktif)
     let joyBrakeActive = false;
-    if (window.simJoystick) {
+    if (window.simJoystick && window.SupermanMode && window.SupermanMode.active) {
         const jx = typeof window.simJoystick.x === 'number' ? window.simJoystick.x : 0;
         const jy = typeof window.simJoystick.y === 'number' ? window.simJoystick.y : 0;
         const absX = Math.abs(jx);
@@ -6018,6 +6094,7 @@ function animate() {
         }
     }
     }
+    updateTouchLaneButtonsVisibility(isSuperman);
     if (isSuperman) {
         window.SupermanMode.update(dt, camera, totalTime);
     } else if (followCamera) {

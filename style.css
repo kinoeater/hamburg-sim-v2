@@ -116,37 +116,53 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 }
 #bottom-right {
     position: fixed;
-    bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px));
-    right: max(20px, calc(env(safe-area-inset-right) + 14px));
-    display: flex; align-items: center; gap: 12px; pointer-events: none;
+    left: 50%;
+    right: auto;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    height: 40px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 11px 3px 4px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.56);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    pointer-events: none;
     z-index: 45;
 }
-#speed-sign-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+#speed-sign-wrap { display: flex; flex-direction: row; align-items: center; gap: 4px; }
 #zone-tag {
     display: none; background: #ffffff; color: #111;
-    border: 2px solid #111; padding: 2px 8px; border-radius: 4px;
-    font-size: 11px; font-weight: 900; letter-spacing: 1px;
+    border: 1px solid #111; padding: 1px 5px; border-radius: 4px;
+    font-size: 9px; font-weight: 900; letter-spacing: 0.5px;
 }
 #speed-sign {
-    width: 66px; height: 66px; border-radius: 50%;
-    background: #ffffff; border: 7px solid #d91e18;
-    color: #111111; font-size: 25px; font-weight: 900;
+    width: 32px; height: 32px; border-radius: 50%;
+    background: #ffffff; border: 3px solid #d91e18;
+    box-sizing: border-box;
+    color: #111111; font-size: 12px !important; font-weight: 900;
     display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+    line-height: 1; letter-spacing: -0.5px;
 }
 #speed-sign.richt-sign {
-    border-radius: 8px;
+    border-radius: 7px;
     background: #0055aa;
-    border: 4px solid #ffffff;
+    border: 2px solid #ffffff;
     color: #ffffff;
-    font-size: 22px;
+    font-size: 11px !important;
 }
 #hud {
-    background: rgba(0, 0, 0, 0.82); color: #00ffcc;
-    padding: 8px 12px; border-radius: 9px;
-    font-size: 22px; font-weight: bold; text-align: right; min-width: 56px;
+    background: transparent; color: #00ffcc;
+    padding: 0; min-width: 0;
+    font-size: 15px; font-weight: bold; text-align: left;
+    display: flex; align-items: baseline; gap: 3px;
 }
-#hud span { font-size: 11px; color: #ccc; display: block; font-weight: normal; }
+#hud span { font-size: 10px; color: #ccc; display: inline; font-weight: normal; }
 #info.collapsed { width: auto; min-width: 0; padding: 6px; }
 #info.collapsed #info-body { display: none; }
 #info:not(.collapsed) #info-body { margin-top: 8px; }
@@ -422,59 +438,53 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         font-size: 11px !important;
     }
 
-    /* Alt sürüş kontrolleri: solda pedallar + omuz, sağda joystick üstünde şerit butonları */
+    /* Alt sürüş kontrolleri: sol altta ◀ ▶ yön butonları, sağ altta şerit + Fren/Gaz pedalları */
     #mobile-controls .touch-cluster-left {
-        left: max(18px, calc(env(safe-area-inset-left) + 12px));
-        bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px));
+        left: calc(16px + env(safe-area-inset-left, 0px));
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
         align-items: flex-start;
-        gap: 7px;
+        gap: 8px;
     }
     #mobile-controls .touch-cluster-right {
-        right: max(18px, calc(env(safe-area-inset-right) + 12px));
-        bottom: max(200px, calc(env(safe-area-inset-bottom) + 194px));
-        width: 114px;
-        align-items: center;
-        gap: 6px;
+        right: calc(16px + env(safe-area-inset-right, 0px));
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+        width: auto;
+        align-items: flex-end;
+        gap: 7px;
     }
     #mobile-controls .touch-row {
-        gap: 7px;
+        gap: 8px;
         align-items: flex-end;
     }
-    #mobile-controls .touch-cluster-left {
-    left: max(18px, calc(env(safe-area-inset-left) + 12px));
-    bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px));
-    align-items: flex-start;
-}
-#mobile-controls .touch-cluster-right {
-    right: max(20px, calc(env(safe-area-inset-right) + 14px));
-    bottom: max(232px, calc(env(safe-area-inset-bottom) + 224px));
-    width: 164px;
-    align-items: center;
-}
-#mobile-controls .touch-row-pedals {
-    align-items: flex-end;
-}
-#mobile-controls .touch-btn {
+    #mobile-controls .touch-row-steer {
+        gap: 10px;
+    }
+    #mobile-controls .touch-row-pedals {
+        align-items: flex-end;
+        gap: 8px;
+    }
+    #mobile-controls .touch-btn {
         background: rgba(15, 23, 42, 0.46);
         border-color: rgba(255, 255, 255, 0.24);
     }
     #mobile-controls .touch-btn-sm {
         min-width: 38px;
-        height: 36px;
+        height: 34px;
         padding: 0 9px;
-        font-size: 12px;
+        font-size: 11.5px;
         border-radius: 9px;
     }
     #mobile-controls .touch-btn-steer {
-        width: 54px;
-        height: 50px;
-        font-size: 19px;
+        width: 58px;
+        height: 52px;
+        font-size: 20px;
+        border-radius: 14px;
     }
     #mobile-controls .touch-btn-pedal {
         font-size: 12px;
     }
     #mobile-controls .touch-btn-gas {
-        width: 54px;
+        width: 56px;
         height: 68px;
         background: rgba(22, 163, 74, 0.46) !important;
         border-color: rgba(74, 222, 128, 0.52) !important;
@@ -486,63 +496,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         border-color: rgba(248, 113, 113, 0.52) !important;
     }
 
-    /* Hız limiti + kompakt dijital hız kapsülü: sağ alt köşe */
-    #bottom-right {
-        top: auto !important;
-        left: auto !important;
-        right: max(18px, calc(env(safe-area-inset-right) + 12px)) !important;
-        bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px)) !important;
-        transform: none !important;
-        height: 36px;
-        box-sizing: border-box;
-        background: rgba(15, 23, 42, 0.56);
-        backdrop-filter: blur(4px);
-        border: 1px solid rgba(255, 255, 255, 0.22);
-        border-radius: 999px;
-        padding: 2px 9px 2px 4px;
-        gap: 8px;
-        z-index: 45;
-    }
-    #speed-sign-wrap {
-        flex-direction: row;
-        gap: 3px;
-    }
-    #zone-tag {
-        font-size: 8px;
-        padding: 1px 4px;
-        border-width: 1px;
-    }
-    #speed-sign {
-        width: 32px;
-        height: 32px;
-        border-width: 3px;
-        box-sizing: border-box;
-        font-size: 12px !important;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        line-height: 1;
-        letter-spacing: -0.5px;
-        box-shadow: none;
-    }
-    #speed-sign.richt-sign {
-        border-width: 2px;
-        font-size: 11px !important;
-    }
-    #hud {
-        background: transparent;
-        padding: 0;
-        min-width: 0;
-        font-size: 14px;
-        text-align: left;
-        display: flex;
-        align-items: baseline;
-        gap: 2px;
-    }
-    #hud span {
-        display: inline;
-        font-size: 9px;
-    }
     #exam-dest-hud {
         bottom: max(60px, calc(env(safe-area-inset-bottom) + 52px)) !important;
         padding: 5px 12px !important;
@@ -582,20 +535,20 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         z-index: 42;
     }
     #mobile-controls .touch-cluster-left {
-        left: max(8px, env(safe-area-inset-left));
-        bottom: max(12px, env(safe-area-inset-bottom));
+        left: calc(12px + env(safe-area-inset-left, 0px));
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
         align-items: flex-start;
-        gap: 5px;
+        gap: 6px;
     }
     #mobile-controls .touch-cluster-right {
-        right: max(12px, env(safe-area-inset-right));
-        bottom: max(200px, calc(env(safe-area-inset-bottom) + 194px));
-        width: 114px;
-        align-items: center;
-        gap: 5px;
+        right: calc(12px + env(safe-area-inset-right, 0px));
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+        width: auto;
+        align-items: flex-end;
+        gap: 6px;
     }
     #mobile-controls .touch-row {
-        gap: 4px;
+        gap: 6px;
     }
     #mobile-controls .touch-btn-sm {
         min-width: 30px;
@@ -603,13 +556,14 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         padding: 0 6px;
         font-size: 11px;
     }
+    #mobile-controls .touch-btn-steer {
+        width: 52px;
+        height: 48px;
+    }
     #bottom-right {
-        left: auto !important;
-        right: max(10px, env(safe-area-inset-right)) !important;
-        bottom: max(14px, calc(env(safe-area-inset-bottom) + 8px)) !important;
-        transform: scale(0.84) !important;
-        transform-origin: bottom right !important;
-        z-index: 45;
+        height: 36px;
+        padding: 2px 9px 2px 4px;
+        gap: 6px;
     }
 }
 
@@ -681,18 +635,30 @@ body.exam-arena-active #exam-arena-guide {
     flex-shrink: 0;
 }
 #mobile-controls .touch-cluster-left {
-    left: max(18px, calc(env(safe-area-inset-left) + 12px));
-    bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px));
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
     align-items: flex-start;
 }
 #mobile-controls .touch-cluster-right {
-    right: max(20px, calc(env(safe-area-inset-right) + 14px));
-    bottom: max(232px, calc(env(safe-area-inset-bottom) + 224px));
-    width: 164px;
-    align-items: center;
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    align-items: flex-end;
+    gap: 8px;
+}
+#mobile-controls .touch-row-steer {
+    gap: 10px;
+}
+#mobile-controls .touch-row-lanes {
+    display: none;
+}
+#mobile-controls .touch-row-lanes.is-multi-lane {
+    display: flex;
+    gap: 6px;
 }
 #mobile-controls .touch-row-pedals {
     align-items: flex-end;
+    gap: 8px;
 }
 #mobile-controls .touch-btn {
     background: rgba(15, 23, 42, 0.58);
@@ -740,77 +706,6 @@ body.exam-arena-active #exam-arena-guide {
 @keyframes limit-warn-pulse {
     0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.65); }
     50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
-}
-
-/* Birleşik Omuz Bakışı Kapsülü */
-.shoulder-look-pod {
-    position: relative;
-    display: inline-flex;
-    align-items: stretch;
-    width: 115px;
-    height: 36px;
-    border-radius: 10px;
-    background: rgba(15, 23, 42, 0.56);
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    overflow: hidden;
-    pointer-events: auto;
-    box-sizing: border-box;
-}
-#mobile-controls .shoulder-look-pod .touch-btn-shoulder {
-    flex: 1 1 50%;
-    height: 100%;
-    margin: 0;
-    padding: 0;
-    border: none !important;
-    border-radius: 0 !important;
-    background: transparent !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: #f8fafc;
-}
-#mobile-controls .shoulder-look-pod .shoulder-left {
-    padding-right: 14px;
-    border-right: 1px solid rgba(255, 255, 255, 0.1) !important;
-}
-#mobile-controls .shoulder-look-pod .shoulder-right {
-    padding-left: 14px;
-}
-#mobile-controls .shoulder-look-pod .touch-btn-shoulder:active,
-#mobile-controls .shoulder-look-pod .touch-btn-shoulder.active,
-#mobile-controls .shoulder-look-pod .touch-btn-shoulder.is-pressed {
-    background: rgba(56, 189, 248, 0.28) !important;
-    color: #38bdf8 !important;
-    transform: none !important;
-    box-shadow: inset 0 0 10px rgba(56, 189, 248, 0.22) !important;
-}
-.shoulder-car-badge {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    pointer-events: none;
-    color: rgba(248, 250, 252, 0.9);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-@media (pointer: coarse) and (orientation: portrait) {
-    .shoulder-look-pod {
-        width: 108px;
-        height: 30px;
-        border-radius: 9px;
-    }
-    #mobile-controls .shoulder-look-pod .shoulder-left {
-        padding-right: 12px;
-    }
-    #mobile-controls .shoulder-look-pod .shoulder-right {
-        padding-left: 12px;
-    }
 }
 
 /* =========================================================
@@ -1546,12 +1441,10 @@ body.superman-active #top-hud {
     top: max(56px, calc(env(safe-area-inset-top) + 52px));
 }
 
-/* Eski sol/sağ direksiyon oklarını gizle; yerini sağdaki sanal joystick alır */
-#mobile-controls .touch-btn-steer {
+/* Yarı saydam dairesel sanal joystick (yalnızca Superman modunda görünür) */
+body:not(.superman-active) #sim-joystick-wrap {
     display: none !important;
 }
-
-/* Yarı saydam dairesel sanal joystick (sağ taraf: araba + Superman) */
 #sim-joystick-wrap {
     position: fixed;
     right: calc(max(20px, calc(env(safe-area-inset-right) + 14px)) + 25px);
@@ -1591,19 +1484,9 @@ body.superman-active #top-hud {
     border-color: #e0f2fe;
 }
 body.superman-active #sim-joystick-wrap {
-    bottom: max(22px, calc(env(safe-area-inset-bottom) + 14px));
-}
-@media (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
-    body:not(.superman-active) #sim-joystick-wrap {
-        right: max(18px, calc(env(safe-area-inset-right) + 12px));
-        bottom: max(74px, calc(env(safe-area-inset-bottom) + 68px));
-    }
-}
-@media (pointer: coarse) and (orientation: portrait) {
-    body:not(.superman-active) #sim-joystick-wrap {
-        right: max(12px, env(safe-area-inset-right));
-        bottom: max(74px, calc(env(safe-area-inset-bottom) + 68px));
-    }
+    display: flex;
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
 }
 
 #superman-mobile-controls {
