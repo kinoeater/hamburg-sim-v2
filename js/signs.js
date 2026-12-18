@@ -584,39 +584,189 @@ function addSign3DToScene(x, z, type, value = '', azimut = null, overrideRotY = 
 }
 
 // Sokak Etiketleri & Trafik Işıkları
+const _streetLabelEntries = [];
+const _labelProjVec = new THREE.Vector3();
+const _labelAcceptedRects = [];
+
+function drawRoundedRectPath(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+}
+
 function createStreetLabel(text, x, z, isPOI = false, baseY = 0, worldY = null) {
     const c = document.createElement('canvas');
-    c.height = 96;
+    c.height = 112;
     const ctx = c.getContext('2d');
     const label = String(text || '');
-    const spriteH = isPOI ? 4.4 : 2.7;
-    const maxWorldW = isPOI ? 34 : 30;
-    const paddingX = 28;
-    let fontSize = 42;
-    ctx.font = `bold ${fontSize}px sans-serif`;
+    const spriteH = isPOI ? 4.4 : 2.95;
+    const maxWorldW = isPOI ? 34 : 32;
+    const paddingX = 32;
+    let fontSize = isPOI ? 44 : 48;
+    const fontFamily = `700 ${fontSize}px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.font = fontFamily;
     let textWidth = ctx.measureText(label).width;
     const maxCanvasW = c.height * maxWorldW / spriteH;
     if (textWidth + paddingX * 2 > maxCanvasW) {
         fontSize *= (maxCanvasW - paddingX * 2) / textWidth;
-        ctx.font = `bold ${fontSize}px sans-serif`;
+        ctx.font = `700 ${fontSize}px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         textWidth = ctx.measureText(label).width;
     }
-    c.width = Math.ceil(textWidth + paddingX * 2);
-    ctx.fillStyle = isPOI ? 'rgba(255,248,220,0.96)' : 'rgba(255,255,255,0.94)';
-    ctx.fillRect(4, 4, c.width - 8, c.height - 8);
-    ctx.strokeStyle = isPOI ? '#8a2be2' : '#142d5a';
-    ctx.lineWidth = 8;
-    ctx.strokeRect(4, 4, c.width - 8, c.height - 8);
-    ctx.fillStyle = isPOI ? '#3b1055' : '#142d5a';
-    ctx.font = `bold ${fontSize}px sans-serif`;
+    c.width = Math.max(128, Math.ceil(textWidth + paddingX * 2));
+
+    drawRoundedRectPath(ctx, 5, 5, c.width - 10, c.height - 10, 18);
+    ctx.fillStyle = isPOI ? 'rgba(255, 251, 235, 0.97)' : 'rgba(11, 37, 69, 0.95)';
+    ctx.fill();
+
+    ctx.lineWidth = isPOI ? 7 : 6;
+    ctx.strokeStyle = isPOI ? '#5b21b6' : '#ffffff';
+    ctx.stroke();
+
+    if (!isPOI) {
+        drawRoundedRectPath(ctx, 2, 2, c.width - 4, c.height - 4, 20);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(2, 6, 23, 0.75)';
+        ctx.stroke();
+    }
+
+    ctx.font = `700 ${fontSize}px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    if (!isPOI) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.fillText(label, c.width * 0.5 + 2, c.height * 0.5 + 2);
+    }
+    ctx.fillStyle = isPOI ? '#2e1065' : '#ffffff';
     ctx.fillText(label, c.width * 0.5, c.height * 0.5);
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
-    sp.position.set(x, Number.isFinite(worldY) ? worldY : baseY + (isPOI ? 13 : 11.5), z);
-    sp.scale.set(spriteH * c.width / c.height, spriteH, 1);
+
+    const mat = new THREE.SpriteMaterial({
+        map: new THREE.CanvasTexture(c),
+        transparent: true,
+        depthWrite: false
+    });
+    const sp = new THREE.Sprite(mat);
+    const yPos = Number.isFinite(worldY) ? worldY : baseY + (isPOI ? 13 : 11.5);
+    const baseW = spriteH * c.width / c.height;
+    sp.position.set(x, yPos, z);
+    sp.scale.set(baseW, spriteH, 1);
     scene.add(sp);
+
+    _streetLabelEntries.push({
+        sprite: sp,
+        x,
+        z,
+        baseWorldY: yPos,
+        baseW,
+        baseH: spriteH,
+        isPOI: !!isPOI,
+        dist2: 0
+    });
 }
+
+window.updateStreetLabels = function updateStreetLabels(cam) {
+    try {
+        if (!cam || !_streetLabelEntries.length) return;
+        const cx = cam.position.x;
+        const cy = cam.position.y;
+        const cz = cam.position.z;
+        const altFactor = Math.max(0, Math.min(1, (cy - 12) / 55));
+        const maxDist = cy > 30 ? 520 : 280;
+        const maxDist2 = maxDist * maxDist;
+        const maxVisible = cy > 30 ? 18 : 14;
+
+        let writeIdx = 0;
+        const streetCands = [];
+        for (let i = 0; i < _streetLabelEntries.length; i++) {
+            const entry = _streetLabelEntries[i];
+            if (!entry || !entry.sprite || !entry.sprite.parent) continue;
+            _streetLabelEntries[writeIdx++] = entry;
+
+            const dx = entry.x - cx;
+            const dz = entry.z - cz;
+            const d2 = dx * dx + dz * dz;
+            entry.dist2 = d2;
+
+            if (entry.isPOI) {
+                const poiMax2 = 340 * 340;
+                entry.sprite.visible = d2 <= poiMax2;
+                if (entry.sprite.visible) {
+                    const dist = Math.sqrt(d2);
+                    const s = Math.max(0.9, Math.min(2.1, 0.85 + dist * 0.0045 + altFactor * 0.45));
+                    entry.sprite.scale.set(entry.baseW * s, entry.baseH * s, 1);
+                    entry.sprite.position.y = entry.baseWorldY + altFactor * 8;
+                }
+                continue;
+            }
+
+            if (d2 > maxDist2) {
+                entry.sprite.visible = false;
+            } else {
+                streetCands.push(entry);
+            }
+        }
+        _streetLabelEntries.length = writeIdx;
+
+        streetCands.sort((a, b) => a.dist2 - b.dist2);
+        _labelAcceptedRects.length = 0;
+        let visibleCount = 0;
+
+        for (let i = 0; i < streetCands.length; i++) {
+            const entry = streetCands[i];
+            const sp = entry.sprite;
+            if (visibleCount >= maxVisible) {
+                sp.visible = false;
+                continue;
+            }
+
+            const targetY = entry.baseWorldY + altFactor * 16;
+            sp.position.y = targetY;
+
+            _labelProjVec.set(entry.x, targetY, entry.z).project(cam);
+            if (_labelProjVec.z > 1 || Math.abs(_labelProjVec.x) > 1.08 || Math.abs(_labelProjVec.y) > 1.08) {
+                sp.visible = false;
+                continue;
+            }
+
+            const halfW = 0.14;
+            const halfH = 0.065;
+            let overlaps = false;
+            for (let r = 0; r < _labelAcceptedRects.length; r++) {
+                const rect = _labelAcceptedRects[r];
+                if (Math.abs(_labelProjVec.x - rect.x) < (halfW + rect.w) * 0.85 &&
+                    Math.abs(_labelProjVec.y - rect.y) < (halfH + rect.h) * 0.85) {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if (overlaps) {
+                sp.visible = false;
+                continue;
+            }
+
+            _labelAcceptedRects.push({ x: _labelProjVec.x, y: _labelProjVec.y, w: halfW, h: halfH });
+            const dist = Math.sqrt(entry.dist2);
+            const distScale = Math.max(0.85, Math.min(2.75, 0.78 + dist * 0.006 + altFactor * 0.7));
+            sp.scale.set(entry.baseW * distScale, entry.baseH * distScale, 1);
+            if (sp.material) {
+                const fadeStart = maxDist * 0.78;
+                sp.material.opacity = dist > fadeStart
+                    ? Math.max(0.25, 1 - (dist - fadeStart) / (maxDist - fadeStart))
+                    : 1;
+            }
+            sp.visible = true;
+            visibleCount++;
+        }
+    } catch (_) {}
+};
 
 const trafficLights = [];
 const tlPoleGeo = new THREE.CylinderGeometry(0.12, 0.14, 4.2, 6);

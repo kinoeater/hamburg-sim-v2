@@ -300,6 +300,7 @@ let currentFromId = null, currentToId = null, initialSpawn = null, currentEdge =
 let edgeLength = 1, edgeDist = 0, currentLimitKmh = 30, currentIsOneway = false;
 let speed = 0, targetSpeed = 0, turnIntent = 'straight', laneIndexFromRight = 0, forceLeftPass = false;
 let currentLatOffset = 0;
+let deadEndConfirmTimer = 0;
 let inAccelLane = false;
 let onAuxAccelLane = false;
 let activeTurnAnim = null, followCamera = true, camYaw = null, hazardLights = false, warningTimer = null;
@@ -3046,6 +3047,23 @@ function pickNextEdge(prevId, currId, intent, consumeIntent = true) {
         }
     }
 
+    if (intent === 'straight' || (!intent && true)) {
+        const curName = (typeof currentEdge !== 'undefined' && currentEdge && currentEdge.name)
+            ? String(currentEdge.name).trim().toLowerCase()
+            : '';
+        scored.sort((a, b) => {
+            const aName = a.edge && a.edge.name ? String(a.edge.name).trim().toLowerCase() : '';
+            const bName = b.edge && b.edge.name ? String(b.edge.name).trim().toLowerCase() : '';
+            const aBonus = (curName && aName === curName && a.fwdDot > 0.35 ? 0.22 : 0)
+                - (String(a.edge.highway || '').endsWith('_link') ? 0.12 : 0);
+            const bBonus = (curName && bName === curName && b.fwdDot > 0.35 ? 0.22 : 0)
+                - (String(b.edge.highway || '').endsWith('_link') ? 0.12 : 0);
+            return (b.fwdDot + bBonus) - (a.fwdDot + aBonus);
+        });
+        logTurnChoice(scored[0]);
+        return scored[0];
+    }
+
     scored.sort((a, b) => b.fwdDot - a.fwdDot);
     logTurnChoice(scored[0]);
     return scored[0];
@@ -4354,7 +4372,8 @@ function animate() {
     requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
     if (window.isSimulationPaused && window.isSimulationPaused()) {
-        renderer.render(scene, camera);
+        if (typeof window.updateStreetLabels === 'function') window.updateStreetLabels(camera);
+    renderer.render(scene, camera);
         return;
     }
     totalTime += dt;
@@ -5231,6 +5250,7 @@ function animate() {
                 }
             }
         }
+        let atDeadEnd = false;
         while (!activeTurnAnim && speed > 0.1 && edgeDist >= edgeLength) {
             const overflow = edgeDist - edgeLength;
             const pn = roadGraph.get(currentFromId), cn = roadGraph.get(currentToId);
@@ -5238,11 +5258,19 @@ function animate() {
             const prevEdgeWasRb = Boolean(currentEdge && currentEdge.isRoundabout);
             const picked = pickNextEdge(currentFromId, currentToId, turnIntent, true);
             if (!picked || !picked.edge) {
-                edgeDist = edgeLength; speed = 0; targetSpeed = 0;
-                turnHudEl.innerText = currentIsOneway ? "🛑 Harita Sınırı / Yol Sonu (R)" : "🛑 Çıkmaz Sokak (U Dönüşü: U | Sıfırla: R)";
-                turnHudEl.style.color = "#ff5555";
+                atDeadEnd = true;
+                edgeDist = edgeLength;
+                deadEndConfirmTimer = (typeof deadEndConfirmTimer === 'number' ? deadEndConfirmTimer : 0) + dt;
+                speed = Math.max(0, speed - 14.0 * dt);
+                targetSpeed = 0;
+                const realDeadEnd = deadEndConfirmTimer >= 0.45 && (edgeLength >= 6.0 || deadEndConfirmTimer >= 0.75);
+                if (realDeadEnd) {
+                    turnHudEl.innerText = currentIsOneway ? "🛑 Harita Sınırı / Yol Sonu (R)" : "🛑 Çıkmaz Sokak (U Dönüşü: U | Sıfırla: R)";
+                    turnHudEl.style.color = "#ff5555";
+                }
                 break;
             }
+            deadEndConfirmTimer = 0;
             if (!prevEdgeWasRb && picked.edge.isRoundabout) {
                 lastRoundaboutEntryHadSignal = (intentBeforePick === 'right' || intentBeforePick === 'left');
             }
@@ -5275,17 +5303,27 @@ function animate() {
             if (!activeTurnAnim && cn) {
                 const nextToNode = roadGraph.get(picked.edge.to);
                 if (nextToNode) {
+                    const prevLat = currentLatOffset;
                     const newH = Math.atan2(nextToNode.x - cn.x, nextToNode.z - cn.z);
                     const projLat = (car.position.x - cn.x) * (-Math.cos(newH)) + (car.position.z - cn.z) * Math.sin(newH);
                     const isLinkEdge = picked.edge.highway === 'motorway_link' || picked.edge.highway === 'trunk_link';
                     const maxLatBound = isLinkEdge
                         ? Math.max(0, ((picked.edge.width || 5.0) * 0.5) - 1.1)
-                        : ((picked.edge.width || 7.0) * 0.5) + 3.0;
-                    currentLatOffset = Math.max(-maxLatBound, Math.min(maxLatBound, projLat));
+                        : Math.max(0.8, ((picked.edge.width || 7.0) * 0.5) - 0.6);
+                    const minLatBound = (turnIntent === 'straight' && prevLat >= -0.15 && !forceLeftPass && laneIndexFromRight === 0)
+                        ? 0
+                        : -maxLatBound;
+                    let clampedLat = Math.max(minLatBound, Math.min(maxLatBound, projLat));
+                    const maxJump = 1.5;
+                    if (Math.abs(clampedLat - prevLat) > maxJump) {
+                        clampedLat = prevLat + Math.sign(clampedLat - prevLat) * maxJump;
+                    }
+                    currentLatOffset = clampedLat;
                 }
             }
             updateRoadHUD(picked.edge);
         }
+        if (!atDeadEnd) deadEndConfirmTimer = 0;
 
         if (isFreeTrafficEnabled() && window.Cyclists) window.Cyclists.update(dt, typeof trafficLights !== 'undefined' ? trafficLights : []);
         updateUpcomingPriority();
@@ -5867,6 +5905,7 @@ function animate() {
         }
     }
 
+    if (typeof window.updateStreetLabels === 'function') window.updateStreetLabels(camera);
     renderer.render(scene, camera);
 }
 
