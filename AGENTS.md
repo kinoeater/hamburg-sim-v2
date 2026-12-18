@@ -73,10 +73,12 @@
 - Lobi/menü 2 adımlıdır (`Adım 1/2 · Mod Seçimi`, `Adım 2/2 · Bölge / Senaryo Seçimi`); araç seçimi adımı (`#lobby-step-3`) ve menü içi `Kontroller` paneli kaldırılmıştır.
 - Bölge veya senaryo seçildiğinde varsayılan tek araç (`./models/2019_volvo_s60.glb`, gizli `#car-model-select`) ile doğrudan simülasyon başlatılır (`launchFromLobbyTree()`). Kullanılmayan `.glb` model dosyaları şimdilik korunur.
 
-### HUD & Minimap Düzeni
+### HUD & Kontrol Mimarisi
 
-- Sağ üst `#top-right-toolbar` (`display: flex; align-items: center`) içinde 5 yuvarlak ikon tek yatay eksende sıralanır: **Menü (`≡`)** (`margin-right: 6px`), **Ses** (`"Turn sound off"` / `"Turn sound on"` tooltip), **Harita** (yuvarlak minimap aç/kapa), **Gökyüzü** (3'lü gerçekçi preset: `Güneşli`, `Bulutlu`, `Gün Batımı`), **Reset** (`resetCar()` / `resetSimulationFromSuperman()`).
-- Sol üstte yalnızca dijital ekranlı oto teyp (`#left-hud-dock` / `js/cassette.js`), mevcut konumunda (`top: 102px; left: 10px`) koyu zeminli, sarı aktif yol vurgulu ve `N` pusulalı yuvarlak minimap (`border-radius: 50%`), sol altta fren/gaz pedalları ile omuz bakışı kapsülü, sağ altta ise `Sol Şerit` / `Sağ Şerit` butonlarının altında yatayda ortalanmış sanal joystick (`#sim-joystick-wrap`) yer alır.
+- **Üst Sağ 6'lı Yuvarlak İkon Çubuğu (`#top-right-toolbar`):** Menü (`#info-toggle-btn`) · Kamera (`#hud-camera-btn`, yalnızca Araba modunda görünür) · Ses (`#hud-sound-btn`) · Harita (`#hud-map-btn`) · Gökyüzü (`#hud-weather-btn`: Güneşli/Bulutlu/Gün Batımı) · Reset (`#hud-reset-btn`). İkinci kare reset/kamera butonları kaldırılmıştır; tek `#hud-reset-btn` hem Araba hem Superman modunda görünür.
+- **Sol Üst & Minimap:** Dijital ekranlı oto teyp (`#left-hud-dock` / `js/cassette.js`) ve `N` pusulalı yuvarlak minimap (`#minimap-canvas`, `border-radius: 50%`).
+- **Araba (Drive) Modu Mobil HUD:** Sol altta `◀` (`arrowleft`) / `▶` (`arrowright`) yön butonları ve hemen üstünde tek tetiklemeli `#touch-uturn-btn` (U Dönüşü); sağ altta Fren (`s`) + Gaz (`w`) pedalları; şerit butonları (`f`/`g`) yalnızca 2+ şeritli yollarda (`.is-multi-lane`) görünür; 360° joystick Araba modunda gizlidir; hız göstergesi (`#bottom-right`) alt-ortada yalnızca görsel kompakt rozettir; omuz bakışı (`z`/`x`) buton yerine canvas üzerinde yatay kaydır-tut (swipe-and-hold) ile çalışır.
+- **Superman Modu Mobil HUD:** Sol altta tekil 360° joystick (`#sim-joystick-wrap`); sağ altta 2×2 aksiyon bloğu (`#superman-land-btn`, `⚡`, `▲`, `▼`). Yerde yürürken `▲` ve `▼` gizlidir, havadayken `.superman-flying` sınıfıyla açılır.
 
 ## Kritik Uyarılar / Yapılmaması Gerekenler (Geçmiş Hata Tecrübeleri)
 
@@ -86,10 +88,14 @@
 - Model yönünü global araç dönüşüne sabitlemeyin; Volvo gibi istisnalar HTML seçeneğindeki `data-rot-y` ile modele özel uygulanır. Ofset `Box3` ve sinyal lambası yerleşiminden önce uygulanmalıdır.
 - Köprü kesişim/yükseklik filtrelerini, multipolygon `holes` desteğini ve bisiklet geçidi açı kontrolünü basitleştirirken önce mevcut kaynakta bunların kullandığı gerçek veri/katmanları takip edin. Geniş kapsamlı yeniden üretim, kullanıcı açıkça istemedikçe üretilmiş JSON/PBF/model dosyalarını değiştirmemelidir.
 
-## Zorunlu Doğrulama ve Çalışma Disiplini
+## Dokunulmaması Gereken Hassas Alanlar & Tasarım İlkesi
 
-- Değişikliği ilgili dosya ve işlevlerle sınırlayın (cerrahi değişiklik disiplini: `js/map.js`, `js/main.js` gibi büyük dosyalarda görev dışı sistemlere dokunmayın); mevcut kullanıcı değişikliklerini geri almayın ve üretilmiş veriyi gereksiz yere yeniden yazmayın.
-- Düzenleme sonrası `node --check` (ilgili JS dosyaları için) ve `git diff --stat` / `git diff --check` çalıştırın.
-- Python filtresi değiştiğinde `python3 -m py_compile pbf_filtrele.py` çalıştırın.
-- Her değişiklikte `git diff --check` ile whitespace/patch temizliğini doğrulayın; davranış değişikliği varsa en küçük ilgili testi veya doğrulamayı da çalıştırın.
-- Dokümantasyon değişikliğinde kod doğrulaması gerekmiyorsa gereksiz veri üretimi veya bağımlılık kurulumu yapmayın.
+- **Dokunulmaması gerekenler:** `js/map.js` içindeki `pickNextEdge` / Y-ayrımı ve çıkmaz sokak yönelim mantığı, üretilmiş `data/regions/*.json` / `*.pbf` verileri, `pbf_filtrele.py` (açıkça istenmedikçe) ve `sw.js` içindeki harici origin (Overpass/Nominatim/CDN) atlama kuralı.
+- **Tasarım ilkesi ("Less is more"):** Gereksiz karmaşıklıktan (ör. OSRM/Overpass koridor yükleme gibi) kaçının; mevcut stabil `main` mimarisini koruyun.
+
+## Token Tasarrufu, Doğrulama & Çalışma Disiplini
+
+- Yalnızca görevde belirtilen dosyalara bakıp düzenleyin; tüm repoyu gereksiz yere taramayın ve büyük dosyalarda görev dışı sistemlere dokunmayın.
+- Her görev sonunda yalnızca değişen JS dosyalarında `node --check`, ardından `git diff --stat` ve `git diff --check` çalıştırın (`pbf_filtrele.py` değişirse `python3 -m py_compile pbf_filtrele.py`).
+- Asla Playwright, tarayıcı veya yerel sunucu başlatmayın.
+- Mevcut kullanıcı değişikliklerini geri almayın; dokümantasyon değişikliğinde gereksiz veri üretimi veya bağımlılık kurulumu yapmayın.
