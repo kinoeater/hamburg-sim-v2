@@ -4372,7 +4372,8 @@ function animate() {
     requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
     if (window.isSimulationPaused && window.isSimulationPaused()) {
-        renderer.render(scene, camera);
+        if (typeof window.updateStreetLabels === 'function') window.updateStreetLabels(camera);
+    renderer.render(scene, camera);
         return;
     }
     totalTime += dt;
@@ -5904,6 +5905,7 @@ function animate() {
         }
     }
 
+    if (typeof window.updateStreetLabels === 'function') window.updateStreetLabels(camera);
     renderer.render(scene, camera);
 }
 
