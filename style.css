@@ -150,19 +150,6 @@ body:not(.touch-controls-on) #mobile-controls .touch-cluster-top-right {
     font-size: 22px; font-weight: bold; text-align: right; min-width: 56px;
 }
 #hud span { font-size: 11px; color: #ccc; display: block; font-weight: normal; }
-#info-toggle-btn {
-    width: 100%;
-    background: rgba(15, 23, 42, 0.9);
-    color: #fff;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    border-radius: 6px;
-    padding: 6px 12px;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    text-align: left;
-}
-#info-toggle-btn:hover { background: rgba(30, 41, 59, 0.95); }
 #info.collapsed { width: auto; min-width: 0; padding: 6px; }
 #info.collapsed #info-body { display: none; }
 #info:not(.collapsed) #info-body { margin-top: 8px; }
@@ -342,19 +329,6 @@ body:not(.touch-controls-on) #mobile-controls .touch-cluster-top-right {
         top: max(6px, env(safe-area-inset-top));
         left: max(8px, env(safe-area-inset-left));
     }
-    #info-toggle-btn {
-        width: 34px;
-        height: 34px;
-        padding: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 16px;
-        border-radius: 8px;
-        background: rgba(15, 23, 42, 0.55);
-        border: 1px solid rgba(255, 255, 255, 0.25);
-        backdrop-filter: blur(4px);
-    }
 
     #minimap-hint {
         height: 34px;
@@ -372,7 +346,7 @@ body:not(.touch-controls-on) #mobile-controls .touch-cluster-top-right {
         max-height: min(220px, 48dvh) !important;
     }
     #mobile-controls .touch-cluster-top-right {
-        top: max(6px, env(safe-area-inset-top));
+        top: max(50px, calc(env(safe-area-inset-top) + 46px));
         right: max(8px, env(safe-area-inset-right));
         flex-direction: row;
         align-items: center;
@@ -478,7 +452,8 @@ body:not(.touch-controls-on) #mobile-controls .touch-cluster-top-right {
     #mobile-controls .touch-cluster-right {
         right: max(18px, calc(env(safe-area-inset-right) + 12px));
         bottom: max(200px, calc(env(safe-area-inset-bottom) + 194px));
-        align-items: flex-end;
+        width: 114px;
+        align-items: center;
         gap: 6px;
     }
     #mobile-controls .touch-row {
@@ -493,7 +468,8 @@ body:not(.touch-controls-on) #mobile-controls .touch-cluster-top-right {
 #mobile-controls .touch-cluster-right {
     right: max(20px, calc(env(safe-area-inset-right) + 14px));
     bottom: max(232px, calc(env(safe-area-inset-bottom) + 224px));
-    align-items: flex-end;
+    width: 164px;
+    align-items: center;
 }
 #mobile-controls .touch-row-pedals {
     align-items: flex-end;
@@ -645,7 +621,8 @@ body:not(.touch-controls-on) #mobile-controls .touch-cluster-top-right {
     #mobile-controls .touch-cluster-right {
         right: max(12px, env(safe-area-inset-right));
         bottom: max(200px, calc(env(safe-area-inset-bottom) + 194px));
-        align-items: flex-end;
+        width: 114px;
+        align-items: center;
         gap: 5px;
     }
     #mobile-controls .touch-row {
@@ -734,8 +711,6 @@ body.exam-arena-active #exam-arena-guide {
     vertical-align: middle;
     flex-shrink: 0;
 }
-#info-toggle-btn,
-#minimap-hint,
 #mobile-controls .touch-cluster-left {
     left: max(18px, calc(env(safe-area-inset-left) + 12px));
     bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px));
@@ -744,7 +719,8 @@ body.exam-arena-active #exam-arena-guide {
 #mobile-controls .touch-cluster-right {
     right: max(20px, calc(env(safe-area-inset-right) + 14px));
     bottom: max(232px, calc(env(safe-area-inset-bottom) + 224px));
-    align-items: flex-end;
+    width: 164px;
+    align-items: center;
 }
 #mobile-controls .touch-row-pedals {
     align-items: flex-end;
@@ -1609,7 +1585,7 @@ body.superman-active #top-hud {
 /* Yarı saydam dairesel sanal joystick (sağ taraf: araba + Superman) */
 #sim-joystick-wrap {
     position: fixed;
-    right: max(20px, calc(env(safe-area-inset-right) + 14px));
+    right: calc(max(20px, calc(env(safe-area-inset-right) + 14px)) + 25px);
     bottom: max(104px, calc(env(safe-area-inset-bottom) + 96px));
     width: 114px;
     height: 114px;
@@ -1650,11 +1626,13 @@ body.superman-active #sim-joystick-wrap {
 }
 @media (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
     body:not(.superman-active) #sim-joystick-wrap {
+        right: max(18px, calc(env(safe-area-inset-right) + 12px));
         bottom: max(74px, calc(env(safe-area-inset-bottom) + 68px));
     }
 }
 @media (pointer: coarse) and (orientation: portrait) {
     body:not(.superman-active) #sim-joystick-wrap {
+        right: max(12px, env(safe-area-inset-right));
         bottom: max(74px, calc(env(safe-area-inset-bottom) + 68px));
     }
 }
@@ -1914,6 +1892,143 @@ body.superman-active #hud-reset-btn {
     border-color: rgba(239, 68, 68, 0.55);
     color: #fecaca;
 }
+
+/* =========================================================
+   SAĞ ÜST YUVARLAK İKON ÇUBUĞU & YUVARLAK MİNİMAP
+   ========================================================= */
+#top-right-toolbar {
+    position: fixed;
+    top: max(10px, env(safe-area-inset-top));
+    right: max(12px, env(safe-area-inset-right));
+    z-index: 70;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+body.menu-open #top-right-toolbar {
+    display: none !important;
+}
+.tr-icon-btn,
+#info-toggle-btn.tr-icon-btn,
+#hud-reset-btn.tr-icon-btn {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border-radius: 50%;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    color: #f8fafc;
+    font-size: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+#info-toggle-btn.tr-menu-btn {
+    position: relative;
+    top: auto;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    align-items: center;
+    margin-right: 6px;
+}
+.tr-icon-btn:hover {
+    border-color: rgba(56, 189, 248, 0.7);
+    background: rgba(30, 41, 59, 0.86);
+}
+.tr-icon-btn:active {
+    transform: scale(0.94);
+}
+.tr-icon-btn.is-active {
+    border-color: rgba(56, 189, 248, 0.8);
+    background: rgba(2, 132, 199, 0.42);
+}
+.tr-icon-btn.is-muted {
+    border-color: rgba(248, 113, 113, 0.65);
+    color: #fca5a5;
+}
+.tr-icon-btn[data-tooltip]:hover::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: rgba(15, 23, 42, 0.94);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    color: #f8fafc;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.tr-weather-wrap {
+    position: relative;
+}
+.tr-weather-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px;
+    min-width: 134px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+.tr-weather-menu.is-open {
+    display: flex;
+}
+.tr-weather-opt {
+    text-align: left;
+    padding: 6px 9px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.tr-weather-opt:hover {
+    background: rgba(51, 65, 85, 0.8);
+}
+.tr-weather-opt.is-active {
+    background: rgba(2, 132, 199, 0.35);
+    border-color: rgba(56, 189, 248, 0.65);
+    color: #ffffff;
+}
+#minimap-canvas {
+    border-radius: 50% !important;
+    transition: opacity 0.22s ease, transform 0.22s ease;
+}
+@media (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
+    #top-right-toolbar {
+        top: max(6px, env(safe-area-inset-top));
+        right: max(8px, env(safe-area-inset-right));
+        gap: 6px;
+    }
+    .tr-icon-btn,
+    #info-toggle-btn.tr-icon-btn,
+    #hud-reset-btn.tr-icon-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        font-size: 15px;
+    }
+}
 .address-confirm-btn {
     padding: 6px 10px;
     border-radius: 6px;
@@ -2031,6 +2146,143 @@ body.superman-active #hud-reset-btn {
 .custom-loc-status.is-error {
     border-color: rgba(239, 68, 68, 0.55);
     color: #fecaca;
+}
+
+/* =========================================================
+   SAĞ ÜST YUVARLAK İKON ÇUBUĞU & YUVARLAK MİNİMAP
+   ========================================================= */
+#top-right-toolbar {
+    position: fixed;
+    top: max(10px, env(safe-area-inset-top));
+    right: max(12px, env(safe-area-inset-right));
+    z-index: 70;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+body.menu-open #top-right-toolbar {
+    display: none !important;
+}
+.tr-icon-btn,
+#info-toggle-btn.tr-icon-btn,
+#hud-reset-btn.tr-icon-btn {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border-radius: 50%;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    color: #f8fafc;
+    font-size: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+#info-toggle-btn.tr-menu-btn {
+    position: relative;
+    top: auto;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    align-items: center;
+    margin-right: 6px;
+}
+.tr-icon-btn:hover {
+    border-color: rgba(56, 189, 248, 0.7);
+    background: rgba(30, 41, 59, 0.86);
+}
+.tr-icon-btn:active {
+    transform: scale(0.94);
+}
+.tr-icon-btn.is-active {
+    border-color: rgba(56, 189, 248, 0.8);
+    background: rgba(2, 132, 199, 0.42);
+}
+.tr-icon-btn.is-muted {
+    border-color: rgba(248, 113, 113, 0.65);
+    color: #fca5a5;
+}
+.tr-icon-btn[data-tooltip]:hover::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: rgba(15, 23, 42, 0.94);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    color: #f8fafc;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.tr-weather-wrap {
+    position: relative;
+}
+.tr-weather-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px;
+    min-width: 134px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+.tr-weather-menu.is-open {
+    display: flex;
+}
+.tr-weather-opt {
+    text-align: left;
+    padding: 6px 9px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.tr-weather-opt:hover {
+    background: rgba(51, 65, 85, 0.8);
+}
+.tr-weather-opt.is-active {
+    background: rgba(2, 132, 199, 0.35);
+    border-color: rgba(56, 189, 248, 0.65);
+    color: #ffffff;
+}
+#minimap-canvas {
+    border-radius: 50% !important;
+    transition: opacity 0.22s ease, transform 0.22s ease;
+}
+@media (pointer: coarse) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
+    #top-right-toolbar {
+        top: max(6px, env(safe-area-inset-top));
+        right: max(8px, env(safe-area-inset-right));
+        gap: 6px;
+    }
+    .tr-icon-btn,
+    #info-toggle-btn.tr-icon-btn,
+    #hud-reset-btn.tr-icon-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        font-size: 15px;
+    }
 }
 .address-error-msg {
     margin-bottom: 6px;

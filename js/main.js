@@ -124,7 +124,8 @@ const atmosphere = (() => {
             uCamOffset: { value: new THREE.Vector2(0, 0) },
             uLitColor: { value: state.cCloudLitHigh.clone() },
             uShadeColor: { value: state.cCloudShadeHigh.clone() },
-            uSunDir: { value: state.sunDir.clone() }
+            uSunDir: { value: state.sunDir.clone() },
+            uCloudAlpha: { value: 0.78 }
         };
 
         const cloudMat = new THREE.ShaderMaterial({
@@ -149,6 +150,7 @@ const atmosphere = (() => {
                 uniform vec3 uLitColor;
                 uniform vec3 uShadeColor;
                 uniform vec3 uSunDir;
+                uniform float uCloudAlpha;
                 varying vec2 vWorldXZ;
                 varying float vDist;
 
@@ -191,7 +193,7 @@ const atmosphere = (() => {
 
                     float alpha = smoothstep(0.49, 0.74, density);
                     float edgeFade = 1.0 - smoothstep(950.0, 1620.0, vDist);
-                    alpha *= edgeFade * 0.84;
+                    alpha *= edgeFade * uCloudAlpha;
                     if (alpha < 0.01) discard;
 
                     float shadeMix = smoothstep(0.46, 0.76, n1);
@@ -213,69 +215,112 @@ const atmosphere = (() => {
         // Fallback: static background and fog remain active
     }
 
+    const WEATHER_PRESETS = {
+        sunny: {
+            elev: 0.82,
+            azim: -0.52,
+            sunElev: 0.88,
+            zenith: new THREE.Color(0x2364b8),
+            horizon: new THREE.Color(0xc2ddf5),
+            sun: new THREE.Color(0xfff6dc),
+            cloudLit: new THREE.Color(0xffffff),
+            cloudShade: new THREE.Color(0xa9c3df),
+            cloudAlpha: 0.72,
+            dirInt: 0.78,
+            ambCol: new THREE.Color(0xfff9ee),
+            ambInt: 0.46,
+            hemiSky: new THREE.Color(0x87cefa),
+            hemiGnd: new THREE.Color(0x5c7a52),
+            hemiInt: 0.36,
+            fogDensity: 0.00145
+        },
+        cloudy: {
+            elev: 0.62,
+            azim: -0.35,
+            sunElev: 0.45,
+            zenith: new THREE.Color(0x4e6378),
+            horizon: new THREE.Color(0x9aaab8),
+            sun: new THREE.Color(0xdbe4ee),
+            cloudLit: new THREE.Color(0xd8e0e8),
+            cloudShade: new THREE.Color(0x7c8a99),
+            cloudAlpha: 1.32,
+            dirInt: 0.34,
+            ambCol: new THREE.Color(0xe6edf5),
+            ambInt: 0.56,
+            hemiSky: new THREE.Color(0x9fb0c2),
+            hemiGnd: new THREE.Color(0x4d5a48),
+            hemiInt: 0.42,
+            fogDensity: 0.0022
+        },
+        sunset: {
+            elev: 0.14,
+            azim: -0.72,
+            sunElev: 0.08,
+            zenith: new THREE.Color(0x1f3563),
+            horizon: new THREE.Color(0xd9824c),
+            sun: new THREE.Color(0xffad66),
+            cloudLit: new THREE.Color(0xffbe8a),
+            cloudShade: new THREE.Color(0x6b5a73),
+            cloudAlpha: 0.82,
+            dirInt: 0.56,
+            ambCol: new THREE.Color(0xffdec2),
+            ambInt: 0.42,
+            hemiSky: new THREE.Color(0xe09b6b),
+            hemiGnd: new THREE.Color(0x4a4036),
+            hemiInt: 0.30,
+            fogDensity: 0.00205
+        }
+    };
+    state.weatherMode = 'sunny';
+
+    function applyWeatherPreset(mode) {
+        const cfg = WEATHER_PRESETS[mode] || WEATHER_PRESETS.sunny;
+        state.weatherMode = WEATHER_PRESETS[mode] ? mode : 'sunny';
+        const cosE = Math.cos(cfg.elev);
+        state.sunDir.set(cosE * Math.sin(cfg.azim), Math.sin(cfg.elev), -cosE * Math.cos(cfg.azim)).normalize();
+
+        if (state.skyDome && state.skyUniforms) {
+            state.skyDome.position.copy(camera.position);
+            state.skyUniforms.uSunDir.value.copy(state.sunDir);
+            state.skyUniforms.uZenithColor.value.copy(cfg.zenith);
+            state.skyUniforms.uHorizonColor.value.copy(cfg.horizon);
+            state.skyUniforms.uSunColor.value.copy(cfg.sun);
+            state.skyUniforms.uSunElev.value = cfg.sunElev;
+        }
+        if (state.cloudPlane && state.cloudUniforms) {
+            state.cloudPlane.position.set(camera.position.x, 225, camera.position.z);
+            state.cloudUniforms.uLitColor.value.copy(cfg.cloudLit);
+            state.cloudUniforms.uShadeColor.value.copy(cfg.cloudShade);
+            state.cloudUniforms.uSunDir.value.copy(state.sunDir);
+            state.cloudUniforms.uCloudAlpha.value = cfg.cloudAlpha;
+        }
+        dirLight.position.copy(state.sunDir).multiplyScalar(420);
+        dirLight.color.copy(cfg.sun);
+        dirLight.intensity = cfg.dirInt;
+        ambientLight.color.copy(cfg.ambCol);
+        ambientLight.intensity = cfg.ambInt;
+        hemiLight.color.copy(cfg.hemiSky);
+        hemiLight.groundColor.copy(cfg.hemiGnd);
+        hemiLight.intensity = cfg.hemiInt;
+        if (scene.fog) {
+            scene.fog.color.copy(cfg.horizon);
+            if (typeof scene.fog.density === 'number') scene.fog.density = cfg.fogDensity;
+        }
+        if (scene.background && scene.background.isColor) scene.background.copy(cfg.horizon);
+    }
+
     function update(dt, elapsed) {
         try {
-            state.phase += (dt || 0) * 0.032;
-            const cycle = 0.5 + 0.5 * Math.sin(state.phase); // 0 = low golden sun, 1 = high bright sun
-            const elev = 0.11 + cycle * 0.88; // ~6 deg to ~57 deg
-            const azim = -0.65 + (state.phase * 0.22);
-
-            const cosE = Math.cos(elev);
-            state.sunDir.set(
-                cosE * Math.sin(azim),
-                Math.sin(elev),
-                -cosE * Math.cos(azim)
-            ).normalize();
-
-            state.tmpZenith.copy(state.cZenithLow).lerp(state.cZenithHigh, cycle);
-            state.tmpHorizon.copy(state.cHorizonLow).lerp(state.cHorizonHigh, cycle);
-            state.tmpSun.copy(state.cSunLow).lerp(state.cSunHigh, cycle);
-            state.tmpCloudLit.copy(state.cCloudLitLow).lerp(state.cCloudLitHigh, cycle);
-            state.tmpCloudShade.copy(state.cCloudShadeLow).lerp(state.cCloudShadeHigh, cycle);
-
-            if (state.skyDome && state.skyUniforms) {
-                state.skyDome.position.copy(camera.position);
-                state.skyUniforms.uSunDir.value.copy(state.sunDir);
-                state.skyUniforms.uZenithColor.value.copy(state.tmpZenith);
-                state.skyUniforms.uHorizonColor.value.copy(state.tmpHorizon);
-                state.skyUniforms.uSunColor.value.copy(state.tmpSun);
-                state.skyUniforms.uSunElev.value = cycle;
-            }
-
+            if (state.skyDome) state.skyDome.position.copy(camera.position);
             if (state.cloudPlane && state.cloudUniforms) {
                 state.cloudPlane.position.set(camera.position.x, 225, camera.position.z);
                 state.cloudUniforms.uTime.value = elapsed || 0;
-                state.cloudUniforms.uCamOffset.value.set(0, 0);
-                state.cloudUniforms.uLitColor.value.copy(state.tmpCloudLit);
-                state.cloudUniforms.uShadeColor.value.copy(state.tmpCloudShade);
-                state.cloudUniforms.uSunDir.value.copy(state.sunDir);
-            }
-
-            dirLight.position.copy(state.sunDir).multiplyScalar(420);
-            dirLight.color.copy(state.tmpSun);
-            dirLight.intensity = 0.52 + cycle * 0.26;
-
-            ambientLight.color.copy(state.cAmbLow).lerp(state.cAmbHigh, cycle);
-            ambientLight.intensity = 0.40 + cycle * 0.08;
-
-            hemiLight.color.copy(state.cHemiSkyLow).lerp(state.cHemiSkyHigh, cycle);
-            hemiLight.groundColor.copy(state.cHemiGndLow).lerp(state.cHemiGndHigh, cycle);
-            hemiLight.intensity = 0.28 + cycle * 0.08;
-
-            if (scene.fog) {
-                scene.fog.color.copy(state.tmpHorizon);
-                if (typeof scene.fog.density === 'number') {
-                    scene.fog.density = 0.00235 - cycle * 0.00065;
-                }
-            }
-            if (scene.background && scene.background.isColor) {
-                scene.background.copy(state.tmpHorizon);
             }
         } catch (_) {}
     }
 
-    update(0, 0);
-    return { update };
+    applyWeatherPreset('sunny');
+    return { update, setWeatherMode: applyWeatherPreset, getWeatherMode: () => state.weatherMode };
 })();
 
 const plane = new THREE.Mesh(
@@ -6079,11 +6124,13 @@ const minimapCanvas = (() => {
         'height:240px',
         'max-width:min(240px, 44vw)',
         'max-height:min(240px, 44vw)',
-        'border-radius:12px',
-        'background:rgba(15,23,42,0.85)',
-        'border:2px solid rgba(255,255,255,0.25)',
-        'box-shadow:0 10px 28px rgba(0,0,0,0.45)',
+        'border-radius:50%',
+        'background:rgba(10,16,13,0.90)',
+        'border:1.5px solid rgba(255,255,255,0.28)',
+        'box-shadow:0 10px 28px rgba(0,0,0,0.52)',
         'display:none',
+        'opacity:0',
+        'transform:scale(0.95)',
         'pointer-events:auto',
         'cursor:pointer'
     ].join(';');
@@ -6116,13 +6163,27 @@ const minimapHintEl = (() => {
     el.addEventListener('click', () => toggleMinimap());
     const slot = document.getElementById('minimap-hint-slot');
     if (slot) slot.appendChild(el);
-    else if (document.body) document.body.appendChild(el);
     return el;
 })();
 
 function syncMinimapUI() {
-    minimapCanvas.style.display = minimapVisible ? 'block' : 'none';
+    if (minimapVisible) {
+        minimapCanvas.style.display = 'block';
+        requestAnimationFrame(() => {
+            minimapCanvas.style.opacity = '1';
+            minimapCanvas.style.transform = 'scale(1)';
+        });
+    } else {
+        minimapCanvas.style.opacity = '0';
+        minimapCanvas.style.transform = 'scale(0.95)';
+        minimapCanvas.style.display = 'none';
+    }
     minimapCanvas.classList.toggle('is-open', minimapVisible);
+    const topRightMapBtn = document.getElementById('hud-map-btn');
+    if (topRightMapBtn) {
+        topRightMapBtn.classList.toggle('is-active', minimapVisible);
+        topRightMapBtn.setAttribute('aria-pressed', minimapVisible ? 'true' : 'false');
+    }
     if (minimapHintEl) {
         minimapHintEl.classList.toggle('is-open', minimapVisible);
         minimapHintEl.style.opacity = minimapVisible ? '0.9' : '0.95';
@@ -6149,7 +6210,8 @@ function renderMinimap() {
 
     const isSupermanTrack = !!(window.SupermanMode && window.SupermanMode.active && window.SupermanMode.position);
     const cx = MINIMAP_SIZE * 0.5;
-    const cy = MINIMAP_SIZE * 0.65;
+    const cy = MINIMAP_SIZE * 0.55;
+    const radius = MINIMAP_SIZE * 0.5 - 1;
     const px = isSupermanTrack ? window.SupermanMode.position.x : car.position.x;
     const pz = isSupermanTrack ? window.SupermanMode.position.z : car.position.z;
     const trackYaw = isSupermanTrack ? (window.SupermanMode.yaw || 0) : car.rotation.y;
@@ -6161,9 +6223,11 @@ function renderMinimap() {
 
     ctx.save();
     ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') ctx.roundRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE, 10);
-    else ctx.rect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
+    ctx.arc(MINIMAP_SIZE * 0.5, MINIMAP_SIZE * 0.5, radius, 0, Math.PI * 2);
     ctx.clip();
+
+    ctx.fillStyle = '#0b1410';
+    ctx.fillRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
 
     // Heading-Up dönüşümü: araç önü daima yukarı (12 yönü) bakar
     ctx.save();
@@ -6239,6 +6303,20 @@ function renderMinimap() {
         ctx.stroke();
     }
 
+    // Aktif/bulunulan yol vurgusu (sarı ton)
+    if (typeof currentFromId !== 'undefined' && typeof currentToId !== 'undefined' && currentFromId && currentToId) {
+        const cfn = roadGraph.get(currentFromId);
+        const ctn = roadGraph.get(currentToId);
+        if (cfn && ctn) {
+            ctx.strokeStyle = '#facc15';
+            ctx.lineWidth = 4.0;
+            ctx.beginPath();
+            ctx.moveTo((cfn.x - px) * MINIMAP_SCALE, (cfn.z - pz) * MINIMAP_SCALE);
+            ctx.lineTo((ctn.x - px) * MINIMAP_SCALE, (ctn.z - pz) * MINIMAP_SCALE);
+            ctx.stroke();
+        }
+    }
+
     // 2. Aktif rota çizgisi
     const activeRoute = (Array.isArray(window.activeRouteNodes) && window.activeRouteNodes.length >= 2)
         ? window.activeRouteNodes
@@ -6283,7 +6361,7 @@ function renderMinimap() {
             if (usedNames.has(c.name)) continue;
             const sx = cx + c.mx * cosR - c.my * sinR;
             const sy = cy + c.mx * sinR + c.my * cosR;
-            if (sx < 28 || sx > MINIMAP_SIZE - 28 || sy < 22 || sy > MINIMAP_SIZE - 16) continue;
+            if (Math.hypot(sx - MINIMAP_SIZE * 0.5, sy - MINIMAP_SIZE * 0.5) > MINIMAP_SIZE * 0.5 - 24) continue;
             if (Math.hypot(sx - cx, sy - cy) < 22) continue;
 
             let tooClose = false;
@@ -6333,6 +6411,26 @@ function renderMinimap() {
         ctx.stroke();
     }
 
+    // Kuzey (N) göstergesi
+    const nAng = mapRot - Math.PI * 0.5;
+    const nR = MINIMAP_SIZE * 0.5 - 14;
+    const nx = MINIMAP_SIZE * 0.5 + Math.cos(nAng) * nR;
+    const ny = MINIMAP_SIZE * 0.5 + Math.sin(nAng) * nR;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.beginPath();
+    ctx.arc(nx, ny, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', nx, ny + 0.5);
+    ctx.restore();
+
     // 3. Oyuncu aracı ikonu (cx, cy noktasında sabit tam yukarı bakar)
     ctx.save();
     ctx.translate(cx, cy);
@@ -6348,30 +6446,6 @@ function renderMinimap() {
     ctx.fill();
     ctx.stroke();
     ctx.restore();
-
-    // 4. Sağ üst köşede araç açısına göre dönen Kuzey (N) pusula göstergesi
-    const compassX = MINIMAP_SIZE - 22;
-    const compassY = 22;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(compassX, compassY, 14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    const nx = compassX + Math.sin(mapRot) * 10;
-    const ny = compassY - Math.cos(mapRot) * 10;
-    ctx.fillStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.arc(nx, ny, 3.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#f87171';
-    ctx.font = '800 10px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('N', compassX, compassY + 0.5);
 
     ctx.restore();
 }
@@ -6965,3 +7039,106 @@ window.addEventListener('resize', () => {
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
 });
+
+(function initTopRightToolbar() {
+    const soundBtn = document.getElementById('hud-sound-btn');
+    const mapBtn = document.getElementById('hud-map-btn');
+    const weatherBtn = document.getElementById('hud-weather-btn');
+    const weatherMenu = document.getElementById('hud-weather-menu');
+
+    let simMuted = false;
+    let pausedCassetteByMute = false;
+    let pausedSupermanByMute = false;
+
+    const speakerOnSvg = '<svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+    const speakerOffSvg = '<svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+
+    function applySimMute(muted) {
+        simMuted = !!muted;
+        window.__simAudioMuted = simMuted;
+        try {
+            document.querySelectorAll('audio, video').forEach(el => { el.muted = simMuted; });
+            if (simMuted && window.speechSynthesis) window.speechSynthesis.cancel();
+        } catch (_) {}
+
+        if (window.CarCassette) {
+            if (simMuted && typeof window.CarCassette.isPlaying === 'function' && window.CarCassette.isPlaying()) {
+                pausedCassetteByMute = true;
+                window.CarCassette.togglePlayPause();
+            } else if (!simMuted && pausedCassetteByMute && typeof window.CarCassette.isPlaying === 'function' && !window.CarCassette.isPlaying()) {
+                pausedCassetteByMute = false;
+                window.CarCassette.togglePlayPause();
+            } else if (!simMuted) {
+                pausedCassetteByMute = false;
+            }
+        }
+        if (window.SupermanMode && typeof window.SupermanMode.setThemeEnabled === 'function') {
+            if (simMuted && typeof window.SupermanMode.isThemeEnabled === 'function' && window.SupermanMode.isThemeEnabled()) {
+                pausedSupermanByMute = true;
+                window.SupermanMode.setThemeEnabled(false);
+            } else if (!simMuted && pausedSupermanByMute) {
+                pausedSupermanByMute = false;
+                window.SupermanMode.setThemeEnabled(true);
+            }
+        }
+
+        if (soundBtn) {
+            const tip = simMuted ? 'Turn sound on' : 'Turn sound off';
+            soundBtn.innerHTML = simMuted ? speakerOffSvg : speakerOnSvg;
+            soundBtn.classList.toggle('is-muted', simMuted);
+            soundBtn.setAttribute('aria-pressed', simMuted ? 'true' : 'false');
+            soundBtn.setAttribute('title', tip);
+            soundBtn.setAttribute('data-tooltip', tip);
+            soundBtn.setAttribute('aria-label', tip);
+        }
+    }
+
+    if (soundBtn) {
+        soundBtn.addEventListener('click', () => {
+            applySimMute(!simMuted);
+            soundBtn.blur();
+        });
+    }
+
+    if (mapBtn) {
+        mapBtn.addEventListener('click', () => {
+            toggleMinimap();
+            mapBtn.blur();
+        });
+    }
+
+    if (weatherBtn && weatherMenu) {
+        const iconMap = { sunny: '☀️', cloudy: '☁️', sunset: '🌅' };
+        weatherBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const open = !weatherMenu.classList.contains('is-open');
+            weatherMenu.classList.toggle('is-open', open);
+            weatherMenu.setAttribute('aria-hidden', open ? 'false' : 'true');
+            weatherBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            weatherBtn.blur();
+        });
+        weatherMenu.querySelectorAll('.tr-weather-opt').forEach(opt => {
+            opt.addEventListener('click', () => {
+                const mode = opt.getAttribute('data-weather') || 'sunny';
+                if (typeof atmosphere !== 'undefined' && typeof atmosphere.setWeatherMode === 'function') {
+                    atmosphere.setWeatherMode(mode);
+                }
+                weatherBtn.textContent = iconMap[mode] || '☀️';
+                weatherMenu.querySelectorAll('.tr-weather-opt').forEach(b => {
+                    b.classList.toggle('is-active', b === opt);
+                });
+                weatherMenu.classList.remove('is-open');
+                weatherMenu.setAttribute('aria-hidden', 'true');
+                weatherBtn.setAttribute('aria-expanded', 'false');
+                opt.blur();
+            });
+        });
+        document.addEventListener('pointerdown', (e) => {
+            if (!weatherMenu.classList.contains('is-open')) return;
+            if (weatherMenu.contains(e.target) || weatherBtn.contains(e.target)) return;
+            weatherMenu.classList.remove('is-open');
+            weatherMenu.setAttribute('aria-hidden', 'true');
+            weatherBtn.setAttribute('aria-expanded', 'false');
+        });
+    }
+})();

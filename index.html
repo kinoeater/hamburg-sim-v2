@@ -403,17 +403,6 @@
     </div>
 
     <div id="left-hud-dock">
-        <div id="left-hud-top-row" class="left-hud-top-row">
-            <div id="info" class="collapsed">
-                <button id="info-toggle-btn" aria-label="Menü" onclick="toggleInfoPanel(); this.blur();"><svg class="hud-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg><span class="btn-label"> Menü</span></button>
-            </div>
-            <div id="minimap-hint-slot"></div>
-            <button type="button" id="hud-reset-btn" class="hud-reset-btn" title="Konumu Sıfırla (R)">🔄 Reset</button>
-            <div id="superman-hud" aria-hidden="true">
-                <button type="button" id="superman-exit-btn" class="superman-hud-btn superman-exit-btn">🔄 Reset</button>
-            </div>
-        </div>
-
         <div id="cassette-hud-btn" class="cassette-headunit" aria-label="Oto Teyp">
             <div class="headunit-face">
                 <button id="cassette-hud-prev" type="button" class="hu-btn" title="Önceki Parça / Kaset" aria-label="Önceki">&#9664;&#9664;</button>
@@ -1110,6 +1099,44 @@
         <div id="hud">0<span>km/h</span></div>
     </div>
     <div id="canvas-container"></div>
+
+    <div id="top-right-toolbar" aria-label="Hızlı Kontroller">
+        <button type="button" id="info-toggle-btn" class="tr-icon-btn tr-menu-btn" title="Menü" data-tooltip="Menü" aria-label="Menü" onclick="toggleInfoPanel(); this.blur();">
+            <svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6"/>
+                <line x1="3" y1="12" x2="21" y2="12"/>
+                <line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+        </button>
+        <button type="button" id="hud-sound-btn" class="tr-icon-btn" title="Turn sound off" data-tooltip="Turn sound off" aria-label="Turn sound off" aria-pressed="false">
+            <svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+        </button>
+        <button type="button" id="hud-map-btn" class="tr-icon-btn" title="Harita Aç / Kapat" data-tooltip="Harita Aç / Kapat" aria-label="Harita Aç / Kapat" aria-pressed="false">
+            <svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/>
+                <line x1="9" y1="3" x2="9" y2="18"/>
+                <line x1="15" y1="6" x2="15" y2="21"/>
+            </svg>
+        </button>
+        <div class="tr-weather-wrap">
+            <button type="button" id="hud-weather-btn" class="tr-icon-btn" title="Gökyüzü / Hava Durumu" data-tooltip="Gökyüzü / Hava Durumu" aria-label="Gökyüzü / Hava Durumu" aria-expanded="false">☀️</button>
+            <div id="hud-weather-menu" class="tr-weather-menu" aria-hidden="true">
+                <button type="button" class="tr-weather-opt is-active" data-weather="sunny">☀️ Güneşli</button>
+                <button type="button" class="tr-weather-opt" data-weather="cloudy">☁️ Bulutlu</button>
+                <button type="button" class="tr-weather-opt" data-weather="sunset">🌅 Gün Batımı</button>
+            </div>
+        </div>
+        <button type="button" id="hud-reset-btn" class="tr-icon-btn" title="Reset" data-tooltip="Reset" aria-label="Reset">
+            <svg class="hud-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10"/>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+            </svg>
+        </button>
+    </div>
 
     <div id="mobile-portrait-hint">📱 Daha rahat sürüş için telefonu yatay çevirin</div>
     <div id="mobile-controls">
