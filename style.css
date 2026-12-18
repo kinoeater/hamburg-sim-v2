@@ -649,6 +649,26 @@ body.exam-arena-active #exam-arena-guide {
 #mobile-controls .touch-row-steer {
     gap: 10px;
 }
+#mobile-controls .touch-btn-uturn {
+    align-self: center;
+    min-width: 44px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.46);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+}
+@media (max-height: 500px) {
+    #mobile-controls .touch-cluster-left {
+        gap: 6px;
+    }
+    #mobile-controls .touch-btn-uturn {
+        min-width: 40px;
+        height: 28px;
+        padding: 0 8px;
+        border-radius: 8px;
+    }
+}
 #mobile-controls .touch-row-lanes {
     display: none;
 }

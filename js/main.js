@@ -2743,6 +2743,22 @@ function tryShiftLeftLane() {
     }
 }
 
+function performUTurn() {
+    if (window.SupermanMode && window.SupermanMode.active) return;
+    if (currentIsOneway) {
+        reportExamViolation('critical', 'EINBAHN_UTURN', 'Tek yönlü yolda (Einbahnstraße) U dönüşü denemesi');
+        return showWarning("⛔ Tek yönlü yolda U dönüşü yasak!");
+    }
+    if (currentFromId && currentToId) {
+        [currentFromId, currentToId] = [currentToId, currentFromId];
+        edgeDist = edgeLength - edgeDist;
+        activeTurnAnim = null;
+        laneIndexFromRight = 0;
+        forceLeftPass = false;
+        setTurnIntent('straight');
+    }
+}
+
     if (k === 'q') {
         if (turnSignal === 'left') {
             cancelTurnSignal();
@@ -2769,14 +2785,7 @@ function tryShiftLeftLane() {
             }
         }
     } else if (k === 'u') {
-        if (currentIsOneway) {
-            reportExamViolation('critical', 'EINBAHN_UTURN', 'Tek yönlü yolda (Einbahnstraße) U dönüşü denemesi');
-            return showWarning("⛔ Tek yönlü yolda U dönüşü yasak!");
-        }
-        if (currentFromId && currentToId) {
-            [currentFromId, currentToId] = [currentToId, currentFromId];
-            edgeDist = edgeLength - edgeDist; activeTurnAnim = null; laneIndexFromRight = 0; forceLeftPass = false; setTurnIntent('straight');
-        }
+        performUTurn();
     } else if (k === 'r') resetCar();
     else if (k === 'c') {
         toggleCameraView();
@@ -2908,6 +2917,27 @@ window.addEventListener('blur', () => {
             });
         });
     });
+
+    const uturnBtn = document.getElementById('touch-uturn-btn');
+    if (uturnBtn) {
+        let uturnPointerId = null;
+        uturnBtn.addEventListener('pointerdown', (e) => {
+            if (uturnPointerId !== null) return;
+            e.preventDefault();
+            e.stopPropagation();
+            uturnPointerId = e.pointerId;
+            uturnBtn.classList.add('active');
+            performUTurn();
+            uturnBtn.blur();
+        });
+        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => {
+            uturnBtn.addEventListener(ev, (e) => {
+                if (uturnPointerId !== null && e.pointerId !== undefined && e.pointerId !== uturnPointerId) return;
+                uturnPointerId = null;
+                uturnBtn.classList.remove('active');
+            });
+        });
+    }
 
     // Boş üst/orta sahne alanında yatay kaydır-tut ile omuz bakışı (yalnızca Araba modunda)
     const swipeTarget = (typeof renderer !== 'undefined' && renderer && renderer.domElement) ? renderer.domElement : document;
