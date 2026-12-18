@@ -1010,6 +1010,7 @@ async function fetchOverpassWithMirrors(lat, lon, radiusKm, signal) {
         try {
             const data = await safeFetchJson(mirror, {
                 method: 'POST',
+                cache: 'no-store',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
                 body: `data=${encodeURIComponent(ql)}`,
                 signal
@@ -1046,6 +1047,8 @@ async function loadLocalHamburgOsmFiltered(lat, lon, radiusKm) {
 
     const filtered = [];
     let roadCount = 0;
+    let nearestRoadDistKm = Infinity;
+    const nonDrivable = new Set(['footway', 'cycleway', 'path', 'pedestrian', 'steps', 'track', 'bridleway', 'corridor', 'proposed', 'construction']);
     for (let i = 0; i < list.length; i++) {
         const el = list[i];
         if (!el) continue;
@@ -1066,10 +1069,25 @@ async function loadLocalHamburgOsmFiltered(lat, lon, radiusKm) {
         }
         if (inRadius) {
             filtered.push(el);
-            if (el.tags && el.tags.highway) roadCount++;
+            if (el.tags && el.tags.highway) {
+                roadCount++;
+                if (!nonDrivable.has(el.tags.highway)) {
+                    if (Array.isArray(el.geometry) && el.geometry.length > 0) {
+                        for (let g = 0; g < el.geometry.length; g++) {
+                            const pt = el.geometry[g];
+                            if (!pt) continue;
+                            const d = haversineKm(tLat, tLon, pt.lat, pt.lon);
+                            if (d < nearestRoadDistKm) nearestRoadDistKm = d;
+                        }
+                    } else if (el.lat !== undefined && el.lon !== undefined) {
+                        const d = haversineKm(tLat, tLon, el.lat, el.lon);
+                        if (d < nearestRoadDistKm) nearestRoadDistKm = d;
+                    }
+                }
+            }
         }
     }
-    if (roadCount < 3) return null;
+    if (roadCount < 3 || nearestRoadDistKm > 0.25) return null;
     return {
         center: { lat: tLat, lon: tLon, radiusKm: rKm },
         elements: filtered
@@ -1144,7 +1162,7 @@ async function geocodeAddressNominatim(rawQuery, opts = {}) {
             : `${text}, Hamburg, Germany`;
         const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&countrycodes=de&viewbox=9.70,53.75,10.35,53.38&bounded=${bounded ? 1 : 0}&q=${encodeURIComponent(q)}`;
         try {
-            const fetchOpts = { headers: { Accept: 'application/json' } };
+            const fetchOpts = { cache: 'no-store', headers: { Accept: 'application/json' } };
             if (opts && opts.signal) fetchOpts.signal = opts.signal;
             const data = await safeFetchJson(url, fetchOpts, 8000);
             return Array.isArray(data)
@@ -1534,6 +1552,23 @@ function renderAddressSuggestions(results, queryText) {
         modalStatusEl.style.display = 'block';
     }
 
+    window.resetCustomLocationModalState = function resetCustomLocationModalState() {
+        cancelPendingNominatim();
+        selectedAddressCoords = null;
+        approvedCustomAddress = null;
+        addrEl.value = '';
+        if (confirmBtn) confirmBtn.disabled = true;
+        if (loadBtn) {
+            loadBtn.disabled = true;
+            loadBtn.textContent = '📍 Yükle';
+        }
+        const supStartBtn = document.getElementById('custom-loc-superman-start-btn');
+        if (supStartBtn) supStartBtn.style.display = 'none';
+        setModalStatus('', '');
+        clearAddressErr();
+        hideAddressSuggestions();
+    };
+
     async function confirmAddressOnly() {
         const raw = addrEl.value.trim();
         if (isRegionLoading) return;
@@ -1911,6 +1946,42 @@ document.getElementById('coord-lat').addEventListener('paste', (e) => {
     }
 });
 
+function snapInitialSpawnToCoords(targetLat, targetLon) {
+    if (typeof roadGraph === 'undefined' || !roadGraph || roadGraph.size === 0) return false;
+    const tLat = Number(targetLat), tLon = Number(targetLon);
+    if (!Number.isFinite(tLat) || !Number.isFinite(tLon)) return false;
+    const tx = (tLon - centerLon) * 66140;
+    const tz = -(tLat - centerLat) * 111320;
+    let best = null;
+    let bestScore = Infinity;
+    roadGraph.forEach((fn) => {
+        if (!fn || !Array.isArray(fn.neighbors)) return;
+        for (let i = 0; i < fn.neighbors.length; i++) {
+            const edge = fn.neighbors[i];
+            if (!edge) continue;
+            const tn = roadGraph.get(edge.to);
+            if (!tn) continue;
+            const dx = tn.x - fn.x;
+            const dz = tn.z - fn.z;
+            const len2 = dx * dx + dz * dz;
+            if (len2 < 1) continue;
+            const t = Math.max(0, Math.min(0.85, ((tx - fn.x) * dx + (tz - fn.z) * dz) / len2));
+            const px = fn.x + dx * t;
+            const pz = fn.z + dz * t;
+            const dist = Math.hypot(px - tx, pz - tz);
+            const hwPenalty = edge.highway === 'service' ? 35 : 0;
+            const score = dist + hwPenalty;
+            if (score < bestScore) {
+                bestScore = score;
+                best = { fromId: fn.id, toId: tn.id, edge, edgeDist: t * (edge.len || Math.sqrt(len2)) };
+            }
+        }
+    });
+    if (!best) return false;
+    initialSpawn = best;
+    return true;
+}
+
 async function loadRegionFromServer(opts = {}) {
     const keepMenuOpen = !!(opts && opts.keepMenuOpen);
     try { localStorage.removeItem('hamburgSim_activeScenario'); } catch (e) {}
@@ -2015,7 +2086,7 @@ async function loadRegionFromServer(opts = {}) {
             }
         } else {
             try { sessionStorage.removeItem('hamburgSim_activeRegionKey'); } catch (e) {}
-            const nearPreset = findNearestPresetRegion(lat, lon, 1.4);
+            const nearPreset = (Number(radiusKm) <= 1.0) ? findNearestPresetRegion(lat, lon, 0.6) : null;
             if (nearPreset) {
                 const regionPath = `./data/regions/${nearPreset.key}.json`;
                 try {
@@ -2037,8 +2108,18 @@ async function loadRegionFromServer(opts = {}) {
             }
             if (!mapData) {
                 const overRadius = Math.min(1.0, Number(radiusKm) || 1.0);
-                if (infoEl) infoEl.innerText = `🌐 Canlı Overpass'tan indiriliyor (${overRadius} km)...`;
-                if (!keepMenuOpen) showLoading(`🌐 Canlı Overpass'tan indiriliyor (${overRadius} km)...`);
+                const overpassMsg = `🌐 Canlı Overpass'tan indiriliyor (${overRadius} km)...`;
+                if (infoEl) infoEl.innerText = overpassMsg;
+                if (!keepMenuOpen) showLoading(overpassMsg);
+                if (keepMenuOpen) {
+                    const modalStatusEl = document.getElementById('custom-location-status');
+                    if (modalStatusEl && modalStatusEl.style.display !== 'none') {
+                        modalStatusEl.textContent = overpassMsg;
+                    }
+                    if (typeof window.setSupermanPrepState === 'function') {
+                        window.setSupermanPrepState('loading', overpassMsg);
+                    }
+                }
                 mapData = await fetchOverpassWithMirrors(lat, lon, overRadius, mySignal);
                 if (myGen !== activeMapLoadGen) return;
                 dataSourceLabel = 'Canlı Overpass';
@@ -2072,6 +2153,9 @@ async function loadRegionFromServer(opts = {}) {
                 window.preferredSpawnCoords = null;
             }
             renderMap(mapData);
+            if (customAddressLabel) {
+                snapInitialSpawnToCoords(Number(lat), Number(lon));
+            }
             if (typeof resetCar === 'function') {
                 resetCar();
             } else if (typeof initialSpawn !== 'undefined' && initialSpawn && initialSpawn.edge && typeof updateRoadHUD === 'function') {
@@ -2087,6 +2171,7 @@ async function loadRegionFromServer(opts = {}) {
             closeGameMenu();
         }
         window._loadedRegionKey = (opts && opts.targetRegionKey) ? opts.targetRegionKey : `${lat},${lon},${radiusKm}`;
+        window._loadedRegionMeta = { lat: Number(lat), lon: Number(lon), radiusKm: String(radiusKm), custom: !!customAddressLabel };
         window._loadedCustomLabel = customAddressLabel || '';
         if (typeof window.updateLobbyFlowUI === 'function') window.updateLobbyFlowUI();
         if (keepMenuOpen && typeof window.setSupermanPrepState === 'function') {
