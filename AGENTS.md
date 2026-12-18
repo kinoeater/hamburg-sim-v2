@@ -60,6 +60,24 @@
 - `entities.js` içindeki NPC trafik havuzu 12 araçlık yapı kullanır; modeller `TRAFFIC_MODELS` listesinden yüklenir. `js/signs.js` tabela, trafik ışığı, yön oku, şerit oku ve yaya geçidi çizimlerini sağlar. `audit.js` sınav oturumu/ihlalleri; `npc_ai.js` yaya/kedi/NPC etkileşimini; `left_turn_scenario.js` kontrollü sola dönüş eğitimini yönetir.
 - `followCamera` takip yaw'ını zaman tabanlı yumuşatır; serbest kamera ayrı kontrollerle çalışır. `nav.js` `findShortestPath()` ve koordinat hedefli Dijkstra aramasıyla rota kurar. `astra_audit.js` simülasyon durumundan denetim raporu üretir.
 
+## Güncel Mimari, Özel Konum, Menü ve HUD Düzeni
+
+### Harita & Özel Konum Yükleme
+
+- Hibrit yükleme akışı: hazır bölgeler `./data/regions/*.json` yerel dosyalarından, özel konumlar ise ayrılmış `#custom-location-modal` (`Onayla` → `Yükle`) üzerinden canlı Overpass API ile yüklenir.
+- `loadLocalHamburgOsmFiltered(lat, lon, radiusKm)` hedef `(lat, lon)` noktasına en yakın sürülebilir yol düğümü `<= 0.25 km` (`250 m`) değilse `null` döndürür; böylece uzak kenardaki yollar yerine `fetchOverpassWithMirrors()` devreye girer.
+- `fetchOverpassWithMirrors()` `5` turlu ayna rotasyonu ve `1.2s–2.5s` arası artan bekleme ile sessiz auto-retry uygular (`AbortSignal` ile iptal edilebilir). `#custom-loc-radius` varsayılanı `1.0 km` olup (`0.5–2.0 km` arası) Overpass `overRadius` değeriyle birebir senkronize edilir ve `snapInitialSpawnToCoords()` başlangıcı seçili adrese sabitler.
+
+### Menü & Direct-Launch Akışı
+
+- Lobi/menü 2 adımlıdır (`Adım 1/2 · Mod Seçimi`, `Adım 2/2 · Bölge / Senaryo Seçimi`); araç seçimi adımı (`#lobby-step-3`) ve menü içi `Kontroller` paneli kaldırılmıştır.
+- Bölge veya senaryo seçildiğinde varsayılan tek araç (`./models/2019_volvo_s60.glb`, gizli `#car-model-select`) ile doğrudan simülasyon başlatılır (`launchFromLobbyTree()`). Kullanılmayan `.glb` model dosyaları şimdilik korunur.
+
+### HUD & Minimap Düzeni
+
+- Sağ üst `#top-right-toolbar` (`display: flex; align-items: center`) içinde 5 yuvarlak ikon tek yatay eksende sıralanır: **Menü (`≡`)** (`margin-right: 6px`), **Ses** (`"Turn sound off"` / `"Turn sound on"` tooltip), **Harita** (yuvarlak minimap aç/kapa), **Gökyüzü** (3'lü gerçekçi preset: `Güneşli`, `Bulutlu`, `Gün Batımı`), **Reset** (`resetCar()` / `resetSimulationFromSuperman()`).
+- Sol üstte yalnızca dijital ekranlı oto teyp (`#left-hud-dock` / `js/cassette.js`), mevcut konumunda (`top: 102px; left: 10px`) koyu zeminli, sarı aktif yol vurgulu ve `N` pusulalı yuvarlak minimap (`border-radius: 50%`), sol altta fren/gaz pedalları ile omuz bakışı kapsülü, sağ altta ise `Sol Şerit` / `Sağ Şerit` butonlarının altında yatayda ortalanmış sanal joystick (`#sim-joystick-wrap`) yer alır.
+
 ## Kritik Uyarılar / Yapılmaması Gerekenler (Geçmiş Hata Tecrübeleri)
 
 - `scene.environment` için global PMREM atamayın ve `ACESFilmicToneMapping`/yüksek exposure eklemeyin: çevresel yansıma tüm haritayı, binaları ve çimleri etkileyip parlaklığı bozabilir. Şu an sahne global environment ataması yapmıyor; renderer tone mapping değerlerini ayrıca değiştirmeyin.

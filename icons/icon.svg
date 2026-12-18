@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#0b1220"/>
+  <!-- Subtle outer glow ring -->
+  <circle cx="256" cy="256" r="186" fill="none" stroke="#1e293b" stroke-width="8"/>
+  <!-- Steering wheel rim -->
+  <circle cx="256" cy="256" r="144" fill="none" stroke="#f8fafc" stroke-width="28"/>
+  <!-- Top center marker -->
+  <rect x="247" y="98" width="18" height="28" rx="4" fill="#38bdf8"/>
+  <!-- Steering wheel spokes -->
+  <path d="M120 240 L216 256 L120 272 Z" fill="#cbd5e1"/>
+  <path d="M392 240 L296 256 L392 272 Z" fill="#cbd5e1"/>
+  <rect x="240" y="286" width="32" height="106" rx="10" fill="#cbd5e1"/>
+  <!-- Center hub -->
+  <circle cx="256" cy="256" r="46" fill="#0f172a" stroke="#38bdf8" stroke-width="10"/>
+  <!-- Road / chevron emblem inside hub -->
+  <path d="M256 232 L274 274 L256 264 L238 274 Z" fill="#facc15"/>
+</svg>
