@@ -46,7 +46,8 @@
 
     const hudCache = {
         active: null,
-        grounded: null
+        grounded: null,
+        flyingUI: null
     };
     let cassetteHudBtnRef = null;
 
@@ -961,12 +962,24 @@
         }
 
         const isGrounded = state.phase === 'grounded';
-        if (hudCache.grounded !== isGrounded) {
+        const isFlying = !!(state.active && !isGrounded);
+        if (hudCache.grounded !== isGrounded || hudCache.flyingUI !== isFlying) {
             hudCache.grounded = isGrounded;
+            hudCache.flyingUI = isFlying;
             const landBtn = document.getElementById('superman-land-btn');
             if (landBtn) {
                 landBtn.textContent = isGrounded ? '⬆ Uç' : '⬇ İn';
                 landBtn.classList.toggle('is-grounded', isGrounded);
+            }
+            document.body.classList.toggle('superman-flying', isFlying);
+            const mobCtrl = document.getElementById('superman-mobile-controls');
+            if (mobCtrl) mobCtrl.classList.toggle('superman-flying', isFlying);
+            if (!isFlying) {
+                touchState.up = false;
+                touchState.down = false;
+                document.querySelectorAll('#superman-mobile-controls [data-fly="up"], #superman-mobile-controls [data-fly="down"]').forEach((b) => {
+                    b.classList.remove('is-pressed');
+                });
             }
         }
     }
@@ -1401,16 +1414,30 @@
         mobBtns.forEach(btn => {
             const action = btn.getAttribute('data-fly');
             if (!action || !(action in touchState)) return;
+            let activePid = null;
             const setPressed = (on) => {
                 touchState[action] = on;
                 btn.classList.toggle('is-pressed', on);
             };
             btn.addEventListener('pointerdown', (e) => {
+                if (activePid !== null) return;
                 e.preventDefault();
+                e.stopPropagation();
+                activePid = e.pointerId;
+                try { btn.setPointerCapture(e.pointerId); } catch (_) {}
                 setPressed(true);
             });
-            ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => {
-                btn.addEventListener(ev, () => setPressed(false));
+            ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => {
+                btn.addEventListener(ev, (e) => {
+                    if (activePid !== null && e.pointerId !== undefined && e.pointerId !== activePid) return;
+                    activePid = null;
+                    try {
+                        if (e.pointerId !== undefined && btn.hasPointerCapture && btn.hasPointerCapture(e.pointerId)) {
+                            btn.releasePointerCapture(e.pointerId);
+                        }
+                    } catch (_) {}
+                    setPressed(false);
+                });
             });
         });
     }

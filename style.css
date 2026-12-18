@@ -1505,7 +1505,8 @@ body:not(.superman-active) #sim-joystick-wrap {
 }
 body.superman-active #sim-joystick-wrap {
     display: flex;
-    right: calc(16px + env(safe-area-inset-right, 0px));
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    right: auto;
     bottom: calc(16px + env(safe-area-inset-bottom, 0px));
 }
 
@@ -1521,13 +1522,30 @@ body.superman-active #superman-mobile-controls {
 }
 .superman-mob-actions {
     position: fixed;
-    right: calc(max(18px, env(safe-area-inset-right)) + 132px);
-    bottom: max(22px, calc(env(safe-area-inset-bottom) + 14px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    left: auto;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     display: grid;
-    grid-template-columns: repeat(2, auto);
+    grid-template-columns: auto;
+    justify-items: end;
     gap: 8px;
     align-items: center;
     pointer-events: auto;
+}
+body.superman-active.superman-flying .superman-mob-actions,
+#superman-mobile-controls.superman-flying .superman-mob-actions {
+    grid-template-columns: repeat(2, auto);
+    justify-items: stretch;
+}
+body.superman-active .superman-act-up,
+body.superman-active .superman-act-down {
+    display: none;
+}
+body.superman-active.superman-flying .superman-act-up,
+body.superman-active.superman-flying .superman-act-down,
+#superman-mobile-controls.superman-flying .superman-act-up,
+#superman-mobile-controls.superman-flying .superman-act-down {
+    display: flex;
 }
 .superman-mob-btn {
     min-width: 46px;
@@ -1566,6 +1584,29 @@ body.superman-active #superman-mobile-controls {
 .superman-act-land.is-grounded {
     background: rgba(22, 163, 74, 0.72);
     border-color: rgba(74, 222, 128, 0.75);
+}
+@media (max-height: 500px) {
+    body.superman-active #sim-joystick-wrap {
+        left: calc(14px + env(safe-area-inset-left, 0px));
+        bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+        width: 96px;
+        height: 96px;
+    }
+    .superman-mob-actions {
+        right: calc(14px + env(safe-area-inset-right, 0px));
+        bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+        gap: 6px;
+    }
+    .superman-mob-btn {
+        min-width: 42px;
+        height: 40px;
+        padding: 0 7px;
+        border-radius: 10px;
+        font-size: 14px;
+    }
+    .superman-act-land {
+        font-size: 11px;
+    }
 }
 
 .hud-reset-btn {
