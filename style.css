@@ -1,4 +1,42 @@
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: #6ec6ff; font-family: sans-serif; }
+input,
+textarea {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
+}
+#canvas-container,
+#canvas-container canvas,
+#top-right-toolbar,
+#top-right-toolbar .tr-icon-btn,
+#info-toggle-btn,
+#hud-camera-btn,
+#hud-sound-btn,
+#hud-map-btn,
+#hud-weather-btn,
+#hud-reset-btn,
+#top-hud,
+#bottom-right,
+#left-hud-dock,
+#minimap-canvas,
+#mobile-controls,
+#mobile-controls .touch-btn,
+#mobile-controls [data-key],
+#touch-uturn-btn,
+#superman-mobile-controls,
+#superman-mobile-controls .superman-mob-btn,
+#superman-land-btn,
+.superman-act-turbo,
+.superman-act-up,
+.superman-act-down,
+#sim-joystick-wrap,
+.sim-joystick-knob {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+}
 #canvas-container { width: 100vw; height: 100vh; height: 100dvh; }
 #canvas-container canvas { display: block; }
 #loading-overlay {
@@ -1562,7 +1600,10 @@ body.superman-active.superman-flying .superman-act-down,
     align-items: center;
     justify-content: center;
     user-select: none;
-    touch-action: manipulation;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
     cursor: pointer;
 }
 .superman-mob-btn.is-pressed,

@@ -2890,6 +2890,14 @@ window.addEventListener('blur', () => {
         const key = btn.getAttribute('data-key');
         if (!key) return;
 
+        btn.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+        }, { passive: false });
+
+        btn.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+        });
+
         btn.addEventListener('pointerdown', (e) => {
             if (buttonPointers.has(btn)) return;
             e.preventDefault();
@@ -2901,6 +2909,10 @@ window.addEventListener('blur', () => {
                 activeTouchKeys.add(key);
                 fireKey('keydown', key);
             }
+        });
+
+        btn.addEventListener('touchcancel', () => {
+            releaseButton(btn, key);
         });
 
         ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => {
@@ -2921,6 +2933,12 @@ window.addEventListener('blur', () => {
     const uturnBtn = document.getElementById('touch-uturn-btn');
     if (uturnBtn) {
         let uturnPointerId = null;
+        uturnBtn.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+        }, { passive: false });
+        uturnBtn.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+        });
         uturnBtn.addEventListener('pointerdown', (e) => {
             if (uturnPointerId !== null) return;
             e.preventDefault();
@@ -2930,6 +2948,10 @@ window.addEventListener('blur', () => {
             performUTurn();
             uturnBtn.blur();
         });
+        uturnBtn.addEventListener('touchcancel', () => {
+            uturnPointerId = null;
+            uturnBtn.classList.remove('active');
+        });
         ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => {
             uturnBtn.addEventListener(ev, (e) => {
                 if (uturnPointerId !== null && e.pointerId !== undefined && e.pointerId !== uturnPointerId) return;
@@ -2938,6 +2960,13 @@ window.addEventListener('blur', () => {
             });
         });
     }
+
+    ['mobile-controls', 'top-right-toolbar', 'superman-mobile-controls', 'sim-joystick-wrap'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) {
+            el.addEventListener('contextmenu', (e) => e.preventDefault());
+        }
+    });
 
     // Boş üst/orta sahne alanında yatay kaydır-tut ile omuz bakışı (yalnızca Araba modunda)
     const swipeTarget = (typeof renderer !== 'undefined' && renderer && renderer.domElement) ? renderer.domElement : document;

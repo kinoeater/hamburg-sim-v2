@@ -17,6 +17,18 @@
         _bind() {
             if (!this.container) return;
 
+            this.container.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+            }, { passive: false });
+
+            this.container.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+            });
+
+            this.container.addEventListener('touchcancel', () => {
+                this.reset();
+            });
+
             this.container.addEventListener('pointerdown', (e) => {
                 if (this.pointerId !== null) return;
                 e.preventDefault();
