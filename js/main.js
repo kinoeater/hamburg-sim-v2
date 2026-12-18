@@ -1133,7 +1133,7 @@ async function geocodeAddressPhoton(expandedQuery) {
     return mapped.slice(0, 5);
 }
 
-async function geocodeAddressNominatim(rawQuery) {
+async function geocodeAddressNominatim(rawQuery, opts = {}) {
     const expanded = expandGermanAddressAbbrev(rawQuery);
     if (!expanded) return [];
 
@@ -1143,7 +1143,9 @@ async function geocodeAddressNominatim(rawQuery) {
             : `${text}, Hamburg, Germany`;
         const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&countrycodes=de&viewbox=9.70,53.75,10.35,53.38&bounded=${bounded ? 1 : 0}&q=${encodeURIComponent(q)}`;
         try {
-            const data = await safeFetchJson(url, { headers: { Accept: 'application/json' } }, 25000);
+            const fetchOpts = { headers: { Accept: 'application/json' } };
+            if (opts && opts.signal) fetchOpts.signal = opts.signal;
+            const data = await safeFetchJson(url, fetchOpts, 8000);
             return Array.isArray(data)
                 ? data.slice(0, 5).map(item => ({ ...item, _provider: 'Nominatim' }))
                 : [];
@@ -1202,8 +1204,60 @@ function applyResolvedAddress(item, queryText) {
     if (presetEl) presetEl.value = 'custom_address';
     const rowEl = document.getElementById('addressInputRow');
     if (rowEl) rowEl.style.display = 'flex';
+    syncAddressConfirmBtn();
     return selectedAddressCoords;
 }
+
+function isPlausibleStreetName(str) {
+    const clean = String(str || '').trim();
+    if (clean.length < 3) return false;
+    const letters = clean.match(/[a-zA-ZäöüßÄÖÜğşıöçĞŞİÖÇ]/g);
+    if (!letters || letters.length < 2) return false;
+    if (/^(.)\1{2,}$/i.test(clean.replace(/\s+/g, ''))) return false;
+    return true;
+}
+
+function resolveInAppAddress(rawText) {
+    const raw = String(rawText || '').trim();
+    if (!isPlausibleStreetName(raw)) return null;
+    const rawNorm = normalizeStreetQuery(raw);
+    const rawCore = extractStreetCore(raw);
+    const rawCoreCompact = rawCore.replace(/\s+/g, '');
+    if (selectedAddressCoords) {
+        const selNorm = normalizeStreetQuery(selectedAddressCoords.query);
+        const selCore = extractStreetCore(selectedAddressCoords.query);
+        if (selNorm === rawNorm || (rawCore && selCore === rawCore)) {
+            return selectedAddressCoords;
+        }
+    }
+    const matches = findLocalAddressMatches(raw, 5);
+    if (!matches.length) return null;
+    const exact = matches.find(m => {
+        const mCompact = m.norm.replace(/\s+/g, '');
+        return m.norm === rawNorm || m.norm === rawCore || mCompact === rawCoreCompact;
+    });
+    if (exact) return exact;
+    if (matches.length === 1) return matches[0];
+    if (rawCore.length >= 4) {
+        const top = matches[0];
+        if (top.norm.startsWith(rawCore) || rawCore.startsWith(top.norm)) return top;
+    }
+    return null;
+}
+
+function syncAddressConfirmBtn() {
+    const addrEl = document.getElementById('addressInput');
+    const confirmBtn = document.getElementById('addressConfirmBtn');
+    if (!confirmBtn) return;
+    const valid = !!(addrEl && resolveInAppAddress(addrEl.value));
+    confirmBtn.disabled = !valid;
+}
+
+window.getConfirmedCustomAddress = function getConfirmedCustomAddress() {
+    const addrEl = document.getElementById('addressInput');
+    if (!addrEl) return null;
+    return resolveInAppAddress(addrEl.value);
+};
 
 function normalizeStreetQuery(str) {
     return String(str || '')
@@ -1216,7 +1270,18 @@ function normalizeStreetQuery(str) {
         .replace(/ş/g, 's')
         .replace(/ı/g, 'i')
         .replace(/ç/g, 'c')
-        .replace(/[\s_-]+/g, ' ')
+        .replace(/[._/\-]+/g, ' ')
+        .replace(/str(?=\s|$|\d)/g, 'strasse')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function extractStreetCore(str) {
+    const beforeComma = String(str || '').split(',')[0];
+    return normalizeStreetQuery(beforeComma)
+        .replace(/\b\d{5}\b/g, ' ')
+        .replace(/\s+\d+[a-z]?(?:\s+\d+[a-z]?)?$/i, '')
+        .replace(/\s+/g, ' ')
         .trim();
 }
 
@@ -1268,6 +1333,14 @@ function getLocalAddressCandidates() {
             });
         });
     }
+    if (typeof PRESET_DESTINATIONS !== 'undefined' && PRESET_DESTINATIONS) {
+        Object.values(PRESET_DESTINATIONS).forEach((arr) => {
+            if (!Array.isArray(arr)) return;
+            arr.forEach((item) => {
+                if (item && item.name) addCandidate(item.name, item.lat, item.lon, 2);
+            });
+        });
+    }
 
     // 4. Hazır bölge düğmeleri
     document.querySelectorAll('#region-btn-grid .region-grid-btn').forEach((btn) => {
@@ -1283,7 +1356,10 @@ function getLocalAddressCandidates() {
 
 function findLocalAddressMatches(queryText, limit = 5) {
     const qNorm = normalizeStreetQuery(queryText);
+    const qCore = extractStreetCore(queryText) || qNorm;
     const qCompact = qNorm.replace(/\s+/g, '');
+    const qCoreCompact = qCore.replace(/\s+/g, '');
+    const qWords = qCore.split(' ').filter(w => w.length >= 4);
     const all = getLocalAddressCandidates();
     if (!qNorm) {
         return all.sort((a, b) => b.priority - a.priority).slice(0, limit);
@@ -1293,9 +1369,15 @@ function findLocalAddressMatches(queryText, limit = 5) {
         const c = all[i];
         const cCompact = c.norm.replace(/\s+/g, '');
         let score = 0;
-        if (c.norm === qNorm || cCompact === qCompact) score = 100;
-        else if (c.norm.startsWith(qNorm) || cCompact.startsWith(qCompact)) score = 70;
-        else if (c.norm.includes(qNorm) || cCompact.includes(qCompact)) score = 40;
+        if (c.norm === qNorm || c.norm === qCore || cCompact === qCompact || cCompact === qCoreCompact) {
+            score = 100;
+        } else if (c.norm.startsWith(qCore) || qCore.startsWith(c.norm) || cCompact.startsWith(qCoreCompact)) {
+            score = 75;
+        } else if (c.norm.includes(qCore) || cCompact.includes(qCoreCompact)) {
+            score = 45;
+        } else if (qWords.length > 0 && qWords[0].length >= 5 && c.norm.includes(qWords[0])) {
+            score = 35;
+        }
         if (score > 0) {
             scored.push({ item: c, score: score + c.priority });
         }
@@ -1343,14 +1425,17 @@ function renderAddressSuggestions(results, queryText) {
     }
 
     function showAddressErr(msg) {
-        if (errEl) {
+        if (isSupermanPrepVisible() && typeof window.setSupermanPrepState === 'function') {
+            if (errEl) {
+                errEl.style.display = 'none';
+                errEl.textContent = '';
+            }
+            window.setSupermanPrepState('error', msg);
+        } else if (errEl) {
             errEl.textContent = msg;
             errEl.style.display = 'block';
         }
         showWarning(msg);
-        if (isSupermanPrepVisible() && typeof window.setSupermanPrepState === 'function') {
-            window.setSupermanPrepState('error', msg);
-        }
     }
 
     function clearAddressErr() {
@@ -1360,63 +1445,224 @@ function renderAddressSuggestions(results, queryText) {
         }
     }
 
-    function showMatchesForInput() {
-        const matches = findLocalAddressMatches(addrEl.value, 5);
-        renderAddressSuggestions(matches, addrEl.value.trim());
+    let nominatimTimer = null;
+    let nominatimAbort = null;
+    let nominatimSeq = 0;
+
+    function cancelPendingNominatim() {
+        if (nominatimTimer) {
+            clearTimeout(nominatimTimer);
+            nominatimTimer = null;
+        }
+        if (nominatimAbort) {
+            try { nominatimAbort.abort(); } catch (_) {}
+            nominatimAbort = null;
+        }
     }
 
-    function isPlausibleStreetName(str) {
-        const clean = String(str || '').trim();
-        if (clean.length < 3) return false;
-        const letters = clean.match(/[a-zA-ZäöüßÄÖÜğşıöçĞŞİÖÇ]/g);
-        if (!letters || letters.length < 2) return false;
-        if (/^(.)\1{2,}$/i.test(clean.replace(/\s+/g, ''))) return false;
-        return true;
-    }
-
-    function validateAndLoadAddress() {
+    function showMatchesForInput(allowRemoteFallback = false) {
         const raw = addrEl.value.trim();
-        if (isRegionLoading) return;
-        if (!isPlausibleStreetName(raw)) {
-            showMatchesForInput();
-            showAddressErr('⚠️ Cadde ismini kontrol edin');
+        const matches = findLocalAddressMatches(raw, 5);
+        if (matches.length > 0 || !allowRemoteFallback || raw.length < 3) {
+            cancelPendingNominatim();
+            renderAddressSuggestions(matches, raw);
             return;
         }
-        const rawNorm = normalizeStreetQuery(raw);
-        let resolved = null;
-        if (selectedAddressCoords && normalizeStreetQuery(selectedAddressCoords.query) === rawNorm) {
-            resolved = selectedAddressCoords;
-        } else {
-            const matches = findLocalAddressMatches(raw, 5);
-            const exact = matches.find(m => m.norm === rawNorm || m.norm.replace(/\s+/g, '') === rawNorm.replace(/\s+/g, ''));
-            if (exact) {
-                resolved = applyResolvedAddress(exact, raw);
-            } else if (matches.length === 1) {
-                resolved = applyResolvedAddress(matches[0], raw);
+
+        renderAddressSuggestions([], raw);
+        cancelPendingNominatim();
+        const mySeq = ++nominatimSeq;
+        nominatimTimer = setTimeout(async () => {
+            nominatimTimer = null;
+            if (mySeq !== nominatimSeq) return;
+            const currentRaw = addrEl.value.trim();
+            if (currentRaw.length < 3) return;
+            nominatimAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const sig = nominatimAbort ? nominatimAbort.signal : undefined;
+            try {
+                const results = await geocodeAddressNominatim(currentRaw, { signal: sig });
+                if (mySeq !== nominatimSeq || (sig && sig.aborted)) return;
+                const mapped = (Array.isArray(results) ? results : [])
+                    .map(r => {
+                        const lat = Number(r.lat), lon = Number(r.lon);
+                        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+                        const label = formatNominatimShortLabel(r) || r.display_name || currentRaw;
+                        return { lat, lon, label, _provider: r._provider || 'Nominatim' };
+                    })
+                    .filter(Boolean)
+                    .slice(0, 5);
+
+                if (mapped.length === 0) {
+                    renderAddressSuggestions([], currentRaw);
+                    showAddressErr('Adres bulunamadı; farklı bir sokak veya bölge deneyin');
+                    return;
+                }
+                clearAddressErr();
+                if (mapped.length === 1) {
+                    selectedAddressCoords = {
+                        lat: mapped[0].lat,
+                        lon: mapped[0].lon,
+                        label: mapped[0].label,
+                        query: currentRaw
+                    };
+                    syncAddressConfirmBtn();
+                }
+                renderAddressSuggestions(mapped, currentRaw);
+            } catch (err) {
+                if (mySeq !== nominatimSeq || (err && err.name === 'AbortError')) return;
+                renderAddressSuggestions([], currentRaw);
+                showAddressErr('Adres bulunamadı; farklı bir sokak veya bölge deneyin');
             }
+        }, 350);
+    }
+
+    let approvedCustomAddress = null;
+    const loadBtn = document.getElementById('addressLoadBtn');
+    const modalStatusEl = document.getElementById('custom-location-status');
+
+    function setModalStatus(kind, msg) {
+        if (!modalStatusEl) return;
+        if (!msg) {
+            modalStatusEl.style.display = 'none';
+            modalStatusEl.textContent = '';
+            modalStatusEl.className = 'custom-loc-status';
+            return;
         }
+        modalStatusEl.textContent = msg;
+        modalStatusEl.className = 'custom-loc-status' + (kind === 'ready' ? ' is-ready' : (kind === 'error' ? ' is-error' : ''));
+        modalStatusEl.style.display = 'block';
+    }
+
+    async function confirmAddressOnly() {
+        const raw = addrEl.value.trim();
+        if (isRegionLoading) return;
+        let resolved = resolveInAppAddress(raw);
+        if (!resolved && isPlausibleStreetName(raw)) {
+            cancelPendingNominatim();
+            setModalStatus('', '🔍 Adres doğrulanıyor...');
+            try {
+                const remote = await geocodeAddressNominatim(raw);
+                if (Array.isArray(remote) && remote.length > 0) {
+                    const first = remote[0];
+                    const lat = Number(first.lat), lon = Number(first.lon);
+                    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+                        resolved = {
+                            lat,
+                            lon,
+                            label: formatNominatimShortLabel(first) || first.display_name || raw
+                        };
+                    }
+                }
+            } catch (_) {}
+        }
+        if (!resolved) {
+            approvedCustomAddress = null;
+            if (confirmBtn) confirmBtn.disabled = true;
+            if (loadBtn) loadBtn.disabled = true;
+            showMatchesForInput(false);
+            const msg = 'Adres bulunamadı; farklı bir sokak veya bölge deneyin';
+            setModalStatus('error', `⚠️ ${msg}`);
+            showAddressErr(msg);
+            return;
+        }
+        const applied = applyResolvedAddress(resolved, resolved.label || raw);
+        approvedCustomAddress = { lat: applied.lat, lon: applied.lon, label: applied.label };
+        clearAddressErr();
+        hideAddressSuggestions();
+        if (loadBtn) {
+            loadBtn.disabled = false;
+            loadBtn.textContent = '📍 Yükle';
+        }
+        setModalStatus('ready', `✅ Adres onaylandı: ${applied.label} — Yüklemek için "Yükle" butonuna basın.`);
+    }
+
+    async function loadConfirmedAddress() {
+        if (!approvedCustomAddress || isRegionLoading) return;
+        const radModal = document.getElementById('custom-loc-radius');
+        const radMain = document.getElementById('region-radius');
+        const radVal = (radModal && radModal.value) || (radMain && radMain.value) || '1.0';
+        if (radMain) radMain.value = radVal;
 
         const presetEl = document.getElementById('region-preset');
         if (presetEl) presetEl.value = 'custom_address';
 
-        clearAddressErr();
-        hideAddressSuggestions();
-        const supMode = isSupermanPrepVisible();
-        const radVal = document.getElementById('region-radius')?.value || '2.0';
-        const displayLabel = resolved ? resolved.label : raw;
+        const displayLabel = approvedCustomAddress.label;
+        const targetKey = `custom:${displayLabel}:${approvedCustomAddress.lat.toFixed(5)},${approvedCustomAddress.lon.toFixed(5)}:${radVal}`;
+        const lobbyMode = (typeof window.getLobbyMode === 'function')
+            ? window.getLobbyMode()
+            : (isSupermanPrepVisible() ? 'practice_superman' : 'practice_drive');
+        const supMode = lobbyMode === 'practice_superman';
+        const modalSupStartBtn = document.getElementById('custom-loc-superman-start-btn');
+
+        if (modalSupStartBtn) modalSupStartBtn.style.display = 'none';
+        if (loadBtn) {
+            loadBtn.disabled = true;
+            loadBtn.textContent = '⏳ Yükleniyor...';
+        }
+        setModalStatus('', `⏳ Yükleniyor: ${displayLabel} (${radVal} km)...`);
         if (supMode && typeof window.setSupermanPrepState === 'function') {
             window.setSupermanPrepState('loading', `⏳ Yükleniyor: ${displayLabel} (${radVal} km)...`);
         }
-        loadRegionFromServer({ keepMenuOpen: supMode });
+
+        const ok = await loadRegionFromServer({
+            keepMenuOpen: true,
+            targetRegionKey: targetKey,
+            resolvedAddress: approvedCustomAddress
+        });
+
+        if (loadBtn) {
+            loadBtn.textContent = '📍 Yükle';
+            loadBtn.disabled = false;
+        }
+        if (ok) {
+            window._loadedCustomLabel = displayLabel;
+            setModalStatus('ready', `✅ Yüklendi: ${displayLabel} (${radVal} km)`);
+            if (supMode) {
+                if (modalSupStartBtn) {
+                    modalSupStartBtn.style.display = 'block';
+                    modalSupStartBtn.disabled = false;
+                }
+                if (typeof window.updateLobbyFlowUI === 'function') window.updateLobbyFlowUI();
+            } else {
+                if (typeof window.closeCustomLocationModal === 'function') {
+                    window.closeCustomLocationModal();
+                }
+                if (typeof window.setLobbyStep === 'function') {
+                    window.setLobbyStep(3);
+                }
+                if (typeof window.updateLobbyFlowUI === 'function') window.updateLobbyFlowUI();
+            }
+        } else {
+            if (modalSupStartBtn) modalSupStartBtn.style.display = 'none';
+            setModalStatus('error', `⚠️ Harita yüklenemedi: ${displayLabel}. Tekrar deneyin.`);
+        }
     }
 
     addrEl.addEventListener('focus', () => {
-        showMatchesForInput();
+        syncAddressConfirmBtn();
+        showMatchesForInput(false);
     });
     addrEl.addEventListener('input', () => {
-        selectedAddressCoords = null;
+        const rawNorm = normalizeStreetQuery(addrEl.value);
+        const rawCore = extractStreetCore(addrEl.value);
+        if (selectedAddressCoords) {
+            const selNorm = normalizeStreetQuery(selectedAddressCoords.query);
+            const selCore = extractStreetCore(selectedAddressCoords.query);
+            if (selNorm !== rawNorm && (!rawCore || selCore !== rawCore)) {
+                selectedAddressCoords = null;
+            }
+        }
+        approvedCustomAddress = null;
+        const modalSupStartBtn = document.getElementById('custom-loc-superman-start-btn');
+        if (modalSupStartBtn) modalSupStartBtn.style.display = 'none';
+        if (loadBtn) {
+            loadBtn.disabled = true;
+            loadBtn.textContent = '📍 Yükle';
+        }
+        setModalStatus('', '');
+        syncAddressConfirmBtn();
         clearAddressErr();
-        showMatchesForInput();
+        showMatchesForInput(true);
     });
     addrEl.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
@@ -1425,13 +1671,19 @@ function renderAddressSuggestions(results, queryText) {
         }
         if (e.key === 'Enter') {
             e.preventDefault();
-            validateAndLoadAddress();
+            confirmAddressOnly();
         }
     });
     if (confirmBtn) {
         confirmBtn.addEventListener('click', () => {
-            validateAndLoadAddress();
+            confirmAddressOnly();
             confirmBtn.blur();
+        });
+    }
+    if (loadBtn) {
+        loadBtn.addEventListener('click', () => {
+            loadConfirmedAddress();
+            loadBtn.blur();
         });
     }
     document.addEventListener('pointerdown', (e) => {
@@ -1552,9 +1804,7 @@ function syncRegionPresetDropdown(lat, lon, radiusKm) {
         }
         if (!matched) {
             sel.value = 'custom_address';
-            if (rowEl) rowEl.style.display = 'flex';
         } else {
-            if (rowEl) rowEl.style.display = 'none';
             hideAddressSuggestions();
         }
     }
@@ -1631,15 +1881,15 @@ function applyRegionPreset(val) {
     const radEl = document.getElementById('region-radius');
     if (radEl && !['0.5', '1.0', '1.5', '2.0', '2.5', '3.0'].includes(radEl.value)) radEl.value = '1.0';
     if (val === 'custom_address') {
-        if (rowEl) rowEl.style.display = 'flex';
-        if (addrEl) setTimeout(() => addrEl.focus(), 0);
+        syncAddressConfirmBtn();
         if (typeof window.populateNavStreets === 'function') window.populateNavStreets();
         return;
     }
     if (val === 'custom') return;
     selectedAddressCoords = null;
-    if (rowEl) rowEl.style.display = 'none';
+    window._loadedCustomLabel = '';
     if (addrEl) addrEl.value = '';
+    syncAddressConfirmBtn();
     hideAddressSuggestions();
     const [lat, lon] = val.split(',').map(s => s.trim());
     document.getElementById('coord-lat').value = lat;
@@ -1688,33 +1938,23 @@ async function loadRegionFromServer(opts = {}) {
         const radiusKm = document.getElementById('region-radius')?.value || '1.0';
         let customAddressLabel = '';
 
-        if (isCustomAddrMode && !addrQuery) {
-            showWarning('⚠️ Lütfen bir adres girin.');
-            if (infoEl) infoEl.innerText = 'Adres girilmedi';
-            return;
-        }
-
-        if (addrQuery) {
-            if (!selectedAddressCoords || selectedAddressCoords.query !== addrQuery) {
-                if (infoEl) infoEl.innerText = `🔍 Adres aranıyor: ${addrQuery}...`;
-                const results = await geocodeAddressNominatim(addrQuery);
-                if (myGen !== activeMapLoadGen) return;
-                if (!results.length) {
-                    hideAddressSuggestions();
-                    const fallbackMsg = `⚠️ '${addrQuery}' bulunamadı, bu nedenle sabit konum yükleniyor.`;
-                    showWarning(fallbackMsg);
-                    if (infoEl) infoEl.innerText = fallbackMsg;
-                    return;
+        if (isCustomAddrMode || (opts && opts.resolvedAddress)) {
+            const resolvedCustom = (opts && opts.resolvedAddress) || resolveInAppAddress(addrQuery);
+            if (!resolvedCustom || !Number.isFinite(Number(resolvedCustom.lat)) || !Number.isFinite(Number(resolvedCustom.lon))) {
+                const errMsg = '⚠️ Geçerli bir özel konum seçilmedi; başka bir konuma atlanmadı.';
+                showWarning(errMsg);
+                if (infoEl) infoEl.innerText = errMsg;
+                if (keepMenuOpen && typeof window.setSupermanPrepState === 'function') {
+                    window.setSupermanPrepState('error', errMsg);
                 }
-                applyResolvedAddress(results[0], addrQuery);
-                if (results.length > 1) renderAddressSuggestions(results, addrQuery);
-                else hideAddressSuggestions();
+                return;
             }
-            customAddressLabel = selectedAddressCoords ? selectedAddressCoords.label : addrQuery;
+            const applied = applyResolvedAddress(resolvedCustom, resolvedCustom.label || addrQuery);
+            customAddressLabel = applied.label;
             try {
                 sessionStorage.setItem('hamburg_sim_custom_address', JSON.stringify({
-                    lat: Number(document.getElementById('coord-lat')?.value),
-                    lon: Number(document.getElementById('coord-lon')?.value),
+                    lat: applied.lat,
+                    lon: applied.lon,
                     label: customAddressLabel
                 }));
             } catch (e) {}
@@ -1846,6 +2086,8 @@ async function loadRegionFromServer(opts = {}) {
             closeGameMenu();
         }
         window._loadedRegionKey = (opts && opts.targetRegionKey) ? opts.targetRegionKey : `${lat},${lon},${radiusKm}`;
+        window._loadedCustomLabel = customAddressLabel || '';
+        if (typeof window.updateLobbyFlowUI === 'function') window.updateLobbyFlowUI();
         if (keepMenuOpen && typeof window.setSupermanPrepState === 'function') {
             window.setSupermanPrepState('ready', `✅ Bölge hazır: ${customAddressLabel || 'Seçili bölge'} (${radiusKm} km)`);
         }
@@ -1864,8 +2106,9 @@ async function loadRegionFromServer(opts = {}) {
         if (typeof window.showStartLocationToast === 'function') {
             window.showStartLocationToast(customAddressLabel || '');
         }
+        return true;
     } catch (err) {
-        if (myGen !== activeMapLoadGen) return;
+        if (myGen !== activeMapLoadGen) return false;
         hideLoading();
         const errReason = (err?.name === 'AbortError')
             ? 'Zaman aşımı (Overpass sunucusu yanıt vermedi)'
@@ -1878,6 +2121,7 @@ async function loadRegionFromServer(opts = {}) {
         }
         showWarning(fallbackMsg);
         if (infoEl) infoEl.innerText = fallbackMsg;
+        return false;
     } finally {
         if (myGen === activeMapLoadGen) {
             isRegionLoading = false;
