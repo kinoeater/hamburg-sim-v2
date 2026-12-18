@@ -994,40 +994,78 @@ async function safeFetchJson(url, options = {}, timeoutMs = 20000) {
     }
 }
 
-async function fetchOverpassWithMirrors(lat, lon, radiusKm, signal) {
-    const cappedKm = Math.min(1.0, Math.max(0.25, Number(radiusKm) || 1.0));
-    const radiusM = Math.round(cappedKm * 1000);
-    const ql = `[out:json][timeout:20];(way["highway"](around:${radiusM},${lat},${lon});way["building"](around:${radiusM},${lat},${lon});way["railway"~"^(rail|light_rail|subway|tram)$"](around:${radiusM},${lat},${lon});way["leisure"="playground"](around:${radiusM},${lat},${lon});node["leisure"="playground"](around:${radiusM},${lat},${lon});node["railway"="subway_entrance"](around:${radiusM},${lat},${lon});node["station"="subway"](around:${radiusM},${lat},${lon}););out geom;`;
-    const errors = [];
-    for (const mirror of OVERPASS_MIRRORS) {
+function abortableSleep(ms, signal) {
+    return new Promise((resolve, reject) => {
         if (signal && signal.aborted) {
             const abortErr = new Error('İstek iptal edildi');
             abortErr.name = 'AbortError';
-            throw abortErr;
+            reject(abortErr);
+            return;
         }
-        let host = mirror;
-        try { host = new URL(mirror).hostname; } catch (e) {}
-        try {
-            const data = await safeFetchJson(mirror, {
-                method: 'POST',
-                cache: 'no-store',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-                body: `data=${encodeURIComponent(ql)}`,
-                signal
-            }, 20000);
-            if (data && Array.isArray(data.elements)) {
-                return {
-                    center: { lat: Number(lat), lon: Number(lon), radiusKm: cappedKm },
-                    elements: data.elements
-                };
+        let t = null;
+        const onAbort = () => {
+            if (t) clearTimeout(t);
+            const abortErr = new Error('İstek iptal edildi');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+        };
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+        t = setTimeout(() => {
+            if (signal) signal.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+    });
+}
+
+async function fetchOverpassWithMirrors(lat, lon, radiusKm, signal) {
+    const cappedKm = Math.min(2.0, Math.max(0.25, Number(radiusKm) || 1.0));
+    const radiusM = Math.round(cappedKm * 1000);
+    const ql = `[out:json][timeout:20];(way["highway"](around:${radiusM},${lat},${lon});way["building"](around:${radiusM},${lat},${lon});way["railway"~"^(rail|light_rail|subway|tram)$"](around:${radiusM},${lat},${lon});way["leisure"="playground"](around:${radiusM},${lat},${lon});node["leisure"="playground"](around:${radiusM},${lat},${lon});node["railway"="subway_entrance"](around:${radiusM},${lat},${lon});node["station"="subway"](around:${radiusM},${lat},${lon}););out geom;`;
+    const errors = [];
+    const maxRounds = 5;
+    const mirrorCount = Math.max(1, OVERPASS_MIRRORS.length);
+
+    for (let round = 0; round < maxRounds; round++) {
+        for (let m = 0; m < mirrorCount; m++) {
+            if (signal && signal.aborted) {
+                const abortErr = new Error('İstek iptal edildi');
+                abortErr.name = 'AbortError';
+                throw abortErr;
             }
-            errors.push(`${host}: Boş veri`);
-        } catch (err) {
-            const reason = err?.name === 'AbortError' ? 'Timeout' : (err?.message || 'Hata');
-            errors.push(`${host}: ${reason}`);
+            const mirror = OVERPASS_MIRRORS[(round + m) % mirrorCount];
+            let host = mirror;
+            try { host = new URL(mirror).hostname; } catch (e) {}
+            try {
+                const data = await safeFetchJson(mirror, {
+                    method: 'POST',
+                    cache: 'no-store',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                    body: `data=${encodeURIComponent(ql)}`,
+                    signal
+                }, 22000);
+                if (data && Array.isArray(data.elements) && data.elements.length > 0) {
+                    return {
+                        center: { lat: Number(lat), lon: Number(lon), radiusKm: cappedKm },
+                        elements: data.elements
+                    };
+                }
+                errors.push(`${host}: Boş veri`);
+            } catch (err) {
+                if (signal && signal.aborted) {
+                    const abortErr = new Error('İstek iptal edildi');
+                    abortErr.name = 'AbortError';
+                    throw abortErr;
+                }
+                const reason = err?.name === 'AbortError' ? 'Timeout' : (err?.message || 'Hata');
+                errors.push(`${host}: ${reason}`);
+            }
+        }
+        if (round < maxRounds - 1) {
+            const delayMs = Math.min(2500, 1200 + round * 325);
+            await abortableSleep(delayMs, signal);
         }
     }
-    throw new Error(errors.length ? errors.join(' | ') : 'Tüm Overpass sunucuları meşgul');
+    throw new Error('Harita yüklenemedi. Tekrar deneyin.');
 }
 
 async function loadLocalHamburgOsmFiltered(lat, lon, radiusKm) {
@@ -2007,7 +2045,7 @@ async function loadRegionFromServer(opts = {}) {
         const addrEl = document.getElementById('addressInput');
         const rawAddress = addrEl ? addrEl.value.trim() : '';
         const addrQuery = (isCustomAddrMode && rawAddress) ? rawAddress : '';
-        const radiusKm = document.getElementById('region-radius')?.value || '1.0';
+        let radiusKm = document.getElementById('region-radius')?.value || '1.0';
         let customAddressLabel = '';
 
         if (isCustomAddrMode || (opts && opts.resolvedAddress)) {
@@ -2107,7 +2145,8 @@ async function loadRegionFromServer(opts = {}) {
                 if (mapData) dataSourceLabel = 'Yerel harita (hamburg_osm.json)';
             }
             if (!mapData) {
-                const overRadius = Math.min(1.0, Number(radiusKm) || 1.0);
+                const overRadius = Math.min(2.0, Math.max(0.25, Number(radiusKm) || 1.0));
+                radiusKm = String(overRadius);
                 const overpassMsg = `🌐 Canlı Overpass'tan indiriliyor (${overRadius} km)...`;
                 if (infoEl) infoEl.innerText = overpassMsg;
                 if (!keepMenuOpen) showLoading(overpassMsg);
@@ -2196,10 +2235,8 @@ async function loadRegionFromServer(opts = {}) {
     } catch (err) {
         if (myGen !== activeMapLoadGen) return false;
         hideLoading();
-        const errReason = (err?.name === 'AbortError')
-            ? 'Zaman aşımı (Overpass sunucusu yanıt vermedi)'
-            : (err?.message || 'Sunucular meşgul');
-        const fallbackMsg = `⚠️ Harita yüklenemedi: ${errReason}. Lütfen tekrar deneyin.`;
+        if (err?.name === 'AbortError' && mySignal && mySignal.aborted) return false;
+        const fallbackMsg = '⚠️ Harita yüklenemedi. Tekrar deneyin.';
         const errBanner = document.getElementById('region-error-msg');
         if (errBanner) { errBanner.style.display = 'block'; errBanner.innerText = fallbackMsg; }
         if (keepMenuOpen && typeof window.setSupermanPrepState === 'function') {

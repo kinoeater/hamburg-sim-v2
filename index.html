@@ -722,8 +722,6 @@
                         <option value="1.0" selected>1.0 km</option>
                         <option value="1.5">1.5 km</option>
                         <option value="2.0">2.0 km</option>
-                        <option value="2.5">2.5 km</option>
-                        <option value="3.0">3.0 km</option>
                     </select>
                 </div>
                 <button type="button" id="addressLoadBtn" class="address-load-btn" disabled>📍 Yükle</button>
@@ -770,7 +768,8 @@
                     const supStartBtn = document.getElementById('custom-loc-superman-start-btn');
                     if (supStartBtn) supStartBtn.style.display = 'none';
                 }
-                if (radMain && radModal) radModal.value = radMain.value;
+                if (radModal) radModal.value = '1.0';
+                if (radMain) radMain.value = '1.0';
                 if (modal) modal.style.display = 'flex';
                 if (addrEl) setTimeout(() => addrEl.focus(), 20);
             };
