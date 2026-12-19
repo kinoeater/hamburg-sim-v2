@@ -337,7 +337,7 @@
                 [164.81, 196.00, 246.94]
             ]
         },
-        // #2: Original Superman Hero theme (moved to single central channel)
+        // #2: Original Superman Hero theme (preserved intact)
         {
             id: 'superman_hero',
             mood: 'heroic',
@@ -363,221 +363,116 @@
                 783.99, 659.25, 587.33, 0
             ]
         },
-        // #3: Hamburg Evening Lo-Fi (D minor 7)
+        // #3: Romantic Theme (~76 BPM, warm soft electric piano + pad + lyrical melody)
         {
-            id: 'lofi_evening',
-            mood: 'lofi',
-            type: 'keys',
-            stepSec: 1.35,
-            durationSec: 32,
-            filterHz: 1150,
-            wave: 'triangle',
-            subWave: 'sine',
-            chords: [
-                [146.83, 220.00, 261.63, 329.63],
-                [174.61, 220.00, 261.63, 349.23],
-                [130.81, 196.00, 246.94, 293.66],
-                [116.54, 174.61, 220.00, 293.66]
-            ],
-            melody: [587.33, 523.25, 440.00, 0, 523.25, 440.00, 392.00, 0]
-        },
-        // #4: Sunny Playful Synth (G major)
-        {
-            id: 'sunny_synth',
-            mood: 'playful',
-            type: 'arp',
-            stepSec: 0.42,
-            durationSec: 28,
-            filterHz: 2600,
-            wave: 'triangle',
-            notes: [392.00, 493.88, 587.33, 783.99, 329.63, 493.88, 587.33, 659.25, 261.63, 392.00, 493.88, 523.25, 293.66, 369.99, 440.00, 587.33],
-            bass: [98.00, 82.41, 65.41, 73.42]
-        },
-        // #5: Soft Electric Piano Jazz (F maj7 / D m7)
-        {
-            id: 'electric_jazz',
-            mood: 'jazz',
-            type: 'keys',
-            stepSec: 0.95,
-            durationSec: 34,
-            filterHz: 1550,
-            wave: 'sine',
-            subWave: 'triangle',
-            chords: [
-                [174.61, 220.00, 261.63, 329.63],
-                [146.83, 220.00, 261.63, 349.23],
-                [196.00, 233.08, 293.66, 349.23],
-                [130.81, 196.00, 233.08, 329.63]
-            ],
-            melody: [523.25, 0, 440.00, 587.33, 523.25, 0, 392.00, 349.23]
-        },
-        // #6: Calm Minimalist Rain Piano (E minor)
-        {
-            id: 'calm_rain_piano',
-            mood: 'calm',
-            type: 'pluck',
-            stepSec: 1.15,
+            id: 'romantic_piano',
+            mood: 'romantic',
+            type: 'romantic',
+            stepSec: 0.79,
             durationSec: 36,
-            filterHz: 1800,
-            wave: 'sine',
-            notes: [329.63, 0, 493.88, 392.00, 0, 293.66, 440.00, 0, 261.63, 0, 392.00, 329.63, 246.94, 0, 369.99, 0],
-            bass: [82.41, 73.42, 65.41, 61.74]
-        },
-        // #7: Original Superman Deep Space theme
-        {
-            id: 'superman_space',
-            mood: 'heroic',
-            type: 'layered',
-            stepSec: 0.48,
-            durationSec: 32,
             filterHz: 1650,
-            volScale: 0.30,
-            bassWave: 'triangle',
-            chordWave: 'sine',
-            melodyWave: 'triangle',
-            bass: [73.42, 73.42, 65.41, 65.41, 58.27, 58.27, 65.41, 65.41],
             chords: [
-                [146.83, 220.0, 293.66],
-                [130.81, 196.0, 261.63],
-                [116.54, 174.61, 233.08],
-                [130.81, 196.0, 293.66]
+                [174.61, 220.00, 261.63, 329.63], // Fmaj7
+                [146.83, 220.00, 261.63, 349.23], // Dm7
+                [116.54, 174.61, 220.00, 293.66], // Bbmaj7
+                [130.81, 196.00, 261.63, 329.63]  // Cmaj7
             ],
-            melody: [587.33, 0, 880.0, 783.99, 659.25, 0, 587.33, 523.25, 587.33, 0, 880.0, 1174.66, 1046.5, 880.0, 783.99, 0]
+            melody: [
+                523.25, 0, 587.33, 659.25,
+                587.33, 0, 440.00, 0,
+                523.25, 440.00, 392.00, 0,
+                440.00, 0, 392.00, 0
+            ]
         },
-        // #8: Night Autobahn Synthwave (A minor)
+        // #4: Leyla ile Mecnun Inspired Emotional Theme (~80 BPM, A Kürdi/Phrygian)
         {
-            id: 'retro_cruise',
-            mood: 'drive',
-            type: 'arp',
-            stepSec: 0.38,
+            id: 'leyla_kurdi',
+            mood: 'emotional',
+            type: 'kurdi',
+            stepSec: 0.375,
+            durationSec: 36,
+            filterHz: 1450,
+            // Plucked bağlama/bouzouki arpeggio over Am - Bb - Gm - A Kürdi feel
+            arp: [
+                220.00, 329.63, 261.63, 329.63,
+                233.08, 349.23, 293.66, 349.23,
+                196.00, 293.66, 233.08, 293.66,
+                220.00, 261.63, 329.63, 233.08
+            ],
+            bass: [110.00, 116.54, 98.00, 110.00],
+            // Warm clarinet-like lead (sparse lyrical notes with subtle vibrato & portamento)
+            lead: [
+                440.00, 0, 0, 466.16, 523.25, 0, 0, 466.16,
+                440.00, 0, 392.00, 0, 349.23, 0, 392.00, 0,
+                440.00, 0, 0, 523.25, 587.33, 0, 523.25, 466.16,
+                440.00, 0, 392.00, 466.16, 440.00, 0, 0, 0
+            ]
+        },
+        // #5: Retro 8-Bit / Arcade (~128 BPM, bouncy staccato Mario-inspired chiptune)
+        {
+            id: 'retro_arcade',
+            mood: 'arcade',
+            type: 'arcade',
+            stepSec: 0.234,
             durationSec: 30,
-            filterHz: 1400,
-            wave: 'sawtooth',
-            notes: [220.00, 329.63, 261.63, 329.63, 174.61, 261.63, 220.00, 261.63, 196.00, 293.66, 246.94, 293.66, 164.81, 246.94, 196.00, 246.94],
-            bass: [55.00, 43.65, 49.00, 41.20]
-        },
-        // #9: Playful City Marimba (C major pentatonic)
-        {
-            id: 'playful_marimba',
-            mood: 'playful',
-            type: 'pluck',
-            stepSec: 0.34,
-            durationSec: 28,
             filterHz: 2400,
-            wave: 'triangle',
-            notes: [523.25, 659.25, 783.99, 659.25, 587.33, 0, 523.25, 392.00, 440.00, 523.25, 659.25, 0, 783.99, 659.25, 587.33, 0],
-            bass: [130.81, 146.83, 110.00, 98.00]
-        },
-        // #10: Elbe Fog Ambient Drone (C minor)
-        {
-            id: 'nordic_fog',
-            mood: 'calm',
-            type: 'pad',
-            stepSec: 3.2,
-            durationSec: 38,
-            filterHz: 950,
-            chords: [
-                [130.81, 196.00, 233.08, 311.13],
-                [103.83, 155.56, 207.65, 233.08],
-                [116.54, 174.61, 233.08, 293.66],
-                [98.00, 146.83, 196.00, 233.08]
-            ]
-        },
-        // #11: Light Bossa Drive (Bb major)
-        {
-            id: 'bossa_breeze',
-            mood: 'jazz',
-            type: 'keys',
-            stepSec: 0.56,
-            durationSec: 30,
-            filterHz: 1900,
-            wave: 'sine',
-            subWave: 'triangle',
-            chords: [
-                [233.08, 293.66, 349.23, 440.00],
-                [196.00, 233.08, 293.66, 349.23],
-                [261.63, 311.13, 392.00, 466.16],
-                [174.61, 220.00, 261.63, 311.13]
+            melody: [
+                659.25, 659.25, 0, 659.25, 0, 523.25, 659.25, 0,
+                783.99, 0, 0, 0, 392.00, 0, 0, 0,
+                523.25, 0, 0, 392.00, 0, 0, 329.63, 0,
+                0, 440.00, 0, 493.88, 0, 466.16, 440.00, 0
             ],
-            melody: [587.33, 0, 523.25, 0, 466.16, 440.00, 0, 392.00]
-        },
-        // #12: Sunset Horizon Pad (Eb major)
-        {
-            id: 'golden_hour',
-            mood: 'calm',
-            type: 'pad',
-            stepSec: 2.2,
-            durationSec: 34,
-            filterHz: 1650,
-            chords: [
-                [155.56, 196.00, 233.08, 311.13],
-                [130.81, 155.56, 196.00, 233.08],
-                [207.65, 261.63, 311.13, 392.00],
-                [233.08, 293.66, 349.23, 466.16]
+            bass: [
+                130.81, 0, 196.00, 0, 130.81, 0, 196.00, 0,
+                196.00, 0, 246.94, 0, 196.00, 0, 146.83, 0,
+                174.61, 0, 220.00, 0, 130.81, 0, 196.00, 0,
+                110.00, 0, 164.81, 0, 146.83, 0, 196.00, 0
             ]
-        },
-        // #13: Retro Arcade Joy (D major)
-        {
-            id: 'playful_chiptune',
-            mood: 'playful',
-            type: 'pluck',
-            stepSec: 0.28,
-            durationSec: 26,
-            filterHz: 2050,
-            wave: 'square',
-            gainMul: 0.35,
-            notes: [587.33, 739.99, 880.00, 0, 739.99, 587.33, 659.25, 0, 493.88, 587.33, 739.99, 880.00, 987.77, 880.00, 739.99, 0],
-            bass: [146.83, 123.47, 98.00, 110.00]
-        },
-        // #14: Late Night Velvet Blues (G minor 7)
-        {
-            id: 'velvet_blues',
-            mood: 'lofi',
-            type: 'keys',
-            stepSec: 0.85,
-            durationSec: 34,
-            filterHz: 1200,
-            wave: 'triangle',
-            subWave: 'sine',
-            chords: [
-                [196.00, 233.08, 293.66, 349.23],
-                [130.81, 155.56, 196.00, 233.08],
-                [196.00, 233.08, 293.66, 349.23],
-                [146.83, 174.61, 220.00, 261.63]
-            ],
-            melody: [392.00, 466.16, 0, 523.25, 466.16, 392.00, 349.23, 0]
-        },
-        // #15: Fresh Morning Chimes (A major)
-        {
-            id: 'morning_dew',
-            mood: 'calm',
-            type: 'pluck',
-            stepSec: 0.68,
-            durationSec: 32,
-            filterHz: 2900,
-            wave: 'sine',
-            notes: [440.00, 554.37, 659.25, 880.00, 0, 659.25, 554.37, 493.88, 369.99, 440.00, 554.37, 739.99, 0, 659.25, 493.88, 0],
-            bass: [110.00, 92.50, 73.42, 82.41]
         }
     ];
 
-    function scheduleMusicVoice(freq, startOffset, dur, wave, vol) {
+    let _prevKurdiLeadFreq = 0;
+
+    function scheduleMusicVoice(freq, startOffset, dur, wave, vol, opts) {
         if (!freq || !state.musicFilter || state.musicActiveVoices >= MAX_MUSIC_VOICES) return;
         const ctx = state.ctx;
         const now = ctx.currentTime + Math.max(0, startOffset || 0);
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
+        let lfo = null;
+        let lfoGain = null;
         osc.type = wave || 'sine';
-        osc.frequency.setValueAtTime(freq, now);
+        if (opts && opts.slideFrom > 0) {
+            osc.frequency.setValueAtTime(opts.slideFrom, now);
+            osc.frequency.exponentialRampToValueAtTime(freq, now + Math.min(0.11, dur * 0.25));
+        } else {
+            osc.frequency.setValueAtTime(freq, now);
+        }
+        if (opts && opts.vibDepth > 0) {
+            lfo = ctx.createOscillator();
+            lfoGain = ctx.createGain();
+            lfo.type = 'sine';
+            lfo.frequency.setValueAtTime(opts.vibFreq || 5.2, now);
+            lfoGain.gain.setValueAtTime(opts.vibDepth, now);
+            lfo.connect(lfoGain);
+            lfoGain.connect(osc.frequency);
+            lfo.start(now);
+            lfo.stop(now + dur + 0.04);
+        }
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.linearRampToValueAtTime(Math.max(0.0002, vol), now + Math.min(0.18, dur * 0.25));
+        const attack = (opts && opts.attack) ? opts.attack : Math.min(0.18, dur * 0.25);
+        gain.gain.linearRampToValueAtTime(Math.max(0.0002, vol), now + attack);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
         osc.connect(gain);
         gain.connect(state.musicFilter);
         state.musicActiveVoices++;
         osc.onended = () => {
             state.musicActiveVoices = Math.max(0, state.musicActiveVoices - 1);
-            try { osc.disconnect(); gain.disconnect(); } catch (_) {}
+            try {
+                if (lfo) { lfo.disconnect(); lfoGain.disconnect(); }
+                osc.disconnect();
+                gain.disconnect();
+            } catch (_) {}
         };
         osc.start(now);
         osc.stop(now + dur + 0.04);
@@ -651,29 +546,37 @@
             }
             const m = track.melody ? track.melody[step16 % track.melody.length] : 0;
             if (m > 0) scheduleMusicVoice(m, 0, 0.55, track.melodyWave || 'triangle', 0.17 * vs);
-        } else if (track.type === 'keys') {
-            const ch = track.chords[s % track.chords.length];
-            ch.forEach((freq, idx) => {
-                scheduleMusicVoice(freq, idx * 0.035, track.stepSec * 0.96, idx === 0 ? (track.subWave || 'sine') : (track.wave || 'triangle'), idx === 0 ? 0.022 : 0.014);
-            });
-            const m = track.melody ? track.melody[s % track.melody.length] : 0;
-            if (m > 0) scheduleMusicVoice(m, track.stepSec * 0.35, track.stepSec * 0.55, 'sine', 0.016);
-        } else if (track.type === 'arp') {
-            const n = track.notes[s % track.notes.length];
-            const mul = track.wave === 'sawtooth' ? 0.012 : 0.022;
-            if (n > 0) scheduleMusicVoice(n, 0, track.stepSec * 0.85, track.wave || 'triangle', mul);
+        } else if (track.type === 'romantic') {
+            if (s % 4 === 0) {
+                const ch = track.chords[Math.floor(s / 4) % track.chords.length];
+                ch.forEach((freq, idx) => {
+                    scheduleMusicVoice(freq, idx * 0.05, track.stepSec * 3.85, idx === 0 ? 'sine' : 'triangle', idx === 0 ? 0.022 : 0.011, { attack: 0.22 });
+                });
+            }
+            const m = track.melody[s % track.melody.length];
+            if (m > 0) scheduleMusicVoice(m, 0, track.stepSec * 1.45, 'sine', 0.022, { attack: 0.08 });
+        } else if (track.type === 'kurdi') {
+            const a = track.arp[s % track.arp.length];
+            if (a > 0) scheduleMusicVoice(a, 0, track.stepSec * 1.15, 'triangle', 0.013, { attack: 0.012 });
             if (s % 4 === 0 && track.bass) {
                 const bf = track.bass[Math.floor(s / 4) % track.bass.length];
-                scheduleMusicVoice(bf, 0, track.stepSec * 3.2, 'sine', 0.026);
+                scheduleMusicVoice(bf, 0, track.stepSec * 3.6, 'sine', 0.026, { attack: 0.10 });
             }
-        } else if (track.type === 'pluck') {
-            const n = track.notes[s % track.notes.length];
-            const gm = track.gainMul || 1.0;
-            if (n > 0) scheduleMusicVoice(n, 0, Math.min(0.95, track.stepSec * 1.45), track.wave || 'sine', 0.024 * gm);
-            if (s % 4 === 0 && track.bass) {
-                const bf = track.bass[Math.floor(s / 4) % track.bass.length];
-                scheduleMusicVoice(bf, 0, track.stepSec * 3.4, 'sine', 0.022);
+            const leadF = track.lead[s % track.lead.length];
+            if (leadF > 0) {
+                scheduleMusicVoice(leadF, 0, track.stepSec * 2.55, 'triangle', 0.021, {
+                    attack: 0.09,
+                    slideFrom: _prevKurdiLeadFreq > 0 ? _prevKurdiLeadFreq : 0,
+                    vibFreq: 5.2,
+                    vibDepth: 3.2
+                });
+                _prevKurdiLeadFreq = leadF;
             }
+        } else if (track.type === 'arcade') {
+            const m = track.melody[s % track.melody.length];
+            if (m > 0) scheduleMusicVoice(m, 0, track.stepSec * 0.68, 'square', 0.0085, { attack: 0.006 });
+            const b = track.bass[s % track.bass.length];
+            if (b > 0) scheduleMusicVoice(b, 0, track.stepSec * 0.72, 'triangle', 0.022, { attack: 0.008 });
         }
         return track.stepSec || 2.0;
     }
@@ -1259,7 +1162,7 @@
             updateTrain(s.trainDist);
         }
 
-        // 6. Single Central Background Music Channel (15-track playlist, gated strictly by musicMuted)
+        // 6. Single Central Background Music Channel (5-track playlist, gated strictly by musicMuted)
         if (state.musicDuckGain && now >= state.musicDuckUntil) {
             state.musicDuckGain.gain.setTargetAtTime(1.0, now, 0.35);
         }
