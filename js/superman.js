@@ -1103,20 +1103,31 @@
                 }
             }
 
-            const turnInput = (left - right) - joyX;
+        const turnInput = (left - right) - joyX;
             state.yaw += turnInput * 2.1 * dt;
 
+            const turbo = keysHeld.has('e') || touchState.turbo;
             let walkInput = fwd - back;
             if (Math.abs(joyY) > 0.01) walkInput = joyY;
+            const hasMoveInput = Math.abs(walkInput) > 0.05;
             const walkSpeed = 4.6;
-            const targetSpd = Math.max(-1, Math.min(1, walkInput)) * walkSpeed;
-            state.speed += (targetSpd - state.speed) * (1 - Math.exp(-10 * dt));
-            moveWithBuildingCollision(
-                Math.sin(state.yaw) * state.speed * dt,
-                Math.cos(state.yaw) * state.speed * dt,
-                state.pos.y,
-                0.75
-            );
+            const sprintSpeed = 14.5; // ~3.15x walk speed (Flash sprint)
+            const isSprintInput = turbo && hasMoveInput;
+            const moveMaxSpd = isSprintInput ? sprintSpeed : walkSpeed;
+            const targetSpd = hasMoveInput ? Math.max(-1, Math.min(1, walkInput)) * moveMaxSpd : 0;
+            const accelRate = isSprintInput ? 12 : 10;
+            state.speed += (targetSpd - state.speed) * (1 - Math.exp(-accelRate * dt));
+
+            // Substepped building collision so high-speed sprint never tunnels through walls
+            const totalDx = Math.sin(state.yaw) * state.speed * dt;
+            const totalDz = Math.cos(state.yaw) * state.speed * dt;
+            const moveDist = Math.hypot(totalDx, totalDz);
+            const steps = moveDist > 0.35 ? Math.min(8, Math.ceil(moveDist / 0.35)) : 1;
+            const subDx = totalDx / steps;
+            const subDz = totalDz / steps;
+            for (let si = 0; si < steps; si++) {
+                moveWithBuildingCollision(subDx, subDz, state.pos.y, 0.75);
+            }
             applyEntitySeparation(totalTime || 0);
             const groundY = getSurfaceHeightAt(state.pos.x, state.pos.z, true);
             if (state.pos.y - groundY > 1.2) {
@@ -1128,8 +1139,12 @@
                 state.pos.y += (groundY - state.pos.y) * Math.min(1, 14 * dt);
             }
 
-            const walkSwing = Math.abs(state.speed) > 0.35
-                ? Math.sin((totalTime || 0) * 9.5) * 0.42 * Math.min(1, Math.abs(state.speed) / walkSpeed)
+            const absSpd = Math.abs(state.speed);
+            const sprintFactor = Math.max(0, Math.min(1, (absSpd - walkSpeed) / (sprintSpeed - walkSpeed)));
+            const swingFreq = 9.5 + sprintFactor * 10.0;
+            const swingAmp = 0.42 + sprintFactor * 0.43;
+            const walkSwing = absSpd > 0.35
+                ? Math.sin((totalTime || 0) * swingFreq) * swingAmp * Math.min(1, absSpd / walkSpeed)
                 : 0;
             legL.rotation.x = walkSwing;
             legR.rotation.x = -walkSwing;
@@ -1152,15 +1167,44 @@
                     headMesh.rotation.set(0.28 * env, Math.sin(t * Math.PI * 2.0) * 0.22 * env, 0);
                 }
             } else {
-                armRPivot.rotation.set(-walkSwing * 0.6, 0, 0);
-                armLPivot.rotation.set(walkSwing * 0.6, 0, 0);
-                if (headMesh) headMesh.rotation.set(0, 0, 0);
+                const armGain = 0.6 + sprintFactor * 0.38;
+                armRPivot.rotation.set(-walkSwing * armGain, 0, 0);
+                armLPivot.rotation.set(walkSwing * armGain, 0, 0);
+                if (headMesh) headMesh.rotation.set(-0.08 * sprintFactor, 0, 0);
             }
-            bodyPivot.rotation.set(0, 0, 0);
-            updateCapeWave(totalTime || 0, 0.8 + Math.abs(state.speed) * 0.5);
+            const dirSign = state.speed >= 0 ? 1 : -1;
+            const leanX = absSpd > 0.6 ? (0.28 * sprintFactor * dirSign) : 0;
+            bodyPivot.rotation.set(leanX, 0, 0);
+            updateCapeWave(totalTime || 0, 0.8 + absSpd * (0.5 + sprintFactor * 1.15));
 
-            if (Math.abs(camera.fov - 60) > 0.05) {
-                camera.fov += (60 - camera.fov) * (1 - Math.exp(-6 * dt));
+            // Reuse existing dustPool for subtle Flash sprint trail puffs
+            if (sprintFactor > 0.35 && state.dustOffTimer <= 0) {
+                state.sprintDustTimer = (state.sprintDustTimer || 0) - dt;
+                if (state.sprintDustTimer <= 0) {
+                    state.sprintDustTimer = 0.095;
+                    for (let i = 0; i < dustPool.length; i++) {
+                        const dp = dustPool[i];
+                        if (dp.active) continue;
+                        dp.active = true;
+                        dp.age = 0;
+                        dp.life = 0.34;
+                        dp.vx = (Math.random() - 0.5) * 0.7;
+                        dp.vy = 0.35 + Math.random() * 0.35;
+                        dp.vz = -1.6 - Math.random() * 0.8;
+                        dp.mesh.position.set((Math.random() - 0.5) * 0.36, 0.18, -0.35);
+                        dp.mesh.scale.setScalar(0.95);
+                        dp.mat.opacity = 0.42;
+                        dp.mesh.visible = true;
+                        break;
+                    }
+                }
+            } else {
+                state.sprintDustTimer = 0;
+            }
+
+            const targetGroundedFov = 60 + sprintFactor * 8.5;
+            if (Math.abs(camera.fov - targetGroundedFov) > 0.05) {
+                camera.fov += (targetGroundedFov - camera.fov) * (1 - Math.exp(-6 * dt));
                 camera.updateProjectionMatrix();
             }
 

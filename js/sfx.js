@@ -1125,7 +1125,7 @@
 
             if (supPhase === 'grounded' && supSpeed > 0.8) {
                 state.stepTimer += dt;
-                const cadence = Math.max(0.28, 0.52 - Math.min(supSpeed, 14) * 0.016);
+                const cadence = Math.max(0.14, 0.52 - Math.min(supSpeed, 16) * 0.024);
                 if (state.stepTimer >= cadence) {
                     state.stepTimer = 0;
                     playFootstep();
@@ -1140,11 +1140,15 @@
                 const windVol = 0.018 + spdNorm * 0.065 + (s.supermanTurbo ? 0.025 : 0);
                 state.windFilter.frequency.setTargetAtTime(windFreq, now, 0.08);
                 state.windGain.gain.setTargetAtTime(windVol, now, 0.08);
+            } else if (supPhase === 'grounded' && supSpeed > 6.5) {
+                const sprintNorm = Math.min(1, (supSpeed - 6.5) / 8.5);
+                state.windFilter.frequency.setTargetAtTime(300 + sprintNorm * 320, now, 0.08);
+                state.windGain.gain.setTargetAtTime(0.010 + sprintNorm * 0.028, now, 0.08);
             } else {
                 state.windGain.gain.setTargetAtTime(0, now, 0.08);
             }
 
-            if (s.supermanTurbo && !state.prevTurbo && isFlyingPhase) {
+            if (s.supermanTurbo && !state.prevTurbo && (isFlyingPhase || (supPhase === 'grounded' && supSpeed > 3.5))) {
                 playSupermanTurbo();
             }
         } else {
