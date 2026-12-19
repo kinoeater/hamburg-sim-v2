@@ -1,6 +1,25 @@
 // --- SAHNE KURULUMU, SÜRÜŞ FİZİĞİ, HUD, EDİTÖR VE ANİMASYON DÖNGÜSÜ ---
+const ENABLE_CUSTOM_LOCATION = false;
+window.ENABLE_CUSTOM_LOCATION = ENABLE_CUSTOM_LOCATION;
 window.SIM_CONFIG = { enableFreeTraffic: false };
 const isFreeTrafficEnabled = () => (!window.SIM_CONFIG || window.SIM_CONFIG.enableFreeTraffic !== false);
+
+(function applyCustomLocationFlag() {
+    const enabled = !!window.ENABLE_CUSTOM_LOCATION;
+    document.querySelectorAll('.region-grid-btn[data-coords="custom_address"]').forEach((btn) => {
+        btn.style.display = enabled ? '' : 'none';
+        btn.hidden = !enabled;
+    });
+    const customOpt = document.querySelector('#region-preset option[value="custom_address"]');
+    if (customOpt) {
+        customOpt.hidden = !enabled;
+        customOpt.disabled = !enabled;
+    }
+    if (!enabled) {
+        const customModal = document.getElementById('custom-location-modal');
+        if (customModal) customModal.style.display = 'none';
+    }
+})();
 
 function showLoading(msg) {
     document.getElementById('loading-text').innerText = msg;
