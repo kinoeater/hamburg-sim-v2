@@ -444,13 +444,6 @@ function toggleInfoPanel(forceOpen = null) {
     btn.innerText = shouldOpen ? '⚙️ Menü ▲' : '⚙️ Menü ▼';
 }
 
-// --- ARAÇ OTO TEYP KISAYOLU (M) ---
-function toggleCarRadio() {
-    if (window.CarCassette && typeof window.CarCassette.togglePlayPause === 'function') {
-        window.CarCassette.togglePlayPause();
-    }
-}
-
 function syncTrafficVisibility() {
     if (typeof trafficCars === 'undefined') return;
     const allowFree = isFreeTrafficEnabled();
@@ -2854,8 +2847,6 @@ function performUTurn() {
         } else {
             showWarning("➡️ Zaten en sağ şerittesiniz");
         }
-    } else if (k === 'm') {
-        toggleCarRadio();
     }
 });
 
@@ -3022,7 +3013,7 @@ window.addEventListener('blur', () => {
 
     // Boş üst/orta sahne alanında yatay kaydır-tut ile omuz bakışı (yalnızca Araba modunda)
     const swipeTarget = (typeof renderer !== 'undefined' && renderer && renderer.domElement) ? renderer.domElement : document;
-    const HUD_GUARD_SELECTOR = 'button, a, input, select, textarea, #mobile-controls, #top-right-toolbar, #left-hud-dock, #cassette-deck-panel, #minimap-canvas, #sim-joystick-wrap, #superman-mobile-controls, #game-menu-overlay, #error-overlay, #exam-result-modal, #custom-location-modal';
+    const HUD_GUARD_SELECTOR = 'button, a, input, select, textarea, #mobile-controls, #top-right-toolbar, #minimap-canvas, #sim-joystick-wrap, #superman-mobile-controls, #game-menu-overlay, #error-overlay, #exam-result-modal, #custom-location-modal';
     let swipePointerId = null;
     let swipeStartX = 0;
     let swipeActiveDir = 0;
@@ -7335,16 +7326,44 @@ window.addEventListener('resize', () => {
 
 (function initTopRightToolbar() {
     const soundBtn = document.getElementById('hud-sound-btn');
+    const musicBtn = document.getElementById('hud-music-btn');
     const mapBtn = document.getElementById('hud-map-btn');
     const weatherBtn = document.getElementById('hud-weather-btn');
     const weatherMenu = document.getElementById('hud-weather-menu');
 
     let simMuted = false;
-    let pausedCassetteByMute = false;
-    let pausedSupermanByMute = false;
+    let musicMuted = false;
+    try {
+        musicMuted = localStorage.getItem('hamburgSim_musicMuted') === '1';
+    } catch (_) {}
 
     const speakerOnSvg = '<svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
     const speakerOffSvg = '<svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+    const musicOnSvg = '<svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
+    const musicOffSvg = '<svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg>';
+
+    function applyMusicMute(muted) {
+        musicMuted = !!muted;
+        try {
+            localStorage.setItem('hamburgSim_musicMuted', musicMuted ? '1' : '0');
+        } catch (_) {}
+        if (window.SfxEngine && typeof window.SfxEngine.setMusicMuted === 'function') {
+            window.SfxEngine.setMusicMuted(musicMuted);
+        }
+        if (window.SupermanMode && typeof window.SupermanMode.setThemeEnabled === 'function') {
+            window.SupermanMode.setThemeEnabled(!simMuted && !musicMuted);
+        }
+        if (musicBtn) {
+            const tip = _t(musicMuted ? 'toolbar.musicOn' : 'toolbar.musicOff');
+            musicBtn.innerHTML = musicMuted ? musicOffSvg : musicOnSvg;
+            musicBtn.classList.toggle('is-muted', musicMuted);
+            musicBtn.style.opacity = musicMuted ? '0.62' : '1';
+            musicBtn.setAttribute('aria-pressed', musicMuted ? 'true' : 'false');
+            musicBtn.setAttribute('title', tip);
+            musicBtn.setAttribute('data-tooltip', tip);
+            musicBtn.setAttribute('aria-label', tip);
+        }
+    }
 
     function applySimMute(muted) {
         simMuted = !!muted;
@@ -7357,25 +7376,8 @@ window.addEventListener('resize', () => {
             if (simMuted && window.speechSynthesis) window.speechSynthesis.cancel();
         } catch (_) {}
 
-        if (window.CarCassette) {
-            if (simMuted && typeof window.CarCassette.isPlaying === 'function' && window.CarCassette.isPlaying()) {
-                pausedCassetteByMute = true;
-                window.CarCassette.togglePlayPause();
-            } else if (!simMuted && pausedCassetteByMute && typeof window.CarCassette.isPlaying === 'function' && !window.CarCassette.isPlaying()) {
-                pausedCassetteByMute = false;
-                window.CarCassette.togglePlayPause();
-            } else if (!simMuted) {
-                pausedCassetteByMute = false;
-            }
-        }
         if (window.SupermanMode && typeof window.SupermanMode.setThemeEnabled === 'function') {
-            if (simMuted && typeof window.SupermanMode.isThemeEnabled === 'function' && window.SupermanMode.isThemeEnabled()) {
-                pausedSupermanByMute = true;
-                window.SupermanMode.setThemeEnabled(false);
-            } else if (!simMuted && pausedSupermanByMute) {
-                pausedSupermanByMute = false;
-                window.SupermanMode.setThemeEnabled(true);
-            }
+            window.SupermanMode.setThemeEnabled(!simMuted && !musicMuted);
         }
 
         if (soundBtn) {
@@ -7389,8 +7391,11 @@ window.addEventListener('resize', () => {
         }
     }
 
+    applyMusicMute(musicMuted);
+
     window.addEventListener('hamburgSim:langchange', () => {
         applySimMute(simMuted);
+        applyMusicMute(musicMuted);
         if (typeof setTurnIntent === 'function') setTurnIntent(turnIntent, 'langchange');
         if (currentEdge && typeof updateRoadHUD === 'function') updateRoadHUD(currentEdge);
         if (priorityHudEl && priorityHudEl.style.display === 'block' && _lastPriorityBanner.type) {
@@ -7402,6 +7407,13 @@ window.addEventListener('resize', () => {
         soundBtn.addEventListener('click', () => {
             applySimMute(!simMuted);
             soundBtn.blur();
+        });
+    }
+
+    if (musicBtn) {
+        musicBtn.addEventListener('click', () => {
+            applyMusicMute(!musicMuted);
+            musicBtn.blur();
         });
     }
 

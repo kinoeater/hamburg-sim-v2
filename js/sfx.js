@@ -9,6 +9,9 @@
         noiseBuffer: null,
         unlocked: false,
         muted: false,
+        musicMuted: false,
+        musicStep: 0,
+        musicStepTimer: 0,
 
         // Continuous nodes
         engineOsc: null,
@@ -30,6 +33,8 @@
         trainSource: null,
         trainFilter: null,
         trainGain: null,
+
+        musicGain: null,
 
         // Timers & edge-detection caches
         prevSpeedKmh: 0,
@@ -195,6 +200,11 @@
         state.trainFilter = trainFilter;
         state.trainGain = trainGain;
 
+        const musicGain = ctx.createGain();
+        musicGain.gain.value = state.musicMuted ? 0 : 1;
+        musicGain.connect(master);
+        state.musicGain = musicGain;
+
         return ctx;
     }
 
@@ -248,6 +258,40 @@
         if (state.muted) {
             silenceContinuous(now);
         }
+    }
+
+    function setMusicMuted(muted) {
+        state.musicMuted = !!muted;
+        if (!state.ctx || !state.musicGain) return;
+        const now = state.ctx.currentTime;
+        state.musicGain.gain.setTargetAtTime(state.musicMuted ? 0 : 1, now, 0.04);
+    }
+
+    function playAmbientMusicStep() {
+        if (!canPlayOneShot() || state.musicMuted || !state.musicGain) return;
+        const ctx = state.ctx;
+        const now = ctx.currentTime;
+        const chords = [
+            [220.00, 261.63, 329.63],
+            [174.61, 220.00, 261.63],
+            [196.00, 246.94, 293.66],
+            [164.81, 196.00, 246.94]
+        ];
+        const chord = chords[state.musicStep % chords.length];
+        state.musicStep++;
+        chord.forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = idx === 0 ? 'sine' : 'triangle';
+            osc.frequency.setValueAtTime(freq, now);
+            gain.gain.setValueAtTime(0.0001, now);
+            gain.gain.linearRampToValueAtTime(idx === 0 ? 0.020 : 0.011, now + 0.55);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 3.0);
+            osc.connect(gain);
+            gain.connect(state.musicGain);
+            osc.start(now);
+            osc.stop(now + 3.1);
+        });
     }
 
     function computeGearRpm(speedKmh) {
@@ -722,12 +766,22 @@
         if (typeof s.trainDist === 'number') {
             updateTrain(s.trainDist);
         }
+
+        // 6. Background Ambient Music Channel (isolated from SFX/NPC, gated by musicMuted)
+        if (!state.musicMuted && mode !== 'menu') {
+            state.musicStepTimer -= dt;
+            if (state.musicStepTimer <= 0) {
+                state.musicStepTimer = 2.8;
+                playAmbientMusicStep();
+            }
+        }
     }
 
     bindLifecycle();
 
     window.SfxEngine = {
         setMuted,
+        setMusicMuted,
         update,
         playBlinkerTick,
         playHardBrake,

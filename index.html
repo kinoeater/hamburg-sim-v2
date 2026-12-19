@@ -401,70 +401,6 @@
         <div id="loading-text" data-i18n="hud.loadingMap">⏳ Harita ve trafik levhaları yükleniyor...</div>
     </div>
 
-    <div id="left-hud-dock">
-        <div id="cassette-hud-btn" class="cassette-headunit" aria-label="Oto Teyp">
-            <div class="headunit-face">
-                <button id="cassette-hud-prev" type="button" class="hu-btn" title="Önceki Parça / Kaset" aria-label="Önceki">&#9664;&#9664;</button>
-                <button id="cassette-hud-play" type="button" class="hu-btn hu-btn-play" title="Çal / Duraklat (M)" aria-label="Çal">&#9654;</button>
-                <button id="cassette-hud-next" type="button" class="hu-btn" title="Sonraki Parça / Kaset" aria-label="Sonraki">&#9654;&#9654;</button>
-                <div class="hu-lcd" id="cassette-hud-lcd-area" role="button" tabindex="0" title="Menüyü Aç / Kapat">
-                    <span class="hu-lcd-tag" id="cassette-hud-tag">STOP</span>
-                    <span class="hu-lcd-track-vp"><span class="hu-lcd-track" id="cassette-hud-track">Gece Otobanı '93</span></span>
-                </div>
-                <button id="cassette-drawer-toggle" type="button" class="hu-drawer-toggle" aria-expanded="false" aria-controls="cassette-inline-drawer" title="Müzik Ekle / Kaset Rafı">&#9662;</button>
-            </div>
-            <div id="cassette-inline-drawer" class="hu-drawer" aria-hidden="true">
-                <div class="hu-drawer-cassette">
-                    <svg class="cassette-svg hu-cassette-svg" viewBox="0 0 260 120" aria-hidden="true">
-                        <rect x="6" y="6" width="248" height="108" rx="9" fill="#23262e" stroke="#475569" stroke-width="2"/>
-                        <circle cx="16" cy="16" r="2.5" fill="#64748b"/>
-                        <circle cx="244" cy="16" r="2.5" fill="#64748b"/>
-                        <circle cx="16" cy="104" r="2.5" fill="#64748b"/>
-                        <circle cx="244" cy="104" r="2.5" fill="#64748b"/>
-                        <rect x="22" y="14" width="216" height="32" rx="3" fill="#f3ebd3"/>
-                        <rect x="22" y="14" width="216" height="7" rx="2" fill="#0284c7"/>
-                        <line x1="28" y1="38" x2="232" y2="38" stroke="#cbd5e1" stroke-width="1"/>
-                        <text id="cassette-inline-svg-label" x="130" y="34" text-anchor="middle" fill="#1e293b" font-size="11.5" font-weight="700" font-family="'Courier New', monospace">Gece Otobanı '93</text>
-                        <rect x="44" y="54" width="172" height="34" rx="5" fill="#0d1117" stroke="#334155" stroke-width="1.5"/>
-                        <rect x="98" y="62" width="64" height="18" rx="2" fill="#111827" stroke="#475569" stroke-width="1"/>
-                        <line x1="78" y1="71" x2="182" y2="71" stroke="#78350f" stroke-width="3" opacity="0.7"/>
-                        <g transform="translate(76 71)">
-                            <g class="cassette-reel">
-                                <circle r="13" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.5"/>
-                                <circle r="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/>
-                                <line x1="0" y1="-11" x2="0" y2="-6" stroke="#f8fafc" stroke-width="2"/>
-                                <line x1="9.5" y1="5.5" x2="5.2" y2="3" stroke="#f8fafc" stroke-width="2"/>
-                                <line x1="-9.5" y1="5.5" x2="-5.2" y2="3" stroke="#f8fafc" stroke-width="2"/>
-                            </g>
-                        </g>
-                        <g transform="translate(184 71)">
-                            <g class="cassette-reel">
-                                <circle r="13" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.5"/>
-                                <circle r="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/>
-                                <line x1="0" y1="-11" x2="0" y2="-6" stroke="#f8fafc" stroke-width="2"/>
-                                <line x1="9.5" y1="5.5" x2="5.2" y2="3" stroke="#f8fafc" stroke-width="2"/>
-                                <line x1="-9.5" y1="5.5" x2="-5.2" y2="3" stroke="#f8fafc" stroke-width="2"/>
-                            </g>
-                        </g>
-                        <polygon points="58,114 68,95 192,95 202,114" fill="#17191f" stroke="#334155" stroke-width="1.2"/>
-                        <circle cx="88" cy="105" r="3" fill="#090d16" stroke="#475569" stroke-width="1"/>
-                        <circle cx="172" cy="105" r="3" fill="#090d16" stroke="#475569" stroke-width="1"/>
-                    </svg>
-                </div>
-                <div class="hu-drawer-vol">
-                    <span>SES</span>
-                    <input id="cassette-inline-vol" type="range" min="0" max="100" step="1" value="45" aria-label="Ses">
-                </div>
-                <div id="cassette-inline-shelf" class="hu-drawer-shelf"></div>
-                <div class="hu-drawer-add">
-                    <input id="cassette-inline-yt-name" type="text" maxlength="32" placeholder="Parça / Kaset Adı" autocomplete="off">
-                    <input id="cassette-inline-yt-url" type="url" placeholder="YouTube Video / Playlist Linki" autocomplete="off">
-                    <button id="cassette-inline-yt-add" type="button" class="hu-add-btn">+ Müzik Ekle &amp; Çal</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <button id="superman-hud-btn" type="button" class="superman-badge" aria-label="Superman Modu" title="Superman Modu (Başlat / Çık)">
         <span class="superman-badge-title">Superman</span>
         <svg class="superman-s-emblem" viewBox="0 0 32 24" width="26" height="20" aria-hidden="true">
@@ -1141,6 +1077,13 @@
                 <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
             </svg>
         </button>
+        <button type="button" id="hud-music-btn" class="tr-icon-btn" title="Müziği Kapat" data-tooltip="Müziği Kapat" aria-label="Müziği Kapat" data-i18n-title="toolbar.musicOff" data-i18n-tooltip="toolbar.musicOff" data-i18n-aria-label="toolbar.musicOff" aria-pressed="false">
+            <svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 18V5l12-2v13"/>
+                <circle cx="6" cy="18" r="3"/>
+                <circle cx="18" cy="16" r="3"/>
+            </svg>
+        </button>
         <button type="button" id="hud-map-btn" class="tr-icon-btn" title="Harita Aç / Kapat" data-tooltip="Harita Aç / Kapat" aria-label="Harita Aç / Kapat" data-i18n-title="toolbar.map" data-i18n-tooltip="toolbar.map" data-i18n-aria-label="toolbar.map" aria-pressed="false">
             <svg class="hud-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/>
@@ -1231,92 +1174,6 @@
     <script src="./js/joystick.js"></script>
     <script src="./js/main.js"></script>
     <script src="./js/superman.js"></script>
-    <script src="./js/cassette.js"></script>
-
-    <!-- 90'lar Oto Teyp Paneli -->
-    <div id="cassette-deck-panel" aria-hidden="true" role="dialog" aria-label="90'lar Oto Teyp">
-        <div class="cassette-deck-top">
-            <span class="cassette-brand">BLAUPUNKT HAMBURG CR-94</span>
-            <span class="cassette-min-hint" aria-hidden="true">⌄</span>
-        </div>
-
-        <div class="cassette-lcd">
-            <div class="cassette-lcd-meta">
-                <span id="cassette-lcd-mode">STOP</span>
-                <span id="cassette-lcd-vol">VOL 45%</span>
-            </div>
-            <div id="cassette-lcd-track" class="cassette-lcd-track">Gece Otobanı '93</div>
-        </div>
-
-        <div class="cassette-window">
-            <svg class="cassette-svg" viewBox="0 0 260 120" aria-hidden="true">
-                <rect x="6" y="6" width="248" height="108" rx="9" fill="#23262e" stroke="#475569" stroke-width="2"/>
-                <circle cx="16" cy="16" r="2.5" fill="#64748b"/>
-                <circle cx="244" cy="16" r="2.5" fill="#64748b"/>
-                <circle cx="16" cy="104" r="2.5" fill="#64748b"/>
-                <circle cx="244" cy="104" r="2.5" fill="#64748b"/>
-                <!-- Paper Label -->
-                <rect x="22" y="14" width="216" height="32" rx="3" fill="#f3ebd3"/>
-                <rect x="22" y="14" width="216" height="7" rx="2" fill="#d97706"/>
-                <line x1="28" y1="38" x2="232" y2="38" stroke="#cbd5e1" stroke-width="1"/>
-                <text id="cassette-svg-label" x="130" y="34" text-anchor="middle" fill="#1e293b" font-size="11.5" font-weight="700" font-family="'Courier New', monospace">Gece Otobanı '93</text>
-                <!-- Clear Central Tape Window -->
-                <rect x="44" y="54" width="172" height="34" rx="5" fill="#0d1117" stroke="#334155" stroke-width="1.5"/>
-                <rect x="98" y="62" width="64" height="18" rx="2" fill="#111827" stroke="#475569" stroke-width="1"/>
-                <line x1="78" y1="71" x2="182" y2="71" stroke="#78350f" stroke-width="3" opacity="0.7"/>
-                <!-- Left Reel -->
-                <g transform="translate(76 71)">
-                    <g class="cassette-reel">
-                        <circle r="13" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.5"/>
-                        <circle r="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/>
-                        <line x1="0" y1="-11" x2="0" y2="-6" stroke="#f8fafc" stroke-width="2"/>
-                        <line x1="9.5" y1="5.5" x2="5.2" y2="3" stroke="#f8fafc" stroke-width="2"/>
-                        <line x1="-9.5" y1="5.5" x2="-5.2" y2="3" stroke="#f8fafc" stroke-width="2"/>
-                    </g>
-                </g>
-                <!-- Right Reel -->
-                <g transform="translate(184 71)">
-                    <g class="cassette-reel">
-                        <circle r="13" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.5"/>
-                        <circle r="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/>
-                        <line x1="0" y1="-11" x2="0" y2="-6" stroke="#f8fafc" stroke-width="2"/>
-                        <line x1="9.5" y1="5.5" x2="5.2" y2="3" stroke="#f8fafc" stroke-width="2"/>
-                        <line x1="-9.5" y1="5.5" x2="-5.2" y2="3" stroke="#f8fafc" stroke-width="2"/>
-                    </g>
-                </g>
-                <!-- Bottom Cassette Trapezoid -->
-                <polygon points="58,114 68,95 192,95 202,114" fill="#17191f" stroke="#334155" stroke-width="1.2"/>
-                <circle cx="88" cy="105" r="3" fill="#090d16" stroke="#475569" stroke-width="1"/>
-                <circle cx="172" cy="105" r="3" fill="#090d16" stroke="#475569" stroke-width="1"/>
-            </svg>
-        </div>
-
-        <div class="cassette-controls">
-            <div class="cassette-keys">
-                <button id="cassette-btn-prev" type="button" class="cassette-key" title="Önceki Kaset / Parça" aria-label="Önceki">&#9664;&#9664;</button>
-                <button id="cassette-btn-play" type="button" class="cassette-key cassette-key-play" title="Çal / Duraklat (M)" aria-label="Çal">&#9654;</button>
-                <button id="cassette-btn-next" type="button" class="cassette-key" title="Sonraki Kaset / Parça" aria-label="Sonraki">&#9654;&#9654;</button>
-                <button id="cassette-btn-eject" type="button" class="cassette-key" title="Kaset Rafı / Ekle" aria-label="Kaset Rafı">&#9167;</button>
-            </div>
-            <div class="cassette-vol-wrap">
-                <span class="cassette-vol-lbl">SES</span>
-                <input id="cassette-vol" type="range" min="0" max="100" step="1" value="45" aria-label="Ses Seviyesi">
-            </div>
-        </div>
-
-        <div id="cassette-drawer">
-            <div class="cassette-drawer-title">KASET RAFI</div>
-            <div id="cassette-shelf-list"></div>
-
-            <div class="cassette-drawer-section">
-                <div class="cassette-drawer-title">YOUTUBE KASETİ EKLE</div>
-                <input id="cassette-yt-name" type="text" maxlength="32" placeholder="Kaset Adı (örn. Ferdi Baba '94)" autocomplete="off">
-                <input id="cassette-yt-url" type="url" placeholder="YouTube Video veya Playlist Linki" autocomplete="off">
-                <button id="cassette-yt-add-btn" type="button" class="cassette-action-btn">Kasete Kaydet &amp; Çal</button>
-            </div>
-        </div>
-    </div>
-    <div id="cassette-yt-host" aria-hidden="true"></div>
 
     <div id="error-overlay">
         <div id="error-card" class="error-card heavy">
