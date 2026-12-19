@@ -80,6 +80,17 @@
 - **Araba (Drive) Modu Mobil HUD:** Sol altta `◀` (`arrowleft`) / `▶` (`arrowright`) yön butonları ve hemen üstünde tek tetiklemeli `#touch-uturn-btn` (U Dönüşü); sağ altta Fren (`s`) + Gaz (`w`) pedalları; şerit butonları (`f`/`g`) yalnızca 2+ şeritli yollarda (`.is-multi-lane`) görünür; 360° joystick Araba modunda gizlidir; hız göstergesi (`#bottom-right`) alt-ortada yalnızca görsel kompakt rozettir; omuz bakışı (`z`/`x`) buton yerine canvas üzerinde yatay kaydır-tut (swipe-and-hold) ile çalışır.
 - **Superman Modu Mobil HUD:** Sol altta tekil 360° joystick (`#sim-joystick-wrap`); sağ altta 2×2 aksiyon bloğu (`#superman-land-btn`, `⚡`, `▲`, `▼`). Yerde yürürken `▲` ve `▼` gizlidir, havadayken `.superman-flying` sınıfıyla açılır.
 
+## Overpass & Harita Veri Standardı
+
+- **Tek Standart Şema:** Özel konumlarda Overpass API'den her zaman `[out:json]` ve standart OSM `elements` formatı kullanın; GeoJSON veya farklı bir özel şema kullanmayın. Yerel `data/regions/*.json` dosyaları ile Overpass çıktısı `{ center: { lat, lon, radiusKm }, elements: [...] }` yapısında birebir eşlenik tutulmalıdır.
+- **Zorunlu 5 Katman (Asla Çıkarılamaz):** Hem `pbf_filtrele.py` hem `fetchOverpassWithMirrors()` sorgusu şu 5 katmanı eksiksiz içermek zorundadır:
+  1. `highway` yol ağı (`way["highway"]` — ana yollar, sokaklar, bisiklet yolları, kavşaklar).
+  2. Trafik kontrolleri (`node["highway"~"^(traffic_signals|stop|give_way|crossing|bus_stop)$"]` ve `node["traffic_sign"]`).
+  3. Binalar (`way["building"]`, `way["building:part"]`).
+  4. Su alanları (`way["natural"="water"]`, `relation["natural"="water"]`, `way["waterway"~"^(river|canal|stream)$"]`, `way["landuse"~"^(reservoir|basin)$"]`).
+  5. Otobüs durakları (`highway=bus_stop`) ve temel ray/metro/oyun alanı katmanları (`railway`, `subway_entrance`, `station=subway`, `leisure=playground`).
+- **Eşzamanlı Güncelleme Kuralı:** Yeni bir harita özelliği veya OSM etiketi eklendiğinde hem `pbf_filtrele.py` hem `js/main.js` içindeki Overpass sorgusu eşzamanlı güncellenmelidir. Gereksiz ağır POI'ler (tüm dükkânlar, çöp kutuları vb.) sorguya eklenmemelidir ("less is more").
+
 ## Kritik Uyarılar / Yapılmaması Gerekenler (Geçmiş Hata Tecrübeleri)
 
 - `scene.environment` için global PMREM atamayın ve `ACESFilmicToneMapping`/yüksek exposure eklemeyin: çevresel yansıma tüm haritayı, binaları ve çimleri etkileyip parlaklığı bozabilir. Şu an sahne global environment ataması yapmıyor; renderer tone mapping değerlerini ayrıca değiştirmeyin.
