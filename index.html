@@ -418,6 +418,7 @@
                     <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
                     <button type="button" class="lang-btn" data-lang="de" aria-pressed="false">DE</button>
                 </div>
+                <button type="button" id="lobby-help-btn" class="tr-icon-btn lobby-help-btn" title="Kontroller &amp; Simgeler Kılavuzu (?)" aria-label="Kontroller &amp; Simgeler Kılavuzu (?)" data-i18n-title="toolbar.help" data-i18n-aria-label="toolbar.help" onclick="if (window.toggleControlsGuide) window.toggleControlsGuide(); this.blur();">?</button>
                 <button type="button" id="lobby-close-btn" onclick="closeGameMenu(); this.blur();" data-i18n="menu.backToDrive">✕ Sürüşe Dön</button>
             </div>
             <div id="info-text" style="display:none;" data-i18n="hud.loadingMap">Harita ve StVO trafik levhaları yükleniyor...</div>
@@ -1105,6 +1106,76 @@
                 <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
             </svg>
         </button>
+        <button type="button" id="hud-help-btn" class="tr-icon-btn" title="Kontroller &amp; Simgeler Kılavuzu (?)" data-tooltip="Kontroller &amp; Simgeler Kılavuzu (?)" aria-label="Kontroller &amp; Simgeler Kılavuzu (?)" data-i18n-title="toolbar.help" data-i18n-tooltip="toolbar.help" data-i18n-aria-label="toolbar.help" aria-expanded="false">?</button>
+    </div>
+
+    <div id="controls-guide-modal" class="guide-modal-backdrop" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="controls-guide-title">
+        <div class="guide-modal-card">
+            <div class="guide-modal-header">
+                <h2 id="controls-guide-title" data-i18n="guide.title">❓ Kontroller &amp; Simgeler Kılavuzu</h2>
+                <button type="button" id="controls-guide-close" class="guide-close-btn" aria-label="Kapat" data-i18n-aria-label="guide.close">×</button>
+            </div>
+            <div class="guide-modal-grid">
+                <section class="guide-section">
+                    <h3 data-i18n="guide.secIcons">📱 Ekran &amp; Mobil Simgeleri</h3>
+                    <div class="guide-group-title" data-i18n="guide.grpHud">Üst HUD Çubuğu</div>
+                    <ul class="guide-list">
+                        <li><span class="guide-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></span><span data-i18n="guide.icoMenu">Menü — Mod, bölge ve senaryo seçimi</span></li>
+                        <li><span class="guide-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></span><span data-i18n="guide.icoCamera">Kamera — Takip / serbest kamera geçişi</span></li>
+                        <li><span class="guide-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></span><span data-i18n="guide.icoSound">Ses — Motor, rüzgar, efekt ve tüm sesleri aç/kapat</span></li>
+                        <li><span class="guide-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span><span data-i18n="guide.icoMusic">Müzik — 15 parçalık arka plan müziğini aç/kapat</span></li>
+                        <li><span class="guide-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/></svg></span><span data-i18n="guide.icoMap">Harita — Yuvarlak minimap aç/kapat</span></li>
+                        <li><span class="guide-ico">☀️</span><span data-i18n="guide.icoWeather">Gökyüzü — Güneşli / Bulutlu / Gün Batımı</span></li>
+                        <li><span class="guide-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.5 15a9 9 0 1 1-2.1-9.4L23 10"/></svg></span><span data-i18n="guide.icoReset">Sıfırla — Başlangıca veya arabaya dön</span></li>
+                        <li><span class="guide-ico">?</span><span data-i18n="guide.icoHelp">Kılavuz — Bu pencereyi aç/kapat</span></li>
+                    </ul>
+                    <div class="guide-group-title" data-i18n="guide.grpDriveIcons">Araba Modu (Mobil)</div>
+                    <ul class="guide-list">
+                        <li><span class="guide-ico">↺</span><span data-i18n="guide.icoUturn">U Dönüşü — Tek yönlü olmayan yolda dönüş</span></li>
+                        <li><span class="guide-ico">◀▶</span><span data-i18n="guide.icoSteer">Direksiyon — Kavşakta sol / sağ dönüş</span></li>
+                        <li><span class="guide-ico">⇆</span><span data-i18n="guide.icoLane">Şerit — Çok şeritli yollarda sol/sağ şerit</span></li>
+                        <li><span class="guide-ico">▮</span><span data-i18n="guide.icoPedals">Pedallar — Fren ve Gaz</span></li>
+                    </ul>
+                    <div class="guide-group-title" data-i18n="guide.grpSupIcons">Superman Modu (Mobil)</div>
+                    <ul class="guide-list">
+                        <li><span class="guide-ico">◎</span><span data-i18n="guide.icoJoy">Joystick — 360° yürüme ve uçuş yönü</span></li>
+                        <li><span class="guide-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5"/><polyline points="6 11 12 5 18 11"/></svg></span><span data-i18n="guide.icoLand">Kalkış / İniş — Yerde havalan, havada in</span></li>
+                        <li><span class="guide-ico">▲▼</span><span data-i18n="guide.icoAlt">Yüksel / Alçal — Havadayken irtifa kontrolü</span></li>
+                        <li><span class="guide-ico">⚡</span><span data-i18n="guide.icoTurbo">Flash / Turbo — Havada hızlı uçuş, yerde sprint</span></li>
+                    </ul>
+                </section>
+                <section class="guide-section">
+                    <h3 data-i18n="guide.secKeys">⌨️ Klavye Kısayolları (PC)</h3>
+                    <div class="guide-group-title" data-i18n="guide.grpDriveKeys">Araba Modu</div>
+                    <ul class="guide-list guide-list-keys">
+                        <li><span class="guide-keys"><kbd>W</kbd>/<kbd>↑</kbd> <kbd>S</kbd>/<kbd>↓</kbd></span><span data-i18n="guide.kDriveMove">Gaz / Fren / Geri</span></li>
+                        <li><span class="guide-keys"><kbd>Space</kbd></span><span data-i18n="guide.kDriveStop">Tam Fren / Dur</span></li>
+                        <li><span class="guide-keys"><kbd>A</kbd>/<kbd>←</kbd> <kbd>D</kbd>/<kbd>→</kbd></span><span data-i18n="guide.kDriveTurn">Sol / Sağ dönüş niyeti ve yönlendirme</span></li>
+                        <li><span class="guide-keys"><kbd>Q</kbd> / <kbd>E</kbd></span><span data-i18n="guide.kDriveSignal">Sol / Sağ sinyal (Blinker)</span></li>
+                        <li><span class="guide-keys"><kbd>F</kbd> / <kbd>G</kbd></span><span data-i18n="guide.kDriveLane">Sol / Sağ şerit değiştirme</span></li>
+                        <li><span class="guide-keys"><kbd>U</kbd></span><span data-i18n="guide.kDriveUturn">U Dönüşü</span></li>
+                        <li><span class="guide-keys"><kbd>Z</kbd> / <kbd>X</kbd></span><span data-i18n="guide.kDriveShoulder">Omuz bakışı (Sol / Sağ)</span></li>
+                        <li><span class="guide-keys"><kbd>C</kbd></span><span data-i18n="guide.kDriveCam">Kamera değiştir</span></li>
+                        <li><span class="guide-keys"><kbd>R</kbd></span><span data-i18n="guide.kDriveReset">Aracı sıfırla</span></li>
+                    </ul>
+                    <div class="guide-group-title" data-i18n="guide.grpSupKeys">Superman Modu</div>
+                    <ul class="guide-list guide-list-keys">
+                        <li><span class="guide-keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span data-i18n="guide.kSupMove">Yürü / Uç ve yönlen</span></li>
+                        <li><span class="guide-keys"><kbd>Space</kbd></span><span data-i18n="guide.kSupUp">Havalan / Yüksel</span></li>
+                        <li><span class="guide-keys"><kbd>Shift</kbd> / <kbd>C</kbd></span><span data-i18n="guide.kSupDown">Alçal</span></li>
+                        <li><span class="guide-keys"><kbd>E</kbd></span><span data-i18n="guide.kSupTurbo">Flash / Turbo (Hızlı uçuş &amp; sprint)</span></li>
+                        <li><span class="guide-keys"><kbd>L</kbd></span><span data-i18n="guide.kSupLand">İniş / Kalkış geçişi</span></li>
+                        <li><span class="guide-keys"><kbd>Esc</kbd></span><span data-i18n="guide.kSupExit">Araba moduna dön</span></li>
+                    </ul>
+                    <div class="guide-group-title" data-i18n="guide.grpGenKeys">Genel</div>
+                    <ul class="guide-list guide-list-keys">
+                        <li><span class="guide-keys"><kbd>N</kbd></span><span data-i18n="guide.kGenMap">Minimap aç / kapat</span></li>
+                        <li><span class="guide-keys"><kbd>?</kbd> / <kbd>H</kbd></span><span data-i18n="guide.kGenHelp">Kılavuzu aç / kapat</span></li>
+                        <li><span class="guide-keys"><kbd>Esc</kbd></span><span data-i18n="guide.kGenEsc">Açık pencereyi kapat</span></li>
+                    </ul>
+                </section>
+            </div>
+        </div>
     </div>
 
     <div id="mobile-portrait-hint" data-i18n="hud.portraitHint">📱 Daha rahat sürüş için telefonu yatay çevirin</div>

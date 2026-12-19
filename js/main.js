@@ -7458,4 +7458,53 @@ window.addEventListener('resize', () => {
             weatherBtn.setAttribute('aria-expanded', 'false');
         });
     }
+
+    // Controls & Icons Guide Modal (? / H / Esc)
+    const guideModal = document.getElementById('controls-guide-modal');
+    const guideClose = document.getElementById('controls-guide-close');
+    const helpBtn = document.getElementById('hud-help-btn');
+    const setGuideOpen = (open) => {
+        if (!guideModal) return;
+        const next = !!open;
+        guideModal.classList.toggle('is-open', next);
+        guideModal.setAttribute('aria-hidden', next ? 'false' : 'true');
+        if (helpBtn) helpBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+    };
+    window.toggleControlsGuide = (force) => {
+        if (!guideModal) return;
+        const isOpen = guideModal.classList.contains('is-open');
+        setGuideOpen(typeof force === 'boolean' ? force : !isOpen);
+    };
+    if (helpBtn) {
+        helpBtn.addEventListener('click', () => {
+            window.toggleControlsGuide();
+            helpBtn.blur();
+        });
+    }
+    if (guideClose) {
+        guideClose.addEventListener('click', () => {
+            setGuideOpen(false);
+            guideClose.blur();
+        });
+    }
+    if (guideModal) {
+        guideModal.addEventListener('click', (e) => {
+            if (e.target === guideModal) setGuideOpen(false);
+        });
+    }
+    window.addEventListener('keydown', (e) => {
+        const tag = document.activeElement ? document.activeElement.tagName : '';
+        const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+        if (e.key === 'Escape' && guideModal && guideModal.classList.contains('is-open')) {
+            e.preventDefault();
+            e.stopPropagation();
+            setGuideOpen(false);
+            return;
+        }
+        if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.key === '?' || String(e.key || '').toLowerCase() === 'h') {
+            e.preventDefault();
+            window.toggleControlsGuide();
+        }
+    });
 })();
