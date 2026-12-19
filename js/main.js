@@ -1081,7 +1081,7 @@ function abortableSleep(ms, signal) {
 async function fetchOverpassWithMirrors(lat, lon, radiusKm, signal) {
     const cappedKm = Math.min(2.0, Math.max(0.25, Number(radiusKm) || 1.0));
     const radiusM = Math.round(cappedKm * 1000);
-    const ql = `[out:json][timeout:20];(way["highway"](around:${radiusM},${lat},${lon});way["building"](around:${radiusM},${lat},${lon});way["railway"~"^(rail|light_rail|subway|tram)$"](around:${radiusM},${lat},${lon});way["leisure"="playground"](around:${radiusM},${lat},${lon});node["leisure"="playground"](around:${radiusM},${lat},${lon});node["railway"="subway_entrance"](around:${radiusM},${lat},${lon});node["station"="subway"](around:${radiusM},${lat},${lon}););out geom;`;
+    const ql = `[out:json][timeout:20];(way["highway"](around:${radiusM},${lat},${lon});way["building"](around:${radiusM},${lat},${lon});way["railway"~"^(rail|light_rail|subway|tram)$"](around:${radiusM},${lat},${lon});way["leisure"="playground"](around:${radiusM},${lat},${lon});node["leisure"="playground"](around:${radiusM},${lat},${lon});node["railway"="subway_entrance"](around:${radiusM},${lat},${lon});node["station"="subway"](around:${radiusM},${lat},${lon});way["natural"="water"](around:${radiusM},${lat},${lon});relation["natural"="water"](around:${radiusM},${lat},${lon});way["waterway"~"^(river|canal|stream)$"](around:${radiusM},${lat},${lon});way["landuse"~"^(reservoir|basin)$"](around:${radiusM},${lat},${lon}););out geom;`;
     const errors = [];
     const maxRounds = 5;
     const mirrorCount = Math.max(1, OVERPASS_MIRRORS.length);

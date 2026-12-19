@@ -2395,6 +2395,186 @@ function createBrandLabel(text, x, y, z, rotY = 0, maxWallLen = 14) {
     return grp;
 }
 
+function buildWaterPolygonGeo(geomPts, waterY) {
+    if (!Array.isArray(geomPts) || geomPts.length < 3) return null;
+    const pts = [];
+    for (let i = 0; i < geomPts.length; i++) {
+        const g = geomPts[i];
+        if (!g || !Number.isFinite(g.lat) || !Number.isFinite(g.lon)) continue;
+        const p = latLonToXZ(g.lat, g.lon);
+        if (pts.length === 0 || Math.hypot(p.x - pts[pts.length - 1].x, p.z - pts[pts.length - 1].z) > 0.4) {
+            pts.push(p);
+        }
+    }
+    if (pts.length > 2 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].z - pts[pts.length - 1].z) < 0.4) {
+        pts.pop();
+    }
+    if (pts.length < 3) return null;
+    const shape = new THREE.Shape();
+    shape.moveTo(pts[0].x, -pts[0].z);
+    for (let i = 1; i < pts.length; i++) {
+        shape.lineTo(pts[i].x, -pts[i].z);
+    }
+    shape.closePath();
+    const geo = new THREE.ShapeGeometry(shape);
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(0, waterY, 0);
+    return geo;
+}
+
+function buildWaterRibbonGeo(geomPts, widthM, waterY) {
+    if (!Array.isArray(geomPts) || geomPts.length < 2) return null;
+    const pts = [];
+    for (let i = 0; i < geomPts.length; i++) {
+        const g = geomPts[i];
+        if (!g || !Number.isFinite(g.lat) || !Number.isFinite(g.lon)) continue;
+        const p = latLonToXZ(g.lat, g.lon);
+        if (pts.length === 0 || Math.hypot(p.x - pts[pts.length - 1].x, p.z - pts[pts.length - 1].z) > 0.4) {
+            pts.push(p);
+        }
+    }
+    if (pts.length < 2) return null;
+
+    const halfW = widthM * 0.5;
+    const leftPts = [];
+    const rightPts = [];
+    for (let i = 0; i < pts.length; i++) {
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(pts.length - 1, i + 1)];
+        const dx = next.x - prev.x;
+        const dz = next.z - prev.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const nx = -dz / len;
+        const nz = dx / len;
+        leftPts.push({ x: pts[i].x + nx * halfW, z: pts[i].z + nz * halfW });
+        rightPts.push({ x: pts[i].x - nx * halfW, z: pts[i].z - nz * halfW });
+    }
+
+    const segs = pts.length - 1;
+    const pos = new Float32Array(segs * 6 * 3);
+    const norm = new Float32Array(segs * 6 * 3);
+    const uvs = new Float32Array(segs * 6 * 2);
+    let pIdx = 0;
+    let uIdx = 0;
+    for (let i = 0; i < segs; i++) {
+        const l0 = leftPts[i], r0 = rightPts[i];
+        const l1 = leftPts[i + 1], r1 = rightPts[i + 1];
+        const verts = [
+            l0.x, waterY, l0.z,
+            r0.x, waterY, r0.z,
+            l1.x, waterY, l1.z,
+            r0.x, waterY, r0.z,
+            r1.x, waterY, r1.z,
+            l1.x, waterY, l1.z
+        ];
+        const uvArr = [
+            l0.x, -l0.z,
+            r0.x, -r0.z,
+            l1.x, -l1.z,
+            r0.x, -r0.z,
+            r1.x, -r1.z,
+            l1.x, -l1.z
+        ];
+        for (let j = 0; j < 18; j++) {
+            pos[pIdx] = verts[j];
+            norm[pIdx] = (j % 3 === 1) ? 1 : 0;
+            pIdx++;
+        }
+        for (let j = 0; j < 12; j++) {
+            uvs[uIdx++] = uvArr[j];
+        }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    return geo;
+}
+
+function buildWaterGeometries(elements, waterGeos, lakeY, canalY) {
+    if (!Array.isArray(elements) || !Array.isArray(waterGeos)) return;
+    const riverWidths = { river: 14, canal: 9, stream: 3.5 };
+    for (let i = 0; i < elements.length; i++) {
+        const el = elements[i];
+        const tags = el && el.tags;
+        if (!tags) continue;
+        const rawLayer = parseInt(tags.layer, 10);
+        const layer = isNaN(rawLayer) ? 0 : rawLayer;
+        if ((tags.tunnel && tags.tunnel !== 'no') || layer < 0) continue;
+
+        const isWaterPoly = tags.natural === 'water' || !!tags.water || tags.landuse === 'reservoir' || tags.landuse === 'basin';
+        if (isWaterPoly) {
+            if (el.type === 'way' && Array.isArray(el.geometry)) {
+                const g = buildWaterPolygonGeo(el.geometry, lakeY);
+                if (g) waterGeos.push(g);
+            } else if (el.type === 'relation') {
+                if (Array.isArray(el.geometry) && el.geometry.length >= 3) {
+                    const g = buildWaterPolygonGeo(el.geometry, lakeY);
+                    if (g) waterGeos.push(g);
+                } else if (Array.isArray(el.members)) {
+                    for (let m = 0; m < el.members.length; m++) {
+                        const mem = el.members[m];
+                        if (mem && (mem.role === 'outer' || !mem.role) && Array.isArray(mem.geometry)) {
+                            const g = buildWaterPolygonGeo(mem.geometry, lakeY);
+                            if (g) waterGeos.push(g);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
+        const ww = tags.waterway;
+        if (el.type === 'way' && ww && riverWidths[ww] && Array.isArray(el.geometry)) {
+            const g = buildWaterRibbonGeo(el.geometry, riverWidths[ww], canalY);
+            if (g) waterGeos.push(g);
+        }
+    }
+}
+
+function createWaterSurfaceTexture() {
+    if (window.__sharedWaterTex) return window.__sharedWaterTex;
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    const TAU = Math.PI * 2;
+
+    for (let y = 0; y < size; y++) {
+        const v = (y / size) * TAU;
+        for (let x = 0; x < size; x++) {
+            const u = (x / size) * TAU;
+            const w1 = Math.sin(u * 2 + Math.sin(v * 2) * 0.65);
+            const w2 = Math.sin(v * 3 - u * 1 + Math.cos(u * 2) * 0.5);
+            const w3 = Math.sin((u + v) * 4) * 0.4;
+            const val = (w1 + w2 + w3) / 2.4; // ~[-1, 1]
+            const shimmer = Math.max(0, val - 0.55) * 1.4;
+
+            const r = Math.round(33 + val * 8 + shimmer * 22);
+            const g = Math.round(122 + val * 14 + shimmer * 28);
+            const b = Math.round(154 + val * 16 + shimmer * 24);
+            const idx = (y * size + x) * 4;
+            data[idx] = Math.max(0, Math.min(255, r));
+            data[idx + 1] = Math.max(0, Math.min(255, g));
+            data[idx + 2] = Math.max(0, Math.min(255, b));
+            data[idx + 3] = 255;
+        }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(0.045, 0.045);
+    tex.anisotropy = 4;
+    tex.userData = { sharedResource: true };
+    window.__sharedWaterTex = tex;
+    return tex;
+}
+
 // Harita Oluşturma
 function renderMap(elements) {
     if (elements && !Array.isArray(elements) && elements.center && elements.center.lat && elements.center.lon) {
@@ -2535,7 +2715,7 @@ function renderMap(elements) {
     const roofEntries = [];
     const roadBuckets = { asphalt: [], walkway: [], cycleway: [] };
     const waterGeos = [];
-    const waterY = LAYER_Y.GROUND + 0.02;
+    const waterY = LAYER_Y.GROUND + 0.03;
     const roadMarkingGeos = [];
     const radfahrerfurtGeos = [];
     const pendingCyclewayPaths = [];
@@ -4659,16 +4839,29 @@ function renderMap(elements) {
         const mSchool = mergeBufferGeometries(schoolWallGeos); if (mSchool) mapTarget.add(new THREE.Mesh(mSchool, new THREE.MeshLambertMaterial({ color: 0xfef3c7 })));
     }
     const mapTarget = getMapSceneGroup();
+    const canalWaterY = LAYER_Y.GROUND + 0.025;
+    const lakeWaterY = LAYER_Y.GROUND + 0.04;
+    buildWaterGeometries(elements, waterGeos, lakeWaterY, canalWaterY);
     const mWater = mergeBufferGeometries(waterGeos);
     if (mWater) {
-        const waterMesh = new THREE.Mesh(mWater, new THREE.MeshLambertMaterial({
-            color: 0x3f8dad,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.78,
-            depthTest: true,
-            depthWrite: false
-        }));
+        if (!window.__sharedWaterMat) {
+            const waterTex = createWaterSurfaceTexture();
+            window.__sharedWaterMat = new THREE.MeshStandardMaterial({
+                color: 0xffffff,
+                map: waterTex,
+                roughness: 0.28,
+                metalness: 0.06,
+                transparent: false,
+                side: THREE.DoubleSide,
+                depthTest: true,
+                depthWrite: true,
+                polygonOffset: true,
+                polygonOffsetFactor: 1,
+                polygonOffsetUnits: 1
+            });
+            window.__sharedWaterMat.userData = { sharedResource: true };
+        }
+        const waterMesh = new THREE.Mesh(mWater, window.__sharedWaterMat);
         waterMesh.renderOrder = 1;
         mapTarget.add(waterMesh);
     }

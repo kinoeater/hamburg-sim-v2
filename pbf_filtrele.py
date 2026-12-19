@@ -11,6 +11,7 @@ parser.add_argument("--lat", type=float, default=53.57961)
 parser.add_argument("--lon", type=float, default=10.06056)
 parser.add_argument("--radius", type=float, default=1.0, help="Yarıçap (km)")
 parser.add_argument("--pbf", type=str, default="hamburg-latest.osm.pbf")
+parser.add_argument("--out", type=str, default="hamburg_osm.json")
 args = parser.parse_args()
 
 CENTER_LAT = args.lat
@@ -374,6 +375,12 @@ class HamburgFilter(osmium.SimpleHandler):
             and tags.get("location") != "underground"
             and not is_neg_layer
         )
+        is_water = (
+            tags.get("natural") == "water"
+            or "water" in tags
+            or tags.get("waterway") in {"river", "canal", "stream"}
+            or tags.get("landuse") in {"reservoir", "basin"}
+        )
         keep_element = (
             (is_building and not is_underground_building(tags))
             or "highway" in tags
@@ -388,6 +395,7 @@ class HamburgFilter(osmium.SimpleHandler):
             or tags.get("shop") in {"supermarket", "mall", "department_store", "wholesale", "doityourself"}
             or rw_val in {"station", "platform"}
             or is_surface_railway
+            or is_water
         )
         poi_cat, poi_name = classify_poi_category(tags)
 
@@ -422,6 +430,9 @@ class HamburgFilter(osmium.SimpleHandler):
             if is_surface_railway and not is_building and "highway" not in tags:
                 rw_tag_keys = ("railway", "bridge", "layer", "service", "usage", "name")
                 out_tags = {k: tags[k] for k in rw_tag_keys if k in tags}
+            elif is_water and not is_building and "highway" not in tags:
+                water_tag_keys = ("natural", "water", "waterway", "landuse", "name", "tunnel", "layer")
+                out_tags = {k: tags[k] for k in water_tag_keys if k in tags}
             else:
                 out_tags = tags
             item = {
@@ -451,11 +462,15 @@ class HamburgFilter(osmium.SimpleHandler):
 
     def relation(self, r):
         tags = {t.k: t.v for t in r.tags}
-        if (
-            tags.get("type") != "multipolygon"
-            or not ("building" in tags or "building:part" in tags)
-            or is_underground_building(tags)
-        ):
+        is_building_rel = "building" in tags or "building:part" in tags
+        is_water_rel = (
+            tags.get("natural") == "water"
+            or "water" in tags
+            or tags.get("landuse") in {"reservoir", "basin"}
+        )
+        if tags.get("type") != "multipolygon" or not (is_building_rel or is_water_rel):
+            return
+        if is_building_rel and is_underground_building(tags):
             return
         if not any(
             member.type == "w" and member.ref in self.way_geometry_by_id
@@ -540,13 +555,18 @@ class HamburgFilter(osmium.SimpleHandler):
                 if point_in_ring(hole_geom[0], outer_geom)
             ]
 
+            rel_tags = (
+                {k: tags[k] for k in ("natural", "water", "waterway", "landuse", "name") if k in tags}
+                if (is_water_rel and not is_building_rel)
+                else tags
+            )
             self.elements.append({
                 "type": "way",
                 "id": -(abs(r.id) * 1000 + ring_index + 1),
                 "nodes": outer_refs,
                 "geometry": outer_geom,
                 "holes": holes,
-                "tags": tags,
+                "tags": rel_tags,
             })
 
 
@@ -791,7 +811,11 @@ print(f"OSM filtreleniyor: ({CENTER_LAT:.5f}, {CENTER_LON:.5f}) r={RADIUS_KM} km
 handler = HamburgFilter()
 handler.apply_file(pbf_file, locations=True)
 
-with open("hamburg_osm.json", "w", encoding="utf-8") as f:
+out_path = args.out or "hamburg_osm.json"
+out_dir = os.path.dirname(out_path)
+if out_dir:
+    os.makedirs(out_dir, exist_ok=True)
+with open(out_path, "w", encoding="utf-8") as f:
     json.dump(
         {
             "center": {"lat": CENTER_LAT, "lon": CENTER_LON, "radiusKm": RADIUS_KM},
@@ -802,7 +826,7 @@ with open("hamburg_osm.json", "w", encoding="utf-8") as f:
         separators=(",", ":"),
     )
 
-print(f"hamburg_osm.json yazıldı: {len(handler.elements)} öğe.")
+print(f"{out_path} yazıldı: {len(handler.elements)} öğe.")
 
 pois_dedup = deduplicate_pois(handler.pois, center_lat=CENTER_LAT, min_dist_m=35.0)
 with open("hamburg_pois.json", "w", encoding="utf-8") as pf:
