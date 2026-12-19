@@ -12,6 +12,16 @@
         musicMuted: false,
         musicStep: 0,
         musicStepTimer: 0,
+        musicTrackIndex: 0,
+        musicTrackElapsed: 0,
+        musicGapTimer: 0,
+        musicFadingOut: false,
+        musicDuckUntil: 0,
+        musicDuckGain: null,
+        musicFilter: null,
+        musicDelay: null,
+        musicActiveVoices: 0,
+        musicPrevMode: 'menu',
 
         // Continuous nodes
         engineOsc: null,
@@ -46,7 +56,8 @@
         birdTimer: 3.5,
         passByCooldown: 0,
         prevTurbo: false,
-        scaryStingUntil: 0
+        scaryStingUntil: 0,
+        pleasantStingUntil: 0
     };
 
     function createNoiseBuffer(ctx) {
@@ -202,8 +213,35 @@
 
         const musicGain = ctx.createGain();
         musicGain.gain.value = state.musicMuted ? 0 : 1;
+
+        const musicDuckGain = ctx.createGain();
+        musicDuckGain.gain.value = 1;
+
+        const musicFilter = ctx.createBiquadFilter();
+        musicFilter.type = 'lowpass';
+        musicFilter.frequency.value = 2400;
+        musicFilter.Q.value = 0.7;
+
+        const musicDelay = ctx.createDelay(1.0);
+        musicDelay.delayTime.value = 0.28;
+        const musicFeedback = ctx.createGain();
+        musicFeedback.gain.value = 0.18;
+        const musicDelaySend = ctx.createGain();
+        musicDelaySend.gain.value = 0.22;
+
+        musicFilter.connect(musicDuckGain);
+        musicFilter.connect(musicDelaySend);
+        musicDelaySend.connect(musicDelay);
+        musicDelay.connect(musicFeedback);
+        musicFeedback.connect(musicDelay);
+        musicDelay.connect(musicDuckGain);
+        musicDuckGain.connect(musicGain);
         musicGain.connect(master);
+
         state.musicGain = musicGain;
+        state.musicDuckGain = musicDuckGain;
+        state.musicFilter = musicFilter;
+        state.musicDelay = musicDelay;
 
         return ctx;
     }
@@ -264,34 +302,379 @@
         state.musicMuted = !!muted;
         if (!state.ctx || !state.musicGain) return;
         const now = state.ctx.currentTime;
-        state.musicGain.gain.setTargetAtTime(state.musicMuted ? 0 : 1, now, 0.04);
+        state.musicGain.gain.setTargetAtTime(state.musicMuted ? 0 : 1, now, 0.05);
+        if (state.musicMuted) {
+            state.musicGapTimer = 0.15;
+            state.musicFadingOut = false;
+        }
+    }
+
+    function duckMusic(durationSec, level = 0.26) {
+        if (!state.ctx || !state.musicDuckGain) return;
+        const now = state.ctx.currentTime;
+        const until = now + Math.max(0.5, durationSec || 2.5);
+        if (until > state.musicDuckUntil) state.musicDuckUntil = until;
+        state.musicDuckGain.gain.setTargetAtTime(level, now, 0.12);
+    }
+
+    const MAX_MUSIC_VOICES = 10;
+    const TRACK_GAP_SEC = 0.9;
+
+    const MUSIC_PLAYLIST = [
+        // #1: Original beloved ambient drive pad (preserved intact)
+        {
+            id: 'ambient_classic',
+            mood: 'calm',
+            type: 'pad',
+            stepSec: 2.8,
+            durationSec: 34,
+            filterHz: 2200,
+            chords: [
+                [220.00, 261.63, 329.63],
+                [174.61, 220.00, 261.63],
+                [196.00, 246.94, 293.66],
+                [164.81, 196.00, 246.94]
+            ]
+        },
+        // #2: Original Superman Hero theme (moved to single central channel)
+        {
+            id: 'superman_hero',
+            mood: 'heroic',
+            type: 'layered',
+            stepSec: 0.34,
+            durationSec: 32,
+            filterHz: 1900,
+            volScale: 0.32,
+            bassWave: 'triangle',
+            chordWave: 'sawtooth',
+            melodyWave: 'triangle',
+            bass: [65.41, 65.41, 98.0, 65.41, 87.31, 87.31, 98.0, 73.42],
+            chords: [
+                [130.81, 196.0, 261.63, 329.63],
+                [174.61, 220.0, 261.63, 349.23],
+                [196.0, 246.94, 293.66, 392.0],
+                [146.83, 220.0, 293.66, 349.23]
+            ],
+            melody: [
+                523.25, 0, 783.99, 1046.5,
+                987.77, 783.99, 659.25, 783.99,
+                698.46, 0, 880.0, 1046.5,
+                783.99, 659.25, 587.33, 0
+            ]
+        },
+        // #3: Hamburg Evening Lo-Fi (D minor 7)
+        {
+            id: 'lofi_evening',
+            mood: 'lofi',
+            type: 'keys',
+            stepSec: 1.35,
+            durationSec: 32,
+            filterHz: 1150,
+            wave: 'triangle',
+            subWave: 'sine',
+            chords: [
+                [146.83, 220.00, 261.63, 329.63],
+                [174.61, 220.00, 261.63, 349.23],
+                [130.81, 196.00, 246.94, 293.66],
+                [116.54, 174.61, 220.00, 293.66]
+            ],
+            melody: [587.33, 523.25, 440.00, 0, 523.25, 440.00, 392.00, 0]
+        },
+        // #4: Sunny Playful Synth (G major)
+        {
+            id: 'sunny_synth',
+            mood: 'playful',
+            type: 'arp',
+            stepSec: 0.42,
+            durationSec: 28,
+            filterHz: 2600,
+            wave: 'triangle',
+            notes: [392.00, 493.88, 587.33, 783.99, 329.63, 493.88, 587.33, 659.25, 261.63, 392.00, 493.88, 523.25, 293.66, 369.99, 440.00, 587.33],
+            bass: [98.00, 82.41, 65.41, 73.42]
+        },
+        // #5: Soft Electric Piano Jazz (F maj7 / D m7)
+        {
+            id: 'electric_jazz',
+            mood: 'jazz',
+            type: 'keys',
+            stepSec: 0.95,
+            durationSec: 34,
+            filterHz: 1550,
+            wave: 'sine',
+            subWave: 'triangle',
+            chords: [
+                [174.61, 220.00, 261.63, 329.63],
+                [146.83, 220.00, 261.63, 349.23],
+                [196.00, 233.08, 293.66, 349.23],
+                [130.81, 196.00, 233.08, 329.63]
+            ],
+            melody: [523.25, 0, 440.00, 587.33, 523.25, 0, 392.00, 349.23]
+        },
+        // #6: Calm Minimalist Rain Piano (E minor)
+        {
+            id: 'calm_rain_piano',
+            mood: 'calm',
+            type: 'pluck',
+            stepSec: 1.15,
+            durationSec: 36,
+            filterHz: 1800,
+            wave: 'sine',
+            notes: [329.63, 0, 493.88, 392.00, 0, 293.66, 440.00, 0, 261.63, 0, 392.00, 329.63, 246.94, 0, 369.99, 0],
+            bass: [82.41, 73.42, 65.41, 61.74]
+        },
+        // #7: Original Superman Deep Space theme
+        {
+            id: 'superman_space',
+            mood: 'heroic',
+            type: 'layered',
+            stepSec: 0.48,
+            durationSec: 32,
+            filterHz: 1650,
+            volScale: 0.30,
+            bassWave: 'triangle',
+            chordWave: 'sine',
+            melodyWave: 'triangle',
+            bass: [73.42, 73.42, 65.41, 65.41, 58.27, 58.27, 65.41, 65.41],
+            chords: [
+                [146.83, 220.0, 293.66],
+                [130.81, 196.0, 261.63],
+                [116.54, 174.61, 233.08],
+                [130.81, 196.0, 293.66]
+            ],
+            melody: [587.33, 0, 880.0, 783.99, 659.25, 0, 587.33, 523.25, 587.33, 0, 880.0, 1174.66, 1046.5, 880.0, 783.99, 0]
+        },
+        // #8: Night Autobahn Synthwave (A minor)
+        {
+            id: 'retro_cruise',
+            mood: 'drive',
+            type: 'arp',
+            stepSec: 0.38,
+            durationSec: 30,
+            filterHz: 1400,
+            wave: 'sawtooth',
+            notes: [220.00, 329.63, 261.63, 329.63, 174.61, 261.63, 220.00, 261.63, 196.00, 293.66, 246.94, 293.66, 164.81, 246.94, 196.00, 246.94],
+            bass: [55.00, 43.65, 49.00, 41.20]
+        },
+        // #9: Playful City Marimba (C major pentatonic)
+        {
+            id: 'playful_marimba',
+            mood: 'playful',
+            type: 'pluck',
+            stepSec: 0.34,
+            durationSec: 28,
+            filterHz: 2400,
+            wave: 'triangle',
+            notes: [523.25, 659.25, 783.99, 659.25, 587.33, 0, 523.25, 392.00, 440.00, 523.25, 659.25, 0, 783.99, 659.25, 587.33, 0],
+            bass: [130.81, 146.83, 110.00, 98.00]
+        },
+        // #10: Elbe Fog Ambient Drone (C minor)
+        {
+            id: 'nordic_fog',
+            mood: 'calm',
+            type: 'pad',
+            stepSec: 3.2,
+            durationSec: 38,
+            filterHz: 950,
+            chords: [
+                [130.81, 196.00, 233.08, 311.13],
+                [103.83, 155.56, 207.65, 233.08],
+                [116.54, 174.61, 233.08, 293.66],
+                [98.00, 146.83, 196.00, 233.08]
+            ]
+        },
+        // #11: Light Bossa Drive (Bb major)
+        {
+            id: 'bossa_breeze',
+            mood: 'jazz',
+            type: 'keys',
+            stepSec: 0.56,
+            durationSec: 30,
+            filterHz: 1900,
+            wave: 'sine',
+            subWave: 'triangle',
+            chords: [
+                [233.08, 293.66, 349.23, 440.00],
+                [196.00, 233.08, 293.66, 349.23],
+                [261.63, 311.13, 392.00, 466.16],
+                [174.61, 220.00, 261.63, 311.13]
+            ],
+            melody: [587.33, 0, 523.25, 0, 466.16, 440.00, 0, 392.00]
+        },
+        // #12: Sunset Horizon Pad (Eb major)
+        {
+            id: 'golden_hour',
+            mood: 'calm',
+            type: 'pad',
+            stepSec: 2.2,
+            durationSec: 34,
+            filterHz: 1650,
+            chords: [
+                [155.56, 196.00, 233.08, 311.13],
+                [130.81, 155.56, 196.00, 233.08],
+                [207.65, 261.63, 311.13, 392.00],
+                [233.08, 293.66, 349.23, 466.16]
+            ]
+        },
+        // #13: Retro Arcade Joy (D major)
+        {
+            id: 'playful_chiptune',
+            mood: 'playful',
+            type: 'pluck',
+            stepSec: 0.28,
+            durationSec: 26,
+            filterHz: 2050,
+            wave: 'square',
+            gainMul: 0.35,
+            notes: [587.33, 739.99, 880.00, 0, 739.99, 587.33, 659.25, 0, 493.88, 587.33, 739.99, 880.00, 987.77, 880.00, 739.99, 0],
+            bass: [146.83, 123.47, 98.00, 110.00]
+        },
+        // #14: Late Night Velvet Blues (G minor 7)
+        {
+            id: 'velvet_blues',
+            mood: 'lofi',
+            type: 'keys',
+            stepSec: 0.85,
+            durationSec: 34,
+            filterHz: 1200,
+            wave: 'triangle',
+            subWave: 'sine',
+            chords: [
+                [196.00, 233.08, 293.66, 349.23],
+                [130.81, 155.56, 196.00, 233.08],
+                [196.00, 233.08, 293.66, 349.23],
+                [146.83, 174.61, 220.00, 261.63]
+            ],
+            melody: [392.00, 466.16, 0, 523.25, 466.16, 392.00, 349.23, 0]
+        },
+        // #15: Fresh Morning Chimes (A major)
+        {
+            id: 'morning_dew',
+            mood: 'calm',
+            type: 'pluck',
+            stepSec: 0.68,
+            durationSec: 32,
+            filterHz: 2900,
+            wave: 'sine',
+            notes: [440.00, 554.37, 659.25, 880.00, 0, 659.25, 554.37, 493.88, 369.99, 440.00, 554.37, 739.99, 0, 659.25, 493.88, 0],
+            bass: [110.00, 92.50, 73.42, 82.41]
+        }
+    ];
+
+    function scheduleMusicVoice(freq, startOffset, dur, wave, vol) {
+        if (!freq || !state.musicFilter || state.musicActiveVoices >= MAX_MUSIC_VOICES) return;
+        const ctx = state.ctx;
+        const now = ctx.currentTime + Math.max(0, startOffset || 0);
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = wave || 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(Math.max(0.0002, vol), now + Math.min(0.18, dur * 0.25));
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(gain);
+        gain.connect(state.musicFilter);
+        state.musicActiveVoices++;
+        osc.onended = () => {
+            state.musicActiveVoices = Math.max(0, state.musicActiveVoices - 1);
+            try { osc.disconnect(); gain.disconnect(); } catch (_) {}
+        };
+        osc.start(now);
+        osc.stop(now + dur + 0.04);
+    }
+
+    function advanceTrack(targetIndex) {
+        const nextIdx = (typeof targetIndex === 'number' && targetIndex >= 0)
+            ? (targetIndex % MUSIC_PLAYLIST.length)
+            : ((state.musicTrackIndex + 1) % MUSIC_PLAYLIST.length);
+        state.musicTrackIndex = nextIdx;
+        state.musicStep = 0;
+        state.musicStepTimer = 0.05;
+        state.musicTrackElapsed = 0;
+        state.musicGapTimer = TRACK_GAP_SEC;
+        state.musicFadingOut = false;
+        if (state.ctx && state.musicGain && !state.musicMuted) {
+            state.musicGain.gain.setTargetAtTime(0.0001, state.ctx.currentTime, 0.28);
+        }
+    }
+
+    function requestTrack(trackId) {
+        const idx = MUSIC_PLAYLIST.findIndex((t) => t.id === trackId);
+        if (idx < 0 || idx === state.musicTrackIndex) return false;
+        advanceTrack(idx);
+        return true;
+    }
+
+    function nextTrack() {
+        advanceTrack((state.musicTrackIndex + 1) % MUSIC_PLAYLIST.length);
+        return MUSIC_PLAYLIST[state.musicTrackIndex].id;
+    }
+
+    function getPlaylistInfo() {
+        const tr = MUSIC_PLAYLIST[state.musicTrackIndex] || MUSIC_PLAYLIST[0];
+        return {
+            index: state.musicTrackIndex,
+            total: MUSIC_PLAYLIST.length,
+            id: tr.id,
+            mood: tr.mood,
+            elapsed: state.musicTrackElapsed,
+            muted: state.musicMuted
+        };
     }
 
     function playAmbientMusicStep() {
-        if (!canPlayOneShot() || state.musicMuted || !state.musicGain) return;
+        if (!canPlayOneShot() || state.musicMuted || !state.musicGain || !state.musicFilter) return 1.0;
+        const track = MUSIC_PLAYLIST[state.musicTrackIndex] || MUSIC_PLAYLIST[0];
         const ctx = state.ctx;
         const now = ctx.currentTime;
-        const chords = [
-            [220.00, 261.63, 329.63],
-            [174.61, 220.00, 261.63],
-            [196.00, 246.94, 293.66],
-            [164.81, 196.00, 246.94]
-        ];
-        const chord = chords[state.musicStep % chords.length];
-        state.musicStep++;
-        chord.forEach((freq, idx) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = idx === 0 ? 'sine' : 'triangle';
-            osc.frequency.setValueAtTime(freq, now);
-            gain.gain.setValueAtTime(0.0001, now);
-            gain.gain.linearRampToValueAtTime(idx === 0 ? 0.020 : 0.011, now + 0.55);
-            gain.gain.exponentialRampToValueAtTime(0.0001, now + 3.0);
-            osc.connect(gain);
-            gain.connect(state.musicGain);
-            osc.start(now);
-            osc.stop(now + 3.1);
-        });
+        state.musicFilter.frequency.setTargetAtTime(track.filterHz || 2000, now, 0.25);
+
+        const s = state.musicStep++;
+        if (track.type === 'pad') {
+            const chord = track.chords[s % track.chords.length];
+            chord.forEach((freq, idx) => {
+                scheduleMusicVoice(freq, 0, track.stepSec * 1.12, idx === 0 ? 'sine' : 'triangle', idx === 0 ? 0.020 : 0.011);
+            });
+        } else if (track.type === 'layered') {
+            const vs = track.volScale || 0.30;
+            const step16 = s % 16;
+            if (step16 % 2 === 0 && track.bass) {
+                const bFreq = track.bass[Math.floor(step16 / 2) % track.bass.length];
+                scheduleMusicVoice(bFreq, 0, 0.32, track.bassWave || 'triangle', 0.24 * vs);
+                if (step16 % 4 === 0) scheduleMusicVoice(bFreq * 1.5, 0, 0.22, 'sine', 0.14 * vs);
+            }
+            if (step16 % 4 === 0 && track.chords) {
+                const ch = track.chords[(step16 / 4) % track.chords.length];
+                for (let i = 0; i < ch.length; i++) {
+                    scheduleMusicVoice(ch[i], 0, 1.15, track.chordWave || 'sawtooth', 0.055 * vs);
+                }
+            }
+            const m = track.melody ? track.melody[step16 % track.melody.length] : 0;
+            if (m > 0) scheduleMusicVoice(m, 0, 0.55, track.melodyWave || 'triangle', 0.17 * vs);
+        } else if (track.type === 'keys') {
+            const ch = track.chords[s % track.chords.length];
+            ch.forEach((freq, idx) => {
+                scheduleMusicVoice(freq, idx * 0.035, track.stepSec * 0.96, idx === 0 ? (track.subWave || 'sine') : (track.wave || 'triangle'), idx === 0 ? 0.022 : 0.014);
+            });
+            const m = track.melody ? track.melody[s % track.melody.length] : 0;
+            if (m > 0) scheduleMusicVoice(m, track.stepSec * 0.35, track.stepSec * 0.55, 'sine', 0.016);
+        } else if (track.type === 'arp') {
+            const n = track.notes[s % track.notes.length];
+            const mul = track.wave === 'sawtooth' ? 0.012 : 0.022;
+            if (n > 0) scheduleMusicVoice(n, 0, track.stepSec * 0.85, track.wave || 'triangle', mul);
+            if (s % 4 === 0 && track.bass) {
+                const bf = track.bass[Math.floor(s / 4) % track.bass.length];
+                scheduleMusicVoice(bf, 0, track.stepSec * 3.2, 'sine', 0.026);
+            }
+        } else if (track.type === 'pluck') {
+            const n = track.notes[s % track.notes.length];
+            const gm = track.gainMul || 1.0;
+            if (n > 0) scheduleMusicVoice(n, 0, Math.min(0.95, track.stepSec * 1.45), track.wave || 'sine', 0.024 * gm);
+            if (s % 4 === 0 && track.bass) {
+                const bf = track.bass[Math.floor(s / 4) % track.bass.length];
+                scheduleMusicVoice(bf, 0, track.stepSec * 3.4, 'sine', 0.022);
+            }
+        }
+        return track.stepSec || 2.0;
     }
 
     function computeGearRpm(speedKmh) {
@@ -478,6 +861,7 @@
         const now = ctx.currentTime;
         if (now < state.scaryStingUntil) return;
         state.scaryStingUntil = now + 5.6;
+        duckMusic(5.4, 0.22);
 
         // 1. Deep Dark Bass Drone (~58.27 Hz)
         const droneOsc = ctx.createOscillator();
@@ -545,6 +929,36 @@
                 osc.start(t0);
                 osc.stop(t0 + 1.65);
             });
+        });
+    }
+
+    function playPleasantSting() {
+        if (!canPlayOneShot()) return;
+        const ctx = state.ctx;
+        const now = ctx.currentTime;
+        if (now < state.pleasantStingUntil) return;
+        state.pleasantStingUntil = now + 3.6;
+        duckMusic(3.2, 0.28);
+
+        const notes = [
+            { f: 523.25, t: 0.0 },
+            { f: 659.25, t: 0.18 },
+            { f: 783.99, t: 0.36 },
+            { f: 1046.50, t: 0.58 }
+        ];
+        notes.forEach((n) => {
+            const t0 = now + n.t;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(n.f, t0);
+            gain.gain.setValueAtTime(0.0001, t0);
+            gain.gain.linearRampToValueAtTime(0.045, t0 + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.45);
+            osc.connect(gain);
+            gain.connect(state.master);
+            osc.start(t0);
+            osc.stop(t0 + 1.5);
         });
     }
 
@@ -767,12 +1181,41 @@
             updateTrain(s.trainDist);
         }
 
-        // 6. Background Ambient Music Channel (isolated from SFX/NPC, gated by musicMuted)
+        // 6. Single Central Background Music Channel (15-track playlist, gated strictly by musicMuted)
+        if (state.musicDuckGain && now >= state.musicDuckUntil) {
+            state.musicDuckGain.gain.setTargetAtTime(1.0, now, 0.35);
+        }
+
+        if (mode !== state.musicPrevMode) {
+            if (mode === 'superman' && state.musicPrevMode === 'car') {
+                // Smoothly switch to the heroic Superman track on the same single channel
+                requestTrack('superman_hero');
+            }
+            state.musicPrevMode = mode;
+        }
+
         if (!state.musicMuted && mode !== 'menu') {
-            state.musicStepTimer -= dt;
-            if (state.musicStepTimer <= 0) {
-                state.musicStepTimer = 2.8;
-                playAmbientMusicStep();
+            if (state.musicGapTimer > 0) {
+                state.musicGapTimer -= dt;
+                if (state.musicGapTimer <= 0 && state.musicGain) {
+                    state.musicGain.gain.setTargetAtTime(1.0, now, 0.25);
+                    state.musicStepTimer = 0.05;
+                }
+            } else {
+                const track = MUSIC_PLAYLIST[state.musicTrackIndex] || MUSIC_PLAYLIST[0];
+                state.musicTrackElapsed += dt;
+                if (!state.musicFadingOut && state.musicTrackElapsed >= (track.durationSec || 32) - 1.2) {
+                    state.musicFadingOut = true;
+                    if (state.musicGain) state.musicGain.gain.setTargetAtTime(0.0001, now, 0.38);
+                }
+                if (state.musicTrackElapsed >= (track.durationSec || 32)) {
+                    advanceTrack();
+                } else {
+                    state.musicStepTimer -= dt;
+                    if (state.musicStepTimer <= 0) {
+                        state.musicStepTimer = playAmbientMusicStep();
+                    }
+                }
             }
         }
     }
@@ -790,7 +1233,11 @@
         playSupermanTurbo,
         playDustOff,
         playScarySting,
+        playPleasantSting,
         playBikeBell,
-        updateTrain
+        updateTrain,
+        nextTrack,
+        requestTrack,
+        getPlaylistInfo
     };
 })();

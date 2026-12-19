@@ -419,73 +419,10 @@
         }
     }
 
-    // --- Web Audio Automatic Flight Theme (0 KB Procedural, frame-driven, voice-capped) ---
-    const MAX_THEME_VOICES = 8;
-    const THEME_PRESETS = {
-        hero: {
-            stepSec: 0.34,
-            bass: [65.41, 65.41, 98.0, 65.41, 87.31, 87.31, 98.0, 73.42],
-            chords: [
-                [130.81, 196.0, 261.63, 329.63],
-                [174.61, 220.0, 261.63, 349.23],
-                [196.0, 246.94, 293.66, 392.0],
-                [146.83, 220.0, 293.66, 349.23]
-            ],
-            melody: [
-                523.25, 0, 783.99, 1046.5,
-                987.77, 783.99, 659.25, 783.99,
-                698.46, 0, 880.0, 1046.5,
-                783.99, 659.25, 587.33, 0
-            ]
-        },
-        space: {
-            stepSec: 0.48,
-            bass: [73.42, 73.42, 65.41, 65.41, 58.27, 58.27, 65.41, 65.41],
-            chords: [
-                [146.83, 220.0, 293.66],
-                [130.81, 196.0, 261.63],
-                [116.54, 174.61, 233.08],
-                [130.81, 196.0, 293.66]
-            ],
-            melody: [587.33, 0, 880.0, 783.99, 659.25, 0, 587.33, 523.25, 587.33, 0, 880.0, 1174.66, 1046.5, 880.0, 783.99, 0]
-        }
-    };
-
+    // --- Flight Theme Delegate (Single Central Music Channel in SfxEngine) ---
+    // Prevents any audio overlap between Car/Ambient music and Superman theme.
     const flightTheme = {
-        masterGain: null,
-        filter: null,
-        delay: null,
-        step: 0,
-        accumSec: 0,
         running: false,
-        activeVoices: 0,
-
-        ensureNodes() {
-            const ctx = ensureAudioCtx();
-            if (!ctx) return null;
-            if (!this.masterGain) {
-                this.masterGain = ctx.createGain();
-                this.masterGain.gain.value = 0.0001;
-
-                this.filter = ctx.createBiquadFilter();
-                this.filter.type = 'lowpass';
-                this.filter.frequency.value = 1900;
-                this.filter.Q.value = 0.9;
-
-                this.delay = ctx.createDelay(1.0);
-                this.delay.delayTime.value = 0.28;
-                const fb = ctx.createGain();
-                fb.gain.value = 0.22;
-                this.delay.connect(fb);
-                fb.connect(this.delay);
-
-                this.filter.connect(this.masterGain);
-                this.filter.connect(this.delay);
-                this.delay.connect(this.masterGain);
-                this.masterGain.connect(ctx.destination);
-            }
-            return ctx;
-        },
 
         isCassettePlaying() {
             if (window.CarCassette && typeof window.CarCassette.isPlaying === 'function') {
@@ -502,114 +439,28 @@
             return true;
         },
 
-        targetVolume() {
-            if (!state.themeEnabled || !this.isAutoplayAllowed() || this.isCassettePlaying()) return 0.0001;
-            return 0.17;
-        },
-
-        playTone(freq, dur, type, vol, delaySec = 0) {
-            if (this.activeVoices >= MAX_THEME_VOICES) return;
-            try {
-                const ctx = this.ensureNodes();
-                if (!ctx || !this.filter || !freq) return;
-                const now = ctx.currentTime + delaySec;
-                const osc = ctx.createOscillator();
-                const g = ctx.createGain();
-                osc.type = type;
-                osc.frequency.setValueAtTime(freq, now);
-                g.gain.setValueAtTime(0.0001, now);
-                g.gain.exponentialRampToValueAtTime(vol, now + 0.05);
-                g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-                osc.connect(g);
-                g.connect(this.filter);
-                this.activeVoices++;
-                osc.onended = () => {
-                    this.activeVoices = Math.max(0, this.activeVoices - 1);
-                    try { osc.disconnect(); g.disconnect(); } catch (_) {}
-                };
-                osc.start(now);
-                osc.stop(now + dur + 0.04);
-            } catch (_) {}
-        },
-
         playTakeoffMotif() {
             if (!state.themeEnabled || !this.isAutoplayAllowed() || this.isCassettePlaying()) return;
-            try {
-                const ctx = this.ensureNodes();
-                if (!ctx) return;
-                this.masterGain.gain.setTargetAtTime(this.targetVolume(), ctx.currentTime, 0.15);
-                const notes = state.themeStyle === 'space'
-                    ? [293.66, 440.0, 587.33, 880.0]
-                    : [261.63, 392.0, 523.25, 659.25];
-                for (let idx = 0; idx < notes.length; idx++) {
-                    this.playTone(notes[idx], 0.65, 'triangle', 0.24, idx * 0.16);
-                }
-            } catch (_) {}
+            if (window.SfxEngine && typeof window.SfxEngine.requestTrack === 'function') {
+                window.SfxEngine.requestTrack(state.themeStyle === 'space' ? 'superman_space' : 'superman_hero');
+            }
         },
 
         startLoop() {
             if (!state.themeEnabled || !this.isAutoplayAllowed()) return;
-            try {
-                const ctx = this.ensureNodes();
-                if (!ctx) return;
-                this.running = true;
-                this.step = 0;
-                this.accumSec = 10; // trigger first beat immediately on next tick
-                this.masterGain.gain.setTargetAtTime(this.targetVolume(), ctx.currentTime, 0.25);
-                notifyThemeChanged();
-            } catch (_) {}
-        },
-
-        tickFrame(dt) {
-            if (!this.running || !state.themeEnabled || !state.active || state.phase !== 'flying') return;
-            if (!this.isAutoplayAllowed() || this.isCassettePlaying()) {
-                try {
-                    if (this.masterGain && audioCtx) {
-                        this.masterGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.08);
-                    }
-                } catch (_) {}
-                return;
+            this.running = true;
+            if (window.SfxEngine && typeof window.SfxEngine.requestTrack === 'function') {
+                window.SfxEngine.requestTrack(state.themeStyle === 'space' ? 'superman_space' : 'superman_hero');
             }
-            const cfg = THEME_PRESETS[state.themeStyle] || THEME_PRESETS.hero;
-            this.accumSec += dt;
-            if (this.accumSec < cfg.stepSec) return;
-            this.accumSec = 0;
-            try {
-                const ctx = this.ensureNodes();
-                if (!ctx) return;
-                if (this.masterGain) {
-                    this.masterGain.gain.setTargetAtTime(this.targetVolume(), ctx.currentTime, 0.2);
-                }
-                const s = this.step % 16;
-                if (s % 2 === 0 && cfg.bass) {
-                    const bFreq = cfg.bass[Math.floor(s / 2) % cfg.bass.length];
-                    this.playTone(bFreq, 0.32, 'triangle', 0.24);
-                    if (s % 4 === 0) {
-                        this.playTone(bFreq * 1.5, 0.22, 'sine', 0.14);
-                    }
-                }
-                if (s % 4 === 0) {
-                    const ch = cfg.chords[(s / 4) % cfg.chords.length];
-                    for (let i = 0; i < ch.length; i++) {
-                        this.playTone(ch[i], 1.15, 'sawtooth', 0.06);
-                    }
-                }
-                const m = cfg.melody[s % cfg.melody.length];
-                if (m > 0) {
-                    this.playTone(m, 0.55, 'triangle', 0.17);
-                }
-                this.step++;
-            } catch (_) {}
+            notifyThemeChanged();
         },
 
-        stopLoop(fade = true) {
+        tickFrame() {
+            // Driven centrally by SfxEngine.update() — no duplicate oscillator loop here.
+        },
+
+        stopLoop() {
             this.running = false;
-            this.accumSec = 0;
-            try {
-                if (this.masterGain && audioCtx) {
-                    this.masterGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, fade ? 0.25 : 0.05);
-                }
-            } catch (_) {}
             notifyThemeChanged();
         }
     };

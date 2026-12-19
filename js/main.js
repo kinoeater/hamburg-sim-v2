@@ -380,7 +380,7 @@ window.dumpTurnLog = () => {
         navigator.clipboard.writeText(json).catch(() => {});
     }
     if (typeof showWarning === 'function') {
-        showWarning('📋 Turn log kopyalandı (' + window.turnDebugLog.length + ' kayıt)');
+        showWarning(_t('hud.turnLogCopied', { count: window.turnDebugLog.length }));
     }
     return json;
 };
@@ -463,7 +463,7 @@ function setTrafficEnabled(enabled) {
 
 function toggleTrafficMode() {
     setTrafficEnabled(!trafficEnabled);
-    showWarning(trafficEnabled ? '🚦 NPC Trafik açıldı' : '🛣️ Trafiksiz Rota Öğrenme Modu aktif');
+    showWarning(_t(trafficEnabled ? 'hud.trafficOn' : 'hud.trafficOff'));
 }
 
 const SCENARIO_CONFIGS = {
@@ -508,7 +508,7 @@ function startScenario(scenarioId) {
         try { sessionStorage.removeItem('hamburg_sim_active_scenario'); } catch (e) {}
         try { localStorage.removeItem('hamburgSim_activeScenario'); } catch (e) {}
         setTrafficEnabled(false);
-        showWarning('🚗 Serbest Sürüş (Trafiksiz — Levha & Kural)');
+        showWarning(_t('hud.freeDriveToast'));
     }
 }
 
@@ -537,7 +537,7 @@ window.loadSelectedScenario = async function loadSelectedScenario() {
         }
         if (typeof resetCar === 'function') resetCar();
         closeGameMenu();
-        showWarning('🚗 Serbest Sürüş (Trafiksiz — Levha & Kural)');
+        showWarning(_t('hud.freeDriveToast'));
         return;
     }
 
@@ -565,7 +565,7 @@ window.loadSelectedScenario = async function loadSelectedScenario() {
                     }
                 }
             });
-            showWarning(`🎯 ${cfg.title} başlatıldı`);
+            showWarning(_t('hud.scenarioStarted', { title: cfg.title }));
             closeGameMenu();
             return;
         }
@@ -583,9 +583,9 @@ window.loadSelectedScenario = async function loadSelectedScenario() {
         if (isRegionLoading) return;
         isRegionLoading = true;
         const loadBtn = document.getElementById('loadScenarioBtn');
-        if (loadBtn) { loadBtn.disabled = true; loadBtn.innerText = '⏳ Yükleniyor...'; }
+        if (loadBtn) { loadBtn.disabled = true; loadBtn.innerText = _t('hud.loadingGeneric'); }
         const infoEl = document.getElementById('info-text');
-        const msg = `⏳ Senaryo yükleniyor: ${cfg.title} (${cfg.radiusKm} km)...`;
+        const msg = _t('hud.loadingScenario', { title: cfg.title, r: cfg.radiusKm });
         if (infoEl) infoEl.innerText = msg;
         showLoading(msg);
         try {
@@ -599,21 +599,21 @@ window.loadSelectedScenario = async function loadSelectedScenario() {
             const data = await res.json();
             if (!res.ok || !data.ok) {
                 hideLoading();
-                showWarning(`⚠️ Senaryo haritası indirilemedi (${data?.error || res.status}).`);
+                showWarning(_t('hud.scenarioMapFailed', { err: data?.error || res.status }));
             } else {
-                showLoading('✅ Senaryo kavşağı hazır, sahne yenileniyor...');
+                showLoading(_t('hud.scenarioReady'));
                 setTimeout(() => location.reload(), 250);
                 return;
             }
         } catch (err) {
             hideLoading();
-            showWarning('⚠️ Senaryo yüklenirken sunucuya bağlanılamadı.');
+            showWarning(_t('hud.scenarioConnError'));
         } finally {
             isRegionLoading = false;
             if (loadBtn) {
                 loadBtn.disabled = false;
                 if (typeof window.updateLobbyFlowUI === 'function') window.updateLobbyFlowUI();
-                else loadBtn.innerText = '▶ Başlat';
+                else loadBtn.innerText = _t('hud.startBtn');
             }
         }
     }
@@ -1607,7 +1607,7 @@ function renderAddressSuggestions(results, queryText) {
 
                 if (mapped.length === 0) {
                     renderAddressSuggestions([], currentRaw);
-                    showAddressErr('Adres bulunamadı; farklı bir sokak veya bölge deneyin');
+                    showAddressErr(_t('hud.addressNotFound'));
                     return;
                 }
                 clearAddressErr();
@@ -1624,7 +1624,7 @@ function renderAddressSuggestions(results, queryText) {
             } catch (err) {
                 if (mySeq !== nominatimSeq || (err && err.name === 'AbortError')) return;
                 renderAddressSuggestions([], currentRaw);
-                showAddressErr('Adres bulunamadı; farklı bir sokak veya bölge deneyin');
+                showAddressErr(_t('hud.addressNotFound'));
             }
         }, 350);
     }
@@ -1654,7 +1654,7 @@ function renderAddressSuggestions(results, queryText) {
         if (confirmBtn) confirmBtn.disabled = true;
         if (loadBtn) {
             loadBtn.disabled = true;
-            loadBtn.textContent = '📍 Yükle';
+            loadBtn.textContent = _t('custom.load');
         }
         const supStartBtn = document.getElementById('custom-loc-superman-start-btn');
         if (supStartBtn) supStartBtn.style.display = 'none';
@@ -1669,7 +1669,7 @@ function renderAddressSuggestions(results, queryText) {
         let resolved = resolveInAppAddress(raw);
         if (!resolved && isPlausibleStreetName(raw)) {
             cancelPendingNominatim();
-            setModalStatus('', '🔍 Adres doğrulanıyor...');
+            setModalStatus('', _t('hud.addressVerifying'));
             try {
                 const remote = await geocodeAddressNominatim(raw);
                 if (Array.isArray(remote) && remote.length > 0) {
@@ -1690,7 +1690,7 @@ function renderAddressSuggestions(results, queryText) {
             if (confirmBtn) confirmBtn.disabled = true;
             if (loadBtn) loadBtn.disabled = true;
             showMatchesForInput(false);
-            const msg = 'Adres bulunamadı; farklı bir sokak veya bölge deneyin';
+            const msg = _t('hud.addressNotFound');
             setModalStatus('error', `⚠️ ${msg}`);
             showAddressErr(msg);
             return;
@@ -1701,7 +1701,7 @@ function renderAddressSuggestions(results, queryText) {
         hideAddressSuggestions();
         if (loadBtn) {
             loadBtn.disabled = false;
-            loadBtn.textContent = '📍 Yükle';
+            loadBtn.textContent = _t('custom.load');
         }
         setModalStatus('ready', _t('custom.confirmed', { label: applied.label }));
     }
@@ -1743,7 +1743,7 @@ function renderAddressSuggestions(results, queryText) {
             } catch (e) {}
             if (savedPending) {
                 if (typeof showLoading === 'function') {
-                    showLoading(`🔄 Yeni konum yükleniyor: ${displayLabel}...`);
+                    showLoading(_t('hud.loadingNewLocation', { label: displayLabel }));
                 }
                 window.location.reload();
                 return;
@@ -1813,7 +1813,7 @@ function renderAddressSuggestions(results, queryText) {
         if (modalSupStartBtn) modalSupStartBtn.style.display = 'none';
         if (loadBtn) {
             loadBtn.disabled = true;
-            loadBtn.textContent = '📍 Yükle';
+            loadBtn.textContent = _t('custom.load');
         }
         setModalStatus('', '');
         syncAddressConfirmBtn();
@@ -2127,7 +2127,7 @@ async function loadRegionFromServer(opts = {}) {
     currentEdge = null;
     activeTurnAnim = null;
     setTurnIntent('straight');
-    if (streetHudEl) streetHudEl.innerText = 'Harita Yükleniyor...';
+    if (streetHudEl) streetHudEl.innerText = _t('hud.mapLoading');
     if (window.SupermanMode && window.SupermanMode.active && typeof window.exitSupermanMode === 'function') {
         window.exitSupermanMode();
     }
@@ -2148,7 +2148,7 @@ async function loadRegionFromServer(opts = {}) {
         if (isCustomAddrMode || (opts && opts.resolvedAddress)) {
             const resolvedCustom = (opts && opts.resolvedAddress) || resolveInAppAddress(addrQuery);
             if (!resolvedCustom || !Number.isFinite(Number(resolvedCustom.lat)) || !Number.isFinite(Number(resolvedCustom.lon))) {
-                const errMsg = '⚠️ Geçerli bir özel konum seçilmedi; başka bir konuma atlanmadı.';
+                const errMsg = _t('hud.invalidCustomLocation');
                 showWarning(errMsg);
                 if (infoEl) infoEl.innerText = errMsg;
                 if (keepMenuOpen && typeof window.setSupermanPrepState === 'function') {
@@ -2175,7 +2175,7 @@ async function loadRegionFromServer(opts = {}) {
         const lat = String(document.getElementById('coord-lat')?.value ?? '').trim();
         const lon = String(document.getElementById('coord-lon')?.value ?? '').trim();
         if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) {
-            const msg = '⚠️ Geçerli koordinat bulunamadı.';
+            const msg = _t('hud.validCoordsMissing');
             if (errBanner) { errBanner.style.display = 'block'; errBanner.innerText = msg; }
             showWarning(msg);
             return;
@@ -2202,11 +2202,11 @@ async function loadRegionFromServer(opts = {}) {
                 mapData = await safeFetchJson(regionPath, { cache: 'no-store', signal: mySignal }, 20000);
             } catch (fileErr) {
                 if (myGen !== activeMapLoadGen) return;
-                throw new Error(`Hazır bölge dosyası bulunamadı veya okunamadı (${regionPath})`);
+                throw new Error(_t('hud.regionFileMissing', { path: regionPath }));
             }
             if (myGen !== activeMapLoadGen) return;
             if (keepMenuOpen) {
-                dataSourceLabel = `Yerel bölge (${presetKey})`;
+                dataSourceLabel = _t('hud.dataSourceLocalRegion', { key: presetKey });
             } else {
                 const carSel = document.getElementById('car-model-select');
                 try {
@@ -2215,7 +2215,7 @@ async function loadRegionFromServer(opts = {}) {
                     sessionStorage.setItem('hamburgSim_activeRadius', String(radiusKm));
                     if (carSel && carSel.value) localStorage.setItem('hamburg_sim_car_model', carSel.value);
                 } catch (e) {}
-                showLoading(`✅ Hazır: ${presetKey} yükleniyor...`);
+                showLoading(_t('hud.loadingPresetReady', { key: presetKey }));
                 setTimeout(() => location.reload(), 120);
                 return;
             }
@@ -2229,7 +2229,7 @@ async function loadRegionFromServer(opts = {}) {
                     if (myGen !== activeMapLoadGen) return;
                     if (localData) {
                         mapData = localData;
-                        dataSourceLabel = `Yerel bölge (${nearPreset.key})`;
+                        dataSourceLabel = _t('hud.dataSourceLocalRegion', { key: nearPreset.key });
                     }
                 } catch (e) {
                     if (myGen !== activeMapLoadGen) return;
@@ -2239,7 +2239,7 @@ async function loadRegionFromServer(opts = {}) {
             if (!mapData) {
                 mapData = await loadLocalHamburgOsmFiltered(lat, lon, radiusKm);
                 if (myGen !== activeMapLoadGen) return;
-                if (mapData) dataSourceLabel = 'Yerel harita (hamburg_osm.json)';
+                if (mapData) dataSourceLabel = _t('hud.dataSourceLocalMap');
             }
             if (!mapData) {
                 const overRadius = Math.min(2.0, Math.max(0.25, Number(radiusKm) || 1.0));
@@ -2258,7 +2258,7 @@ async function loadRegionFromServer(opts = {}) {
                 }
                 mapData = await fetchOverpassWithMirrors(lat, lon, overRadius, mySignal);
                 if (myGen !== activeMapLoadGen) return;
-                dataSourceLabel = 'Canlı Overpass';
+                dataSourceLabel = _t('hud.dataSourceOverpass');
             }
         }
 
@@ -2268,7 +2268,7 @@ async function loadRegionFromServer(opts = {}) {
         }
         const elementsList = Array.isArray(mapData) ? mapData : (Array.isArray(mapData?.elements) ? mapData.elements : []);
         if (elementsList.length === 0) {
-            throw new Error('Seçilen bölgede yol verisi bulunamadı');
+            throw new Error(_t('hud.noRoadData'));
         }
         if (typeof renderMap === 'function') {
             if (mapData && !Array.isArray(mapData) && mapData.center && Number.isFinite(Number(mapData.center.lat)) && Number.isFinite(Number(mapData.center.lon))) {
@@ -2351,7 +2351,7 @@ async function loadRegionFromServer(opts = {}) {
     } finally {
         if (myGen === activeMapLoadGen) {
             isRegionLoading = false;
-            if (btn) { btn.disabled = false; btn.innerText = '🌍 Haritayı Yükle ve Başla'; }
+            if (btn) { btn.disabled = false; btn.innerText = _t('hud.loadMapAndStart'); }
         }
     }
 }
@@ -2442,7 +2442,7 @@ function clearCustomData() {
     for (let i = hamburgPrioritySigns.length - 1; i >= 0; i--) if (String(hamburgPrioritySigns[i].nr).startsWith('CUSTOM')) hamburgPrioritySigns.splice(i, 1);
     examRoutePoints = []; rebuildRouteVisuals();
     localStorage.removeItem(STORAGE_SIGNS_KEY); localStorage.removeItem(STORAGE_ROUTE_KEY);
-    showWarning("🗑️ Özel tabelalar ve sınav rotası temizlendi");
+    showWarning(_t('hud.customSignsCleared'));
 }
 function loadSavedCustomData() {
     try {
@@ -6967,7 +6967,7 @@ function updateExamDestinationHUD() {
         const doneTitle = activeExamDest.dest ? activeExamDest.dest.title : '';
         clearExamDestination(false);
         if (typeof showWarning === 'function') {
-            showWarning(`🏁 Hedefe Ulaşıldı! (${doneTitle})`);
+            showWarning(_t('hud.navArrived', { title: doneTitle }));
         }
         return;
     }
@@ -6984,7 +6984,7 @@ window.selectExamDestination = function selectExamDestination(destId, customDest
         window.dynamicNavDestinations.find(d => d.id === destId);
     if (!dest) return false;
     if (typeof roadGraph === 'undefined' || roadGraph.size === 0) {
-        if (typeof showWarning === 'function') showWarning('⏳ Harita yükleniyor, lütfen bekleyin...');
+        if (typeof showWarning === 'function') showWarning(_t('hud.mapLoadingWait'));
         return false;
     }
 
@@ -6992,7 +6992,7 @@ window.selectExamDestination = function selectExamDestination(destId, customDest
         ? currentToId
         : (typeof currentEdge !== 'undefined' && currentEdge && roadGraph.has(currentEdge.to) ? currentEdge.to : null);
     if (!startNodeId) {
-        if (typeof showWarning === 'function') showWarning('🧭 Başlangıç yol düğümü bulunamadı.');
+        if (typeof showWarning === 'function') showWarning(_t('hud.navNoStartNode'));
         return false;
     }
     const startNode = roadGraph.get(startNodeId);
@@ -7117,7 +7117,7 @@ window.selectExamDestination = function selectExamDestination(destId, customDest
     if (!targetNode || !prev.has(targetNode.id)) {
         clearExamDestination(true);
         if (typeof showWarning === 'function') {
-            showWarning(`⚠️ "${dest.title}" mevcut harita yarıçapında bulunamadı (Yarıçapı büyütüp haritayı yükleyebilirsiniz).`);
+            showWarning(_t('hud.navOutOfRadius', { title: dest.title }));
         }
         return false;
     }
@@ -7153,7 +7153,7 @@ window.selectExamDestination = function selectExamDestination(destId, customDest
     }
 
     if (typeof showWarning === 'function') {
-        showWarning(`🧭 Rota hazır: ${dest.title} (~${Math.round(remM)} m)`);
+        showWarning(_t('hud.navReady', { title: dest.title, dist: Math.round(remM) }));
     }
     return true;
 };
@@ -7182,7 +7182,7 @@ async function resolveAndStartCustomDest(queryText, chosenItem = null) {
     let item = chosenItem;
     if (!item) {
         if (!queryText) {
-            showWarning('🏁 Lütfen bir varış adresi girin.');
+            showWarning(_t('hud.navEnterDest'));
             return false;
         }
         if (infoEl) infoEl.innerText = `🔍 Varış adresi aranıyor: ${queryText}...`;
@@ -7190,8 +7190,8 @@ async function resolveAndStartCustomDest(queryText, chosenItem = null) {
             const results = await geocodeAddressNominatim(queryText);
             if (!results.length) {
                 hideDestAddressSuggestions();
-                showWarning(`❌ Varış adresi Hamburg içinde bulunamadı: "${queryText}"`);
-                if (infoEl) infoEl.innerText = 'Varış adresi bulunamadı';
+                showWarning(_t('hud.navDestNotFound', { query: queryText }));
+                if (infoEl) infoEl.innerText = _t('hud.navDestNotFoundShort');
                 return false;
             }
             if (results.length > 1) {
@@ -7218,7 +7218,7 @@ async function resolveAndStartCustomDest(queryText, chosenItem = null) {
             }
             item = results[0];
         } catch (err) {
-            showWarning('❌ Varış adresi servisine (Nominatim) bağlanılamadı.');
+            showWarning(_t('hud.navNominatimError'));
             if (infoEl) infoEl.innerText = 'Varış adresi araması başarısız';
             return false;
         }
@@ -7270,7 +7270,7 @@ window.startNavToSelectedStreet = async function startNavToSelectedStreet() {
     const sel = document.getElementById('nav-dest-select');
     const val = sel ? sel.value : '';
     if (!val) {
-        if (typeof showWarning === 'function') showWarning('🏁 Lütfen önce listeden bir varış noktası seçin.');
+        if (typeof showWarning === 'function') showWarning(_t('hud.navSelectFromList'));
         return;
     }
     if (val === 'custom_dest') {
