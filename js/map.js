@@ -6389,7 +6389,9 @@ async function fetchHamburgSigns() {
                 poleMatrices.forEach((pm, i) => { dummy.position.set(pm.x, pm.y, pm.z); dummy.updateMatrix(); poleInst.setMatrixAt(i, dummy.matrix); });
                 getMapSceneGroup().add(poleInst);
             }
-            if (count > 0) showWarning(`✅ ${count} resmi Hamburg tabelası yüklendi`);
+            if (count > 0) showWarning((window.I18N && typeof window.I18N.t === 'function')
+                ? window.I18N.t('hud.signsLoaded', { count })
+                : `✅ ${count} resmi Hamburg tabelası yüklendi`);
             console.log('[SIGNS]', { count, attachedToScene: !!(getMapSceneGroup() && getMapSceneGroup().parent === scene) });
         }
     } catch (err) { console.error(err); }

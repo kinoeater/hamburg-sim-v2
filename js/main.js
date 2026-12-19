@@ -2465,10 +2465,10 @@ renderer.domElement.addEventListener('pointerup', e => {
         const [type, val] = document.getElementById('custom-sign-select').value.split('|');
         const az = ((-Math.atan2(camera.position.x - hit.x, camera.position.z - hit.z) * 180) / Math.PI + 360) % 360;
         placeCustomSign(hit.x, hit.z, type, val, az, true);
-        showWarning(`✅ Eklendi (${type})`);
+        showWarning(_t('hud.editorAdded', { type }));
     } else {
         addRoutePoint(hit.x, hit.z, true);
-        showWarning(`📍 Rota noktası #${examRoutePoints.length} eklendi`);
+        showWarning(_t('hud.editorRoutePoint', { idx: examRoutePoints.length }));
     }
 });
 
@@ -2677,7 +2677,7 @@ window.addEventListener('keydown', (e) => {
         edgeDist < currentEdge.solidMergeLen;
     if (isSolidMergeSection && ['a', 'arrowleft', 'q'].includes(k)) {
         e.preventDefault();
-        if (!e.repeat) showWarning('⛔ Zeichen 295 — Düz beyaz çizgiyi geçmek yasak!');
+        if (!e.repeat) showWarning(_t('hud.z295NoCross'));
         return;
     }
     if (onAuxAccelLane && ['a', 'arrowleft'].includes(k)) {
@@ -2753,14 +2753,14 @@ function tryShiftLeftLane() {
         inAccelLane = false;
         laneIndexFromRight = 0;
         forceLeftPass = false;
-        showWarning("⬅️ Hızlanma şeridinden ana sağ şeride katıldınız!");
+        showWarning(_t('hud.mergedFromAccel'));
         return;
     }
     if (inAccelLane) {
         inAccelLane = false;
         laneIndexFromRight = 0;
         forceLeftPass = false;
-        showWarning("⬅️ Hızlanma şeridinden ana sağ şeride katıldınız!");
+        showWarning(_t('hud.mergedFromAccel'));
         return;
     }
     const busAheadForPass = hasBusNearOrAhead(30);
@@ -2775,15 +2775,15 @@ function tryShiftLeftLane() {
     } else if (laneIndexFromRight < maxIdx) {
         laneIndexFromRight++;
         const label = (maxIdx >= 2 && laneIndexFromRight === 1) ? "Orta şeride" : "Sol şeride";
-        showWarning(`⬅️ ${label} geçiliyor (Sağ şerit: G)`);
+        showWarning(_t('hud.laneChangeLeft', { label }));
         if (window.SfxEngine && typeof window.SfxEngine.playBlinkerTick === 'function') window.SfxEngine.playBlinkerTick(true);
     } else if (busAheadForPass || currentLatOffset > -2.0) {
         forceLeftPass = true;
         if (laneIndexFromRight === 0) laneIndexFromRight = 1;
-        showWarning(busAheadForPass ? '⚠️ Otobüsü geçmek için sol şeride geçildi — Dikkatli ol! (Sağ şerit: G)' : '⬅️ Sol kenara yaklaşılıyor (Sağ şerit: G)');
+        showWarning(_t(busAheadForPass ? 'hud.lanePassBus' : 'hud.laneApproachLeft'));
         if (window.SfxEngine && typeof window.SfxEngine.playBlinkerTick === 'function') window.SfxEngine.playBlinkerTick(true);
     } else {
-        showWarning("⬅️ Zaten en sol şerittesiniz (Sağ şerit: G)");
+        showWarning(_t('hud.laneAlreadyLeft'));
     }
 }
 
@@ -2791,7 +2791,7 @@ function performUTurn() {
     if (window.SupermanMode && window.SupermanMode.active) return;
     if (currentIsOneway) {
         reportExamViolation('critical', 'EINBAHN_UTURN', 'Tek yönlü yolda (Einbahnstraße) U dönüşü denemesi');
-        return showWarning("⛔ Tek yönlü yolda U dönüşü yasak!");
+        return showWarning(_t('hud.uturnNoOneway'));
     }
     if (currentFromId && currentToId) {
         [currentFromId, currentToId] = [currentToId, currentFromId];
@@ -2842,10 +2842,10 @@ function performUTurn() {
             if (laneIndexFromRight > 0) laneIndexFromRight--;
             const maxIdx = getMaxLaneIndex(currentEdge);
             const label = (maxIdx >= 2 && laneIndexFromRight === 1) ? "Orta şeride" : "Sağ şeride";
-            showWarning(`➡️ ${label} geçiliyor (Sol şerit: F)`);
+            showWarning(_t('hud.laneChangeRight', { label }));
             if (window.SfxEngine && typeof window.SfxEngine.playBlinkerTick === 'function') window.SfxEngine.playBlinkerTick(false);
         } else {
-            showWarning("➡️ Zaten en sağ şerittesiniz");
+            showWarning(_t('hud.laneAlreadyRight'));
         }
     }
 });
@@ -3737,8 +3737,8 @@ function startCornerTurn(prevNode, currNode, nextEdge, angleDiff) {
     });
     if (typeof showWarning === 'function') {
         showWarning(isR
-            ? '➡️ Sağa dönüş — max 12 km/h'
-            : '⬅️ Sola dönüş — karşı trafik kontrolü & max 15 km/h');
+            ? _t('hud.turnRightSpeed', { speed: 12 })
+            : _t('hud.turnLeftSpeed', { speed: 15 }));
     }
 }
 
@@ -4184,7 +4184,7 @@ window.PilotLeftTurnScenario = (function () {
         state.completed = false;
         state.guideText = '';
         setGuide('Sol şeritte sol sinyal ver (Q) ve kırmızı ışıkta dur çizgisinde bekle.', '#ef4444');
-        showWarning('🎯 Senaryo Hazır: Oststeinbeker Weg → Glinder Straße (StVO § 9 Abs. 3)');
+        showWarning(_t('hud.scenarioLeftReady'));
     }
 
     function notifyLeftSignal() {
@@ -4274,7 +4274,7 @@ window.PilotLeftTurnScenario = (function () {
         if (state.phase === 'RED' && !state.redViolationReported && car.position.z < cn.z + 5.2 && Math.abs(car.position.x - cn.x) < 12) {
             state.redViolationReported = true;
             setGuide('❌ Kırmızı ışık ihlali (Rotlichtverstoß)!', '#ef4444');
-            showWarning('❌ Kırmızı ışık ihlali (Rotlichtverstoß)!');
+            showWarning(_t('hud.redLightViolation'));
             if (typeof reportExamViolation === 'function') {
                 reportExamViolation('critical', 'RED_LIGHT', 'Kırmızı ışık ihlali (Rotlichtverstoß)!');
             }
@@ -4290,7 +4290,7 @@ window.PilotLeftTurnScenario = (function () {
             car.position.z < cn.z + 1.5 && car.position.x < cn.x + 2.5 && car.position.x > cn.x - 8.5) {
             state.yieldViolationReported = true;
             setGuide('❌ Vorfahrt missachtet (StVO § 9 Abs. 3) — Karşıdan gelen araca yol vermediniz!', '#ef4444');
-            showWarning('❌ Vorfahrt missachtet (StVO § 9 Abs. 3) — Karşıdan gelen araca yol vermediniz!');
+            showWarning(_t('hud.oncomingViolation'));
             if (typeof reportExamViolation === 'function') {
                 reportExamViolation('critical', 'LEFT_TURN_NO_YIELD', 'StVO § 9 Abs. 3: Karşıdan gelen araca yol verilmedi!');
             }
@@ -4300,12 +4300,12 @@ window.PilotLeftTurnScenario = (function () {
         if (car.position.x < cn.x - 7.5 && Math.abs(car.position.z - cn.z) < 14) {
             if (!state.leftSignalUsed && !state.missingSignalReported) {
                 state.missingSignalReported = true;
-                showWarning('⚠️ Sola dönüş sinyali verilmedi!');
+                showWarning(_t('hud.noLeftSignal'));
             }
             if (!state.redViolationReported && !state.yieldViolationReported && allCleared) {
                 state.completed = true;
                 setGuide('✅ Başarılı! StVO § 9 Abs. 3 sola dönüş manevrası hatasız tamamlandı.', '#22c55e');
-                showWarning('✅ Başarılı! StVO § 9 Abs. 3 sola dönüş manevrası hatasız tamamlandı.');
+                showWarning(_t('hud.leftTurnSuccess'));
                 return;
             }
         }
@@ -4467,7 +4467,7 @@ function planAutoAuditRoute(startNodeId, avoidPrevId = null) {
         window.AutoAudit.plannedRouteDistM = distM;
     }
     if (typeof showWarning === 'function') {
-        showWarning(`🤖 Otonom Rota: ${(distM / 1000).toFixed(1)} km hedefe gidiliyor...`);
+        showWarning(_t('hud.autoRoute', { km: (distM / 1000).toFixed(1) }));
     }
     return autoRouteNodes.length >= 2;
 }
@@ -4482,7 +4482,7 @@ window.initAutoAuditRoute = function initAutoAuditRoute() {
         : (typeof currentEdge !== 'undefined' && currentEdge ? currentEdge.to : null);
     const prevId = typeof currentFromId !== 'undefined' ? currentFromId : null;
     if (!planAutoAuditRoute(startId, prevId) && typeof showWarning === 'function') {
-        showWarning('🤖 Otonom Denetim başladı (60s) — Durdurmak için Shift+A');
+        showWarning(_t('hud.autoAuditStart'));
     }
 };
 
@@ -5498,7 +5498,7 @@ function animate() {
                     speed = 0;
                     if (totalTime - lastCollisionWarnTime > 2.5) {
                         lastCollisionWarnTime = totalTime;
-                        showWarning('💥 Dikkat! Öndeki araca çok yaklaştın!');
+                        showWarning(_t('hud.tooCloseAhead'));
                         reportExamViolation('critical', 'NPC_COLLISION', 'Öndeki araca çok yaklaşıldı / çarpışma tehlikesi');
                     }
                 } else {
@@ -5532,7 +5532,7 @@ function animate() {
                 speed = 0;
                 if (totalTime - lastCollisionWarnTime > 2.5) {
                     lastCollisionWarnTime = totalTime;
-                    showWarning('🚌 Otobüsün arkasındasın! Geçmek için Q ile sola çık veya bekle.');
+                    showWarning(_t('hud.behindBus'));
                 }
                 break;
             }
