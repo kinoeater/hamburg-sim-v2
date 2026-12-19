@@ -1083,6 +1083,33 @@ function abortableSleep(ms, signal) {
     });
 }
 
+function validateOverpassData(data) {
+    const empty = { valid: false, roads: 0, buildings: 0, signals: 0, prioritySigns: 0, water: 0, busStops: 0 };
+    if (!data || !Array.isArray(data.elements)) return empty;
+    let roads = 0, buildings = 0, signals = 0, prioritySigns = 0, water = 0, busStops = 0;
+    for (let i = 0; i < data.elements.length; i++) {
+        const el = data.elements[i];
+        if (!el || !el.tags) continue;
+        const t = el.tags;
+        if (el.type === 'way' && t.highway) roads++;
+        if (t.building) buildings++;
+        if (t.highway === 'traffic_signals') signals++;
+        if (t.highway === 'stop' || t.highway === 'give_way') prioritySigns++;
+        if (t.natural === 'water' || t.waterway) water++;
+        if (t.highway === 'bus_stop') busStops++;
+    }
+    return {
+        valid: roads > 0,
+        roads,
+        buildings,
+        signals,
+        prioritySigns,
+        water,
+        busStops
+    };
+}
+window.validateOverpassData = validateOverpassData;
+
 async function fetchOverpassWithMirrors(lat, lon, radiusKm, signal) {
     const cappedKm = Math.min(2.0, Math.max(0.25, Number(radiusKm) || 1.0));
     const radiusM = Math.round(cappedKm * 1000);
@@ -2268,6 +2295,33 @@ async function loadRegionFromServer(opts = {}) {
                 }
                 mapData = await fetchOverpassWithMirrors(lat, lon, overRadius, mySignal);
                 if (myGen !== activeMapLoadGen) return;
+                const ovCheck = validateOverpassData(mapData);
+                if (!ovCheck.valid) {
+                    hideLoading();
+                    const invalidMsg = _t('hud.overpassInvalidData');
+                    const errBanner = document.getElementById('region-error-msg');
+                    if (errBanner) { errBanner.style.display = 'block'; errBanner.innerText = invalidMsg; }
+                    if (keepMenuOpen && typeof window.setSupermanPrepState === 'function') {
+                        window.setSupermanPrepState('error', invalidMsg);
+                    }
+                    if (infoEl) infoEl.innerText = invalidMsg;
+                    showWarning(invalidMsg);
+                    return false;
+                }
+                console.log('[Overpass Check]', {
+                    roads: ovCheck.roads,
+                    buildings: ovCheck.buildings,
+                    signals: ovCheck.signals,
+                    prioritySigns: ovCheck.prioritySigns,
+                    water: ovCheck.water,
+                    busStops: ovCheck.busStops
+                });
+                if (ovCheck.buildings === 0 || ovCheck.signals === 0) {
+                    console.warn('[Overpass Check] Eksik katman olabilir:', {
+                        buildings: ovCheck.buildings,
+                        signals: ovCheck.signals
+                    });
+                }
                 dataSourceLabel = _t('hud.dataSourceOverpass');
             }
         }
