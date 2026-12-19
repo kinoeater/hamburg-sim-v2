@@ -69,6 +69,8 @@
     let armRPivot = null;
     let headMesh = null;
     const dustPool = [];
+    let watcherGroup = null;
+    const watcherState = { active: false, cooldown: 14, life: 0, stung: false };
     let capeMesh = null;
     let capeBasePos = null;
     let shockRing = null;
@@ -779,6 +781,65 @@
         rootGroup.position.set(state.pos.x, state.pos.y, state.pos.z);
         rootGroup.rotation.y = state.yaw;
         scene.add(rootGroup);
+
+        // Rooftop Watcher NPC (Dedektif / Gizemli Ajan: yüz, koyu gözlük, trençkot, fötr şapka)
+        watcherGroup = new THREE.Group();
+        watcherGroup.visible = false;
+        const coatMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x8c7355 }));
+        const coatTrimMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x52402d }));
+        const watcherPantsMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+        const watcherShoeMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x0f172a }));
+        const sunglassMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x090d16 }));
+        const hatMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x3b2f26 }));
+        const hatBandMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x111827 }));
+
+        // Ayakkabı & Pantolon
+        const shoeGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.10, 0.24));
+        const wShoeL = new THREE.Mesh(shoeGeo, watcherShoeMat); wShoeL.position.set(0.12, 0.05, 0.03);
+        const wShoeR = new THREE.Mesh(shoeGeo, watcherShoeMat); wShoeR.position.set(-0.12, 0.05, 0.03);
+        const pantGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.42, 0.18));
+        const wPantL = new THREE.Mesh(pantGeo, watcherPantsMat); wPantL.position.set(0.12, 0.26, 0);
+        const wPantR = new THREE.Mesh(pantGeo, watcherPantsMat); wPantR.position.set(-0.12, 0.26, 0);
+
+        // Uzun Trençkot Palto, Kemer, Düğme Şeridi & Kalkık Yaka
+        const wHem = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.52, 0.32)), coatMat);
+        wHem.position.y = 0.62;
+        const wTorso = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.50, 0.68, 0.28)), coatMat);
+        wTorso.position.y = 1.15;
+        const wArmGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.64, 0.18));
+        const wArmL = new THREE.Mesh(wArmGeo, coatMat); wArmL.position.set(0.32, 1.12, 0);
+        const wArmR = new THREE.Mesh(wArmGeo, coatMat); wArmR.position.set(-0.32, 1.12, 0);
+        const wBelt = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.52, 0.08, 0.30)), coatTrimMat);
+        wBelt.position.y = 0.90;
+        const wBtnStrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.46, 0.02)), coatTrimMat);
+        wBtnStrip.position.set(0, 1.08, 0.145);
+        const wCollar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.12, 0.24)), coatTrimMat);
+        wCollar.position.set(0, 1.50, -0.02);
+
+        // Yüz & Koyu Güneş Gözlüğü (+Z ön yüz)
+        const wHead = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.17, 12, 10)), skinMat);
+        wHead.position.y = 1.68;
+        const lensGeo = trackGeo(new THREE.BoxGeometry(0.085, 0.055, 0.03));
+        const wLensL = new THREE.Mesh(lensGeo, sunglassMat); wLensL.position.set(0.062, 1.70, 0.155);
+        const wLensR = new THREE.Mesh(lensGeo, sunglassMat); wLensR.position.set(-0.062, 1.70, 0.155);
+        const wBridge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.02, 0.025)), sunglassMat);
+        wBridge.position.set(0, 1.71, 0.158);
+
+        // Fötr / Dedektif Şapkası
+        const wHatBrim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.32, 0.03, 16)), hatMat);
+        wHatBrim.position.y = 1.80;
+        const wHatBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.185, 0.185, 0.04, 14)), hatBandMat);
+        wHatBand.position.y = 1.835;
+        const wHatCrown = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.15, 0.18, 0.14, 14)), hatMat);
+        wHatCrown.position.y = 1.90;
+
+        watcherGroup.add(
+            wShoeL, wShoeR, wPantL, wPantR,
+            wHem, wTorso, wArmL, wArmR, wBelt, wBtnStrip, wCollar,
+            wHead, wLensL, wLensR, wBridge,
+            wHatBrim, wHatBand, wHatCrown
+        );
+        scene.add(watcherGroup);
     }
 
     function cleanupSceneObjects() {
@@ -797,6 +858,12 @@
         torsoPivot = null;
         legL = null;
         legR = null;
+        if (watcherGroup) {
+            scene.remove(watcherGroup);
+            watcherGroup = null;
+        }
+        watcherState.active = false;
+        watcherState.stung = false;
         armLPivot = null;
         armRPivot = null;
         headMesh = null;
@@ -848,6 +915,10 @@
         state.splatTimer = 0;
         state.dustOffTimer = 0;
         state.camInitialized = false;
+        watcherState.active = false;
+        watcherState.cooldown = 12 + Math.random() * 8;
+        watcherState.life = 0;
+        watcherState.stung = false;
 
         if (startGrounded) {
             // Karakteri referans alınan arabanın hemen yanında ayakta/hazır konumlandır
@@ -1425,6 +1496,57 @@
             dp.mesh.position.z += dp.vz * dt;
             dp.mesh.scale.setScalar(1 + frac * 0.65);
             dp.mat.opacity = 0.62 * (1 - frac);
+        }
+
+        // Rooftop Watcher NPC güncellemesi
+        if (watcherGroup) {
+            if (!watcherState.active) {
+                watcherState.cooldown -= dt;
+                if (watcherState.cooldown <= 0 && (state.phase === 'flying' || state.phase === 'grounded')) {
+                    let placed = false;
+                    if (typeof window.getBuildingRoofTopY === 'function') {
+                        const baseAng = Math.random() * Math.PI * 2;
+                        for (let sIdx = 0; sIdx < 16; sIdx++) {
+                            const ang = baseAng + (sIdx / 16) * Math.PI * 2;
+                            const dist = 30 + (sIdx % 4) * 12;
+                            const cx = state.pos.x + Math.sin(ang) * dist;
+                            const cz = state.pos.z + Math.cos(ang) * dist;
+                            const ry = window.getBuildingRoofTopY(cx, cz, 0.35);
+                            if (typeof ry === 'number' && Number.isFinite(ry) && ry >= 4.0) {
+                                watcherGroup.position.set(cx, ry, cz);
+                                watcherGroup.rotation.y = Math.atan2(state.pos.x - cx, state.pos.z - cz);
+                                watcherGroup.visible = true;
+                                watcherState.active = true;
+                                watcherState.life = 28.0;
+                                watcherState.stung = false;
+                                placed = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!placed) watcherState.cooldown = 4.0;
+                }
+            } else {
+                const wx = watcherGroup.position.x;
+                const wz = watcherGroup.position.z;
+                const targetYaw = Math.atan2(state.pos.x - wx, state.pos.z - wz);
+                watcherGroup.rotation.y += shortestAngleDiff(watcherGroup.rotation.y, targetYaw) * (1 - Math.exp(-8 * dt));
+
+                const distToSup = Math.hypot(state.pos.x - wx, state.pos.z - wz);
+                if (!watcherState.stung && distToSup <= 52) {
+                    watcherState.stung = true;
+                    if (window.SfxEngine && typeof window.SfxEngine.playScarySting === 'function') {
+                        window.SfxEngine.playScarySting();
+                    }
+                }
+                watcherState.life -= dt;
+                if (distToSup > 92 || watcherState.life <= 0) {
+                    watcherGroup.visible = false;
+                    watcherState.active = false;
+                    watcherState.stung = false;
+                    watcherState.cooldown = 25 + Math.random() * 20;
+                }
+            }
         }
 
         // Camera tracking (eye-level over-shoulder when grounded/splat/recover, cinematic 3rd-person in flight)
