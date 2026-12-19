@@ -6370,6 +6370,7 @@ function animate() {
         window.SfxEngine.update({
             dt,
             mode: isSuperman ? 'superman' : 'car',
+            isSuperman,
             speedKmh: Math.abs((speed || 0) * 3.6),
             braking: !!(isReverseKeyHeld || heldDriveKeys.has('s') || heldDriveKeys.has('arrowdown')),
             turnSignal,

@@ -11,10 +11,13 @@
         muted: false,
 
         // Continuous nodes
-        engineOsc1: null,
-        engineOsc2: null,
+        engineOsc: null,
         engineFilter: null,
         engineGain: null,
+
+        roadSource: null,
+        roadFilter: null,
+        roadGain: null,
 
         windSource: null,
         windFilter: null,
@@ -50,6 +53,25 @@
         return buf;
     }
 
+    function createSeamlessCabinNoiseBuffer(ctx) {
+        const len = Math.floor(ctx.sampleRate * 3.0);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        let b = 0;
+        for (let i = 0; i < len; i++) {
+            const white = Math.random() * 2 - 1;
+            b = b * 0.96 + white * 0.12;
+            data[i] = Math.max(-1, Math.min(1, b * 1.4));
+        }
+        // Crossfade loop seam so 3s buffer loops without any pulse
+        const fadeLen = Math.min(2048, Math.floor(len * 0.05));
+        for (let i = 0; i < fadeLen; i++) {
+            const t = i / fadeLen;
+            data[i] = data[i] * t + data[len - fadeLen + i] * (1 - t);
+        }
+        return buf;
+    }
+
     function ensureAudioGraph() {
         if (state.ctx) return state.ctx;
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -61,29 +83,43 @@
         master.connect(ctx.destination);
 
         const noiseBuffer = createNoiseBuffer(ctx);
+        const cabinNoiseBuffer = createSeamlessCabinNoiseBuffer(ctx);
 
-        // 1. Car Engine (dual detuned oscillators -> warm low-pass -> gain)
-        const engineOsc1 = ctx.createOscillator();
-        const engineOsc2 = ctx.createOscillator();
-        engineOsc1.type = 'triangle';
-        engineOsc2.type = 'sine';
-        engineOsc1.frequency.value = 48;
-        engineOsc2.frequency.value = 96;
+        // 1. Single Clean Car Engine Tone (1 triangle oscillator, no detune -> soft low-pass -> gain)
+        const engineOsc = ctx.createOscillator();
+        engineOsc.type = 'triangle';
+        engineOsc.frequency.value = 38;
 
         const engineFilter = ctx.createBiquadFilter();
         engineFilter.type = 'lowpass';
-        engineFilter.frequency.value = 180;
-        engineFilter.Q.value = 1.2;
+        engineFilter.frequency.value = 140;
+        engineFilter.Q.value = 0.7;
 
         const engineGain = ctx.createGain();
         engineGain.gain.value = 0;
 
-        engineOsc1.connect(engineFilter);
-        engineOsc2.connect(engineFilter);
+        engineOsc.connect(engineFilter);
         engineFilter.connect(engineGain);
         engineGain.connect(master);
-        engineOsc1.start();
-        engineOsc2.start();
+        engineOsc.start();
+
+        // 1b. Main Cabin / Road Hum (seamless soft brown/pink noise -> low-pass -> gain)
+        const roadSource = ctx.createBufferSource();
+        roadSource.buffer = cabinNoiseBuffer;
+        roadSource.loop = true;
+
+        const roadFilter = ctx.createBiquadFilter();
+        roadFilter.type = 'lowpass';
+        roadFilter.frequency.value = 110;
+        roadFilter.Q.value = 0.65;
+
+        const roadGain = ctx.createGain();
+        roadGain.gain.value = 0;
+
+        roadSource.connect(roadFilter);
+        roadFilter.connect(roadGain);
+        roadGain.connect(master);
+        roadSource.start();
 
         // 2. Superman Flight Wind (noise -> band-pass -> gain)
         const windSource = ctx.createBufferSource();
@@ -142,10 +178,12 @@
         state.ctx = ctx;
         state.master = master;
         state.noiseBuffer = noiseBuffer;
-        state.engineOsc1 = engineOsc1;
-        state.engineOsc2 = engineOsc2;
+        state.engineOsc = engineOsc;
         state.engineFilter = engineFilter;
         state.engineGain = engineGain;
+        state.roadSource = roadSource;
+        state.roadFilter = roadFilter;
+        state.roadGain = roadGain;
         state.windSource = windSource;
         state.windFilter = windFilter;
         state.windGain = windGain;
@@ -191,6 +229,7 @@
         if (!state.ctx) return;
         const t = now !== undefined ? now : state.ctx.currentTime;
         if (state.engineGain) state.engineGain.gain.setTargetAtTime(0, t, 0.03);
+        if (state.roadGain) state.roadGain.gain.setTargetAtTime(0, t, 0.03);
         if (state.windGain) state.windGain.gain.setTargetAtTime(0, t, 0.04);
         if (state.ambientGain) state.ambientGain.gain.setTargetAtTime(0, t, 0.06);
         if (state.trainGain) state.trainGain.gain.setTargetAtTime(0, t, 0.05);
@@ -463,20 +502,28 @@
 
         const now = state.ctx.currentTime;
         const mode = s.mode || 'car';
+        const isSupermanActive = mode === 'superman' || !!s.isSuperman || document.body.classList.contains('superman-active');
+        const isCarMode = mode === 'car' && !isSupermanActive;
         const speedKmh = Math.max(0, s.speedKmh || 0);
 
-        // 1. Car Engine + Hard Brake + Blinker
-        if (mode === 'car') {
+        // 1. Smooth Cabin Road Hum + Single Clean Engine Tone + Hard Brake + Blinker
+        if (isCarMode) {
             const rpm = computeGearRpm(speedKmh);
-            const f1 = 46 + rpm * 66;
-            const f2 = f1 * 2.0;
-            const cutoff = 160 + rpm * 240;
-            const engVol = 0.028 + Math.min(1, speedKmh / 90) * 0.032 + rpm * 0.018;
+            const speedNorm = Math.min(1, speedKmh / 110);
 
-            state.engineOsc1.frequency.setTargetAtTime(f1, now, 0.06);
-            state.engineOsc2.frequency.setTargetAtTime(f2, now, 0.06);
-            state.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.06);
-            state.engineGain.gain.setTargetAtTime(engVol, now, 0.07);
+            // Main layer: seamless soft cabin/road hum (110 Hz idle -> 340 Hz speed)
+            const roadCutoff = 110 + speedNorm * 230;
+            const roadVol = 0.006 + speedNorm * 0.052;
+            state.roadFilter.frequency.setTargetAtTime(roadCutoff, now, 0.12);
+            state.roadGain.gain.setTargetAtTime(roadVol, now, 0.12);
+
+            // Support layer: single clean triangle engine tone (calm at idle, smooth gear curve)
+            const toneFreq = 38 + rpm * 46;
+            const toneCutoff = 140 + rpm * 140;
+            const toneVol = 0.007 + speedNorm * 0.012 + rpm * 0.010;
+            state.engineOsc.frequency.setTargetAtTime(toneFreq, now, 0.12);
+            state.engineFilter.frequency.setTargetAtTime(toneCutoff, now, 0.12);
+            state.engineGain.gain.setTargetAtTime(toneVol, now, 0.12);
 
             const decelRate = dt > 0.001 ? (state.prevSpeedKmh - speedKmh) / dt : 0;
             if (s.braking && speedKmh > 16 && decelRate > 28) {
@@ -502,6 +549,7 @@
             state.prevTurnSignal = s.turnSignal || null;
         } else {
             state.engineGain.gain.setTargetAtTime(0, now, 0.05);
+            state.roadGain.gain.setTargetAtTime(0, now, 0.05);
             state.prevTurnSignal = null;
         }
         state.prevSpeedKmh = speedKmh;
