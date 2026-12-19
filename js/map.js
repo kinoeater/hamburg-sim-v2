@@ -1286,7 +1286,7 @@ function populateIntersectionLaneArrows(crossingNodes = []) {
                     m.position.set(arrowPt.x + rightX * rOff, yPos, arrowPt.z + rightZ * rOff);
                     m.rotation.set(arrowPt.pitch, arrowPt.heading, 0);
                     m.renderOrder = 3;
-                    scene.add(m);
+                    getMapSceneGroup().add(m);
                 }
             }
 
@@ -1372,9 +1372,9 @@ function populateIntersectionLaneArrows(crossingNodes = []) {
     });
 
     const mergedLines = mergeBufferGeometries(lineGeos);
-    if (mergedLines) { const lm = new THREE.Mesh(mergedLines, laneLineMat); lm.renderOrder = 3; scene.add(lm); }
+    if (mergedLines) { const lm = new THREE.Mesh(mergedLines, laneLineMat); lm.renderOrder = 3; getMapSceneGroup().add(lm); }
     const mergedOneway = mergeBufferGeometries(onewayGeos);
-    if (mergedOneway) { const om = new THREE.Mesh(mergedOneway, onewayArrowMat); om.renderOrder = 3; scene.add(om); }
+    if (mergedOneway) { const om = new THREE.Mesh(mergedOneway, onewayArrowMat); om.renderOrder = 3; getMapSceneGroup().add(om); }
 }
 
 // Kavisli (S-eğrisi) daralan/genişleyen asfalt ve dış çizgi geometrisi üretici
@@ -1954,9 +1954,9 @@ function populateAutobahnSigns() {
     buildWidthTransitionTapers(extraAsphaltGeos, extraMarkingGeos);
 
     const mExtraAsph = mergeBufferGeometries(extraAsphaltGeos);
-    if (mExtraAsph) { const ea = new THREE.Mesh(mExtraAsph, new THREE.MeshLambertMaterial({ color: 0x2f2f2f, depthTest: true, depthWrite: true })); ea.renderOrder = 2; scene.add(ea); }
+    if (mExtraAsph) { const ea = new THREE.Mesh(mExtraAsph, new THREE.MeshLambertMaterial({ color: 0x2f2f2f, depthTest: true, depthWrite: true })); ea.renderOrder = 2; getMapSceneGroup().add(ea); }
     const mExtraMark = mergeBufferGeometries(extraMarkingGeos);
-    if (mExtraMark) { const em = new THREE.Mesh(mExtraMark, laneLineMat); em.renderOrder = 3; scene.add(em); }
+    if (mExtraMark) { const em = new THREE.Mesh(mExtraMark, laneLineMat); em.renderOrder = 3; getMapSceneGroup().add(em); }
 
     // Leitpfosten (Zeichen 620 — Düzde 50 m, virajlarda 22-35 m)
     const postPositions = [];
@@ -2023,7 +2023,7 @@ function populateAutobahnSigns() {
             dummy.position.set(p.x, 0.78, p.z); dummy.updateMatrix();
             lpBandInst.setMatrixAt(i, dummy.matrix);
         });
-        scene.add(lpBodyInst, lpBandInst);
+        getMapSceneGroup().add(lpBodyInst, lpBandInst);
     }
 }
 
@@ -2365,6 +2365,8 @@ function clearMapSceneGroup() {
         }
     }
 }
+window.getMapSceneGroup = getMapSceneGroup;
+window.clearMapSceneGroup = clearMapSceneGroup;
 
 function createBrandLabel(text, x, y, z, rotY = 0, maxWallLen = 14) {
     const faceMat = getBrandLabelMat(text, maxWallLen);
@@ -2401,6 +2403,15 @@ function renderMap(elements) {
     }
     elements = Array.isArray(elements) ? elements : (Array.isArray(elements?.elements) ? elements.elements : []);
     clearMapSceneGroup();
+    roadGraph.clear();
+    if (typeof initialSpawn !== 'undefined') initialSpawn = null;
+    if (typeof window.clearSignsAndLabels === 'function') window.clearSignsAndLabels();
+    if (typeof busStops !== 'undefined' && Array.isArray(busStops)) {
+        while (busStops.length > 0) {
+            const bs = busStops.pop();
+            if (bs && bs.group && bs.group.parent) bs.group.parent.remove(bs.group);
+        }
+    }
     window.sbahnTrains = [];
     buildingGrid.clear();
     clearPoiSprites();
@@ -5141,7 +5152,7 @@ function renderMap(elements) {
 
         if (grp.children.length > 0) {
             sperrflaechenGroup = grp;
-            scene.add(sperrflaechenGroup);
+            getMapSceneGroup().add(sperrflaechenGroup);
         } else {
             sperrMat.dispose();
         }
@@ -5460,7 +5471,7 @@ function renderMap(elements) {
             dummy.position.set(tp.x, 1.2 * tp.s, tp.z); dummy.scale.setScalar(tp.s); dummy.updateMatrix(); trunkInst.setMatrixAt(i, dummy.matrix);
             dummy.position.set(tp.x, 3.5 * tp.s, tp.z); dummy.updateMatrix(); crownInst.setMatrixAt(i, dummy.matrix);
         });
-        scene.add(trunkInst, crownInst);
+        getMapSceneGroup().add(trunkInst, crownInst);
         proceduralTreeMeshes.push(trunkInst, crownInst);
     }
 
@@ -5616,7 +5627,7 @@ function renderMap(elements) {
             });
             intersectionCrossMesh = new THREE.Mesh(mergedCross, crossMat);
             intersectionCrossMesh.renderOrder = 3;
-            scene.add(intersectionCrossMesh);
+            getMapSceneGroup().add(intersectionCrossMesh);
         }
     })();
 
@@ -6284,7 +6295,7 @@ function rebuildZebraCrossingsMesh() {
         });
         zebraCrossingsMesh = new THREE.Mesh(merged, mat);
         zebraCrossingsMesh.renderOrder = 3;
-        scene.add(zebraCrossingsMesh);
+        getMapSceneGroup().add(zebraCrossingsMesh);
     }
 }
 
@@ -6964,7 +6975,8 @@ function clearPoiSprites() {
     while (window.hamburgPoiSprites.length > 0) {
         const item = window.hamburgPoiSprites.pop();
         if (item && item.sprite) {
-            scene.remove(item.sprite);
+            if (item.sprite.parent) item.sprite.parent.remove(item.sprite);
+            else scene.remove(item.sprite);
             if (item.sprite.material) {
                 if (item.sprite.material.map) item.sprite.material.map.dispose();
                 item.sprite.material.dispose();
@@ -6973,7 +6985,10 @@ function clearPoiSprites() {
     }
     while (window.hamburgPoiObjects.length > 0) {
         const obj = window.hamburgPoiObjects.pop();
-        if (obj && obj.group) scene.remove(obj.group);
+        if (obj && obj.group) {
+            if (obj.group.parent) obj.group.parent.remove(obj.group);
+            else scene.remove(obj.group);
+        }
     }
 }
 
@@ -7065,19 +7080,26 @@ function createPoiSpriteTexture(category, name, religion = '') {
 }
 
 async function fetchHamburgPois() {
+    const loadGen = window.__activeMapLoadGen;
     const regionId = (typeof getActiveRegionId === 'function') ? getActiveRegionId() : null;
     try {
         let res = regionId ? await fetch(`./regions/${regionId}_pois.json`, { cache: 'no-store' }) : null;
         if (!res || !res.ok) res = await fetch('./hamburg_pois.json', { cache: 'no-store' });
+        if (loadGen !== window.__activeMapLoadGen) return;
         const data = await safeParseJsonResponse(res);
-        if (!data) return;
+        if (!data || loadGen !== window.__activeMapLoadGen) return;
         const pois = Array.isArray(data) ? data : (data.pois || []);
         clearPoiSprites();
+        const radiusKmVal = (window._loadedRegionMeta && Number(window._loadedRegionMeta.radiusKm))
+            ? Number(window._loadedRegionMeta.radiusKm)
+            : 1.2;
+        const maxPoiRadiusM = Math.max(400, radiusKmVal * 1000);
 
         pois.forEach(poi => {
             if (!poi || !poi.name || poi.lat === undefined || poi.lon === undefined) return;
             const pos = latLonToXZ(poi.lat, poi.lon);
             if (!Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return;
+            if (Math.hypot(pos.x, pos.z) > maxPoiRadiusM) return;
 
             if (tryPlaceHamburgPoi3D(poi, pos)) return;
 
@@ -7090,7 +7112,7 @@ async function fetchHamburgPois() {
             sprite.position.set(pos.x, labelY, pos.z);
             sprite.scale.set(labelWorldHeight * (tex.image.width / tex.image.height), labelWorldHeight, 1);
             sprite.visible = Math.hypot(pos.x, pos.z) < 180;
-            scene.add(sprite);
+            getMapSceneGroup().add(sprite);
             window.hamburgPoiSprites.push({ sprite, x: pos.x, z: pos.z, category: poi.category, name: poi.name });
         });
         if (window.hamburgPoiSprites.length > 0) {

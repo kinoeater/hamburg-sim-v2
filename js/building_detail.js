@@ -386,7 +386,8 @@
                 dummy.updateMatrix();
                 chimInst.setMatrixAt(i, dummy.matrix);
             }
-            scene.add(chimInst);
+            const mapParent = (typeof window.getMapSceneGroup === 'function') ? window.getMapSceneGroup() : scene;
+            mapParent.add(chimInst);
             activeRoofMeshes.push(chimInst);
         }
 
@@ -401,7 +402,8 @@
                 dummy.updateMatrix();
                 acInst.setMatrixAt(i, dummy.matrix);
             }
-            scene.add(acInst);
+            const mapParent = (typeof window.getMapSceneGroup === 'function') ? window.getMapSceneGroup() : scene;
+            mapParent.add(acInst);
             activeRoofMeshes.push(acInst);
         }
     }

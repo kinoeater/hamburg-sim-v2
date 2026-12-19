@@ -579,7 +579,8 @@ function addSign3DToScene(x, z, type, value = '', azimut = null, overrideRotY = 
     const group = new THREE.Group(); group.position.set(x, yOff, z);
     const pole = new THREE.Mesh(signPoleGeo, signPoleMat); pole.position.y = 1.225; group.add(pole);
     const plate = createOrientedSignPlate(type, value, azimut, overrideRotY); plate.position.y = 3.18; group.add(plate);
-    scene.add(group);
+    const mapParent = (typeof window.getMapSceneGroup === 'function') ? window.getMapSceneGroup() : scene;
+    mapParent.add(group);
     return group;
 }
 
@@ -658,7 +659,8 @@ function createStreetLabel(text, x, z, isPOI = false, baseY = 0, worldY = null) 
     const baseW = spriteH * c.width / c.height;
     sp.position.set(x, yPos, z);
     sp.scale.set(baseW, spriteH, 1);
-    scene.add(sp);
+    const mapParent = (typeof window.getMapSceneGroup === 'function') ? window.getMapSceneGroup() : scene;
+    mapParent.add(sp);
 
     _streetLabelEntries.push({
         sprite: sp,
@@ -880,7 +882,8 @@ function createTrafficLight(x, z, configOrOffset = {}) {
         g.add(kb, krb, kgb);
     }
 
-    scene.add(g);
+    const mapParent = (typeof window.getMapSceneGroup === 'function') ? window.getMapSceneGroup() : scene;
+    mapParent.add(g);
     trafficLights.push({
         x, z,
         group: g,
@@ -899,3 +902,30 @@ function createTrafficLight(x, z, configOrOffset = {}) {
         }
     });
 }
+
+window.clearSignsAndLabels = function clearSignsAndLabels() {
+    while (_streetLabelEntries.length > 0) {
+        const entry = _streetLabelEntries.pop();
+        if (entry && entry.sprite) {
+            if (entry.sprite.parent) entry.sprite.parent.remove(entry.sprite);
+            if (entry.sprite.material) {
+                if (entry.sprite.material.map) entry.sprite.material.map.dispose();
+                entry.sprite.material.dispose();
+            }
+        }
+    }
+    if (typeof trafficLights !== 'undefined' && Array.isArray(trafficLights)) {
+        while (trafficLights.length > 0) {
+            const tl = trafficLights.pop();
+            if (tl && tl.group && tl.group.parent) tl.group.parent.remove(tl.group);
+            else if (tl && tl.mesh && tl.mesh.parent) tl.mesh.parent.remove(tl.mesh);
+        }
+    }
+    if (typeof signs !== 'undefined' && Array.isArray(signs)) {
+        while (signs.length > 0) {
+            const sg = signs.pop();
+            if (sg && sg.group && sg.group.parent) sg.group.parent.remove(sg.group);
+            else if (sg && sg.mesh && sg.mesh.parent) sg.mesh.parent.remove(sg.mesh);
+        }
+    }
+};

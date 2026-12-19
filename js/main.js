@@ -1729,6 +1729,32 @@ function renderAddressSuggestions(results, queryText) {
         const supMode = lobbyMode === 'practice_superman';
         const modalSupStartBtn = document.getElementById('custom-loc-superman-start-btn');
 
+        const hasLoadedMapAlready = !!(
+            window._hasLoadedWorldMap ||
+            window._loadedRegionKey ||
+            window._loadedRegionMeta
+        );
+        if (hasLoadedMapAlready) {
+            let savedPending = false;
+            try {
+                sessionStorage.setItem('hamburgSim_pendingCustomLoc', JSON.stringify({
+                    lat: Number(approvedCustomAddress.lat),
+                    lon: Number(approvedCustomAddress.lon),
+                    name: displayLabel,
+                    radius: String(radVal),
+                    mode: supMode ? 'superman' : 'drive'
+                }));
+                savedPending = true;
+            } catch (e) {}
+            if (savedPending) {
+                if (typeof showLoading === 'function') {
+                    showLoading(`🔄 Yeni konum yükleniyor: ${displayLabel}...`);
+                }
+                window.location.reload();
+                return;
+            }
+        }
+
         if (modalSupStartBtn) modalSupStartBtn.style.display = 'none';
         if (loadBtn) {
             loadBtn.disabled = true;
@@ -2088,6 +2114,7 @@ async function loadRegionFromServer(opts = {}) {
         window.ExamArena.stop();
     }
     const myGen = ++activeMapLoadGen;
+    window.__activeMapLoadGen = myGen;
     if (activeMapLoadAbort) {
         try { activeMapLoadAbort.abort(); } catch (e) {}
     }
@@ -2095,6 +2122,20 @@ async function loadRegionFromServer(opts = {}) {
     const mySignal = activeMapLoadAbort ? activeMapLoadAbort.signal : undefined;
     isRegionLoading = true;
     speed = 0; targetSpeed = 0;
+    window._loadedRegionKey = null;
+    window._loadedRegionMeta = null;
+    window._loadedCustomLabel = '';
+    window.preferredSpawnCoords = null;
+    initialSpawn = null;
+    currentFromId = null;
+    currentToId = null;
+    currentEdge = null;
+    activeTurnAnim = null;
+    setTurnIntent('straight');
+    if (streetHudEl) streetHudEl.innerText = 'Harita Yükleniyor...';
+    if (window.SupermanMode && window.SupermanMode.active && typeof window.exitSupermanMode === 'function') {
+        window.exitSupermanMode();
+    }
     const btn = document.getElementById('btn-load-region');
     if (btn) { btn.disabled = true; btn.innerText = '⏳...'; }
     const infoEl = document.getElementById('info-text');
@@ -2253,7 +2294,8 @@ async function loadRegionFromServer(opts = {}) {
                 window.preferredSpawnCoords = null;
             }
             renderMap(mapData);
-            if (customAddressLabel) {
+            if (myGen !== activeMapLoadGen) return false;
+            if (customAddressLabel || !initialSpawn || !initialSpawn.edge) {
                 snapInitialSpawnToCoords(Number(lat), Number(lon));
             }
             if (typeof resetCar === 'function') {
@@ -2270,6 +2312,7 @@ async function loadRegionFromServer(opts = {}) {
         if (!keepMenuOpen) {
             closeGameMenu();
         }
+        window._hasLoadedWorldMap = true;
         window._loadedRegionKey = (opts && opts.targetRegionKey) ? opts.targetRegionKey : `${lat},${lon},${radiusKm}`;
         window._loadedRegionMeta = { lat: Number(lat), lon: Number(lon), radiusKm: String(radiusKm), custom: !!customAddressLabel };
         window._loadedCustomLabel = customAddressLabel || '';
@@ -3713,13 +3756,55 @@ try {
 } catch (e) {}
 initCarAndBusModels();
 let shouldSkipLobby = false;
+let pendingCustomLoc = null;
+try {
+    const rawPendingCustom = sessionStorage.getItem('hamburgSim_pendingCustomLoc');
+    if (rawPendingCustom) {
+        sessionStorage.removeItem('hamburgSim_pendingCustomLoc');
+        const parsed = JSON.parse(rawPendingCustom);
+        if (parsed && Number.isFinite(Number(parsed.lat)) && Number.isFinite(Number(parsed.lon))) {
+            pendingCustomLoc = parsed;
+        }
+    }
+} catch (e) {
+    pendingCustomLoc = null;
+}
 try {
     shouldSkipLobby = sessionStorage.getItem('hamburgSim_skipLobby') === '1' || sessionStorage.getItem('hamburg_sim_load_map_now') === '1';
     sessionStorage.removeItem('hamburgSim_skipLobby');
     sessionStorage.removeItem('hamburg_sim_load_map_now');
 } catch (e) {}
 
-if (shouldSkipLobby) {
+if (pendingCustomLoc) {
+    const pLat = Number(pendingCustomLoc.lat);
+    const pLon = Number(pendingCustomLoc.lon);
+    const pRad = String(pendingCustomLoc.radius || '1.0');
+    const pName = String(pendingCustomLoc.name || '').trim();
+    const isSupPending = pendingCustomLoc.mode === 'superman';
+    const presetSel = document.getElementById('region-preset');
+    if (presetSel) presetSel.value = 'custom_address';
+    const latEl = document.getElementById('coord-lat');
+    const lonEl = document.getElementById('coord-lon');
+    if (latEl) latEl.value = String(pLat);
+    if (lonEl) lonEl.value = String(pLon);
+    const radMain = document.getElementById('region-radius');
+    const radModal = document.getElementById('custom-loc-radius');
+    if (radMain) radMain.value = pRad;
+    if (radModal) radModal.value = pRad;
+    window._autoEnterSupermanAfterLoad = isSupPending;
+    closeGameMenu();
+    if (typeof window.closeCustomLocationModal === 'function') window.closeCustomLocationModal();
+    if (window.updateLobbyFlowUI) window.updateLobbyFlowUI();
+    loadRegionFromServer({
+        keepMenuOpen: false,
+        targetRegionKey: `custom:${pName}:${pLat.toFixed(5)},${pLon.toFixed(5)}:${pRad}`,
+        resolvedAddress: {
+            lat: pLat,
+            lon: pLon,
+            label: pName
+        }
+    });
+} else if (shouldSkipLobby) {
     try {
         const savedKey = sessionStorage.getItem('hamburgSim_activeRegionKey');
         const savedRad = sessionStorage.getItem('hamburgSim_activeRadius');
@@ -3749,7 +3834,10 @@ if (shouldSkipLobby) {
     } catch (e) {}
     closeGameMenu();
     if (window.updateLobbyFlowUI) window.updateLobbyFlowUI();
-    fetchOSMData().then(() => fetchHamburgSigns()).finally(() => {
+    fetchOSMData().then(() => {
+        window._hasLoadedWorldMap = true;
+        return fetchHamburgSigns();
+    }).finally(() => {
         hideLoading();
         try { sessionStorage.removeItem('hamburgSim_pendingNavCorridor'); } catch (e) {}
         if (typeof window.populateNavStreets === 'function') window.populateNavStreets();
