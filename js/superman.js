@@ -67,6 +67,8 @@
     let legR = null;
     let armLPivot = null;
     let armRPivot = null;
+    let headMesh = null;
+    const dustPool = [];
     let capeMesh = null;
     let capeBasePos = null;
     let shockRing = null;
@@ -665,9 +667,9 @@
         torsoPivot.add(belt);
 
         // Head & Hair
-        const head = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.17, 12, 10)), skinMat);
-        head.position.y = 1.66;
-        torsoPivot.add(head);
+        headMesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.17, 12, 10)), skinMat);
+        headMesh.position.y = 1.66;
+        torsoPivot.add(headMesh);
 
         const hair = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.178, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55)), hairMat);
         hair.position.set(0, 1.68, -0.02);
@@ -760,6 +762,20 @@
             });
         }
 
+        const dustGeo = trackGeo(new THREE.SphereGeometry(0.055, 5, 5));
+        for (let i = 0; i < 7; i++) {
+            const dMat = trackMat(new THREE.MeshBasicMaterial({
+                color: i % 2 === 0 ? 0xd6d3d1 : 0xe7e5e4,
+                transparent: true,
+                opacity: 0,
+                depthWrite: false
+            }));
+            const dMesh = new THREE.Mesh(dustGeo, dMat);
+            dMesh.visible = false;
+            rootGroup.add(dMesh);
+            dustPool.push({ mesh: dMesh, mat: dMat, vx: 0, vy: 0, vz: 0, age: 0, life: 0.6, active: false });
+        }
+
         rootGroup.position.set(state.pos.x, state.pos.y, state.pos.z);
         rootGroup.rotation.y = state.yaw;
         scene.add(rootGroup);
@@ -783,6 +799,8 @@
         legR = null;
         armLPivot = null;
         armRPivot = null;
+        headMesh = null;
+        dustPool.length = 0;
         capeMesh = null;
         capeBasePos = null;
         shockRing = null;
@@ -827,6 +845,8 @@
         state.bankAngle = 0;
         state.flightPitch = 0;
         state.altitudeLock = false;
+        state.splatTimer = 0;
+        state.dustOffTimer = 0;
         state.camInitialized = false;
 
         if (startGrounded) {
@@ -1114,7 +1134,25 @@
                 armRPivot.rotation.x = 0;
                 armLPivot.rotation.x = 0;
                 state.phase = 'grounded';
+                state.dustOffTimer = 0.9;
                 setStage('yerde');
+                for (let i = 0; i < dustPool.length; i++) {
+                    const dp = dustPool[i];
+                    const side = i % 2 === 0 ? 1 : -1;
+                    dp.active = true;
+                    dp.age = 0;
+                    dp.life = 0.5 + (i % 3) * 0.09;
+                    dp.vx = side * (0.35 + (i % 3) * 0.14);
+                    dp.vy = -0.15 + (i % 2) * 0.12;
+                    dp.vz = 0.25 + (i % 3) * 0.12;
+                    dp.mesh.position.set(side * (0.18 + (i % 3) * 0.08), 1.25 + (i % 3) * 0.12, 0.22);
+                    dp.mesh.scale.setScalar(0.85 + (i % 3) * 0.2);
+                    dp.mat.opacity = 0.62;
+                    dp.mesh.visible = true;
+                }
+                if (window.SfxEngine && typeof window.SfxEngine.playDustOff === 'function') {
+                    window.SfxEngine.playDustOff();
+                }
                 if (window.SfxEngine && typeof window.SfxEngine.playSupermanLand === 'function') {
                     window.SfxEngine.playSupermanLand();
                 }
@@ -1126,6 +1164,17 @@
             const back = (keysHeld.has('s') || keysHeld.has('arrowdown')) ? 1 : 0;
             const left = (keysHeld.has('a') || keysHeld.has('arrowleft')) ? 1 : 0;
             const right = (keysHeld.has('d') || keysHeld.has('arrowright')) ? 1 : 0;
+
+            if (state.dustOffTimer > 0) {
+                const hasMoveOrFlyInput = !!(
+                    fwd || back || left || right ||
+                    Math.abs(joyX) > 0.08 || Math.abs(joyY) > 0.08 ||
+                    keysHeld.has(' ') || keysHeld.has('e') || touchState.turbo
+                );
+                if (hasMoveOrFlyInput) {
+                    state.dustOffTimer = 0;
+                }
+            }
 
             const turnInput = (left - right) - joyX;
             state.yaw += turnInput * 2.1 * dt;
@@ -1157,8 +1206,29 @@
                 : 0;
             legL.rotation.x = walkSwing;
             legR.rotation.x = -walkSwing;
-            armRPivot.rotation.x = -walkSwing * 0.6;
-            armLPivot.rotation.x = walkSwing * 0.6;
+            if (state.dustOffTimer > 0) {
+                state.dustOffTimer = Math.max(0, state.dustOffTimer - dt);
+                const t = 1 - state.dustOffTimer / 0.9;
+                const env = Math.min(1, t * 5.0) * Math.min(1, state.dustOffTimer * 4.5);
+                const brush = Math.sin(t * Math.PI * 5.5);
+                armRPivot.rotation.set(
+                    (-0.92 + brush * 0.24) * env,
+                    0.38 * env,
+                    (0.42 + Math.cos(t * Math.PI * 5.5) * 0.18) * env
+                );
+                armLPivot.rotation.set(
+                    (-0.92 - brush * 0.24) * env,
+                    -0.38 * env,
+                    (-0.42 - Math.cos(t * Math.PI * 5.5) * 0.18) * env
+                );
+                if (headMesh) {
+                    headMesh.rotation.set(0.28 * env, Math.sin(t * Math.PI * 2.0) * 0.22 * env, 0);
+                }
+            } else {
+                armRPivot.rotation.set(-walkSwing * 0.6, 0, 0);
+                armLPivot.rotation.set(walkSwing * 0.6, 0, 0);
+                if (headMesh) headMesh.rotation.set(0, 0, 0);
+            }
             bodyPivot.rotation.set(0, 0, 0);
             updateCapeWave(totalTime || 0, 0.8 + Math.abs(state.speed) * 0.5);
 
@@ -1235,7 +1305,25 @@
                 legL.rotation.set(0, 0, 0);
                 legR.rotation.set(0, 0, 0);
                 state.phase = 'grounded';
+                state.dustOffTimer = 0.9;
                 setStage('yerde');
+                for (let i = 0; i < dustPool.length; i++) {
+                    const dp = dustPool[i];
+                    const side = i % 2 === 0 ? 1 : -1;
+                    dp.active = true;
+                    dp.age = 0;
+                    dp.life = 0.5 + (i % 3) * 0.09;
+                    dp.vx = side * (0.35 + (i % 3) * 0.14);
+                    dp.vy = -0.15 + (i % 2) * 0.12;
+                    dp.vz = 0.25 + (i % 3) * 0.12;
+                    dp.mesh.position.set(side * (0.18 + (i % 3) * 0.08), 1.25 + (i % 3) * 0.12, 0.22);
+                    dp.mesh.scale.setScalar(0.85 + (i % 3) * 0.2);
+                    dp.mat.opacity = 0.62;
+                    dp.mesh.visible = true;
+                }
+                if (window.SfxEngine && typeof window.SfxEngine.playDustOff === 'function') {
+                    window.SfxEngine.playDustOff();
+                }
                 if (window.SfxEngine && typeof window.SfxEngine.playSupermanLand === 'function') {
                     window.SfxEngine.playSupermanLand();
                 }
@@ -1320,6 +1408,24 @@
 
         rootGroup.position.set(state.pos.x, state.pos.y, state.pos.z);
         rootGroup.rotation.y = state.yaw;
+
+        for (let i = 0; i < dustPool.length; i++) {
+            const dp = dustPool[i];
+            if (!dp.active) continue;
+            dp.age += dt;
+            if (dp.age >= dp.life) {
+                dp.active = false;
+                dp.mat.opacity = 0;
+                dp.mesh.visible = false;
+                continue;
+            }
+            const frac = dp.age / dp.life;
+            dp.mesh.position.x += dp.vx * dt;
+            dp.mesh.position.y += dp.vy * dt;
+            dp.mesh.position.z += dp.vz * dt;
+            dp.mesh.scale.setScalar(1 + frac * 0.65);
+            dp.mat.opacity = 0.62 * (1 - frac);
+        }
 
         // Camera tracking (eye-level over-shoulder when grounded/splat/recover, cinematic 3rd-person in flight)
         const isGroundedCam = state.phase === 'grounded' || state.phase === 'splat' || state.phase === 'recover';

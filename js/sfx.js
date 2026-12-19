@@ -399,6 +399,34 @@
         src.stop(now + 0.4);
     }
 
+    function playDustOff() {
+        if (!canPlayOneShot()) return;
+        const ctx = state.ctx;
+        const now = ctx.currentTime;
+        [0, 0.18].forEach((offset) => {
+            const t0 = now + offset;
+            const src = ctx.createBufferSource();
+            src.buffer = state.noiseBuffer;
+
+            const filter = ctx.createBiquadFilter();
+            filter.type = 'bandpass';
+            filter.frequency.setValueAtTime(1350, t0);
+            filter.frequency.exponentialRampToValueAtTime(860, t0 + 0.11);
+            filter.Q.value = 1.6;
+
+            const gain = ctx.createGain();
+            gain.gain.setValueAtTime(0.0001, t0);
+            gain.gain.linearRampToValueAtTime(0.048, t0 + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.12);
+
+            src.connect(filter);
+            filter.connect(gain);
+            gain.connect(state.master);
+            src.start(t0);
+            src.stop(t0 + 0.13);
+        });
+    }
+
     function playBirdChirp() {
         if (!canPlayOneShot()) return;
         const ctx = state.ctx;
@@ -629,6 +657,7 @@
         playSupermanTakeoff,
         playSupermanLand,
         playSupermanTurbo,
+        playDustOff,
         playBikeBell,
         updateTrain
     };
