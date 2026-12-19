@@ -482,6 +482,16 @@ const SCENARIO_CONFIGS = {
         approachStreet: 'Oststeinbeker Weg',
         oncomingStreet: 'Willinghusener Weg',
         targetLeftStreet: 'Glinder Straße'
+    },
+    right_turn_arena: {
+        id: 'right_turn_arena',
+        title: 'Kavşakta Sağa Dönüş (StVO § 9)',
+        arenaMode: 'right_turn'
+    },
+    rechts_vor_links_arena: {
+        id: 'rechts_vor_links_arena',
+        title: 'Rechts vor links (StVO § 8)',
+        arenaMode: 'rvl'
     }
 };
 window.SCENARIO_CONFIGS = SCENARIO_CONFIGS;

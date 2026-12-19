@@ -21,6 +21,7 @@ window.ExamArena = (function () {
         yieldViolationReported: false,
         pedViolationReported: false,
         missingSignalReported: false,
+        turnSpeedWarned: false,
         completed: false,
         examFailed: false,
         graceTimer: 1.0,
@@ -908,6 +909,7 @@ window.ExamArena = (function () {
         state.yieldViolationReported = false;
         state.pedViolationReported = false;
         state.missingSignalReported = false;
+        state.turnSpeedWarned = false;
         state.completed = false;
         state.examFailed = false;
         state.graceTimer = 1.0;
@@ -938,17 +940,19 @@ window.ExamArena = (function () {
         }
     }
 
+    const _tr = (key, fallback) => (window.I18N && typeof window.I18N.t === 'function') ? window.I18N.t(key) : fallback;
+
     function applyInitialModeLightsAndGuide() {
         if (state.mode === 'rvl') {
             state.phase = 'GREEN';
             Object.values(state.lights).forEach((l) => { if (l) l.group.visible = false; });
             state.pedLights.forEach((pl) => { pl.group.visible = false; });
-            setGuide('Rechts vor Links: Kavşakta sağdan (+X) gelen araca yol ver!', '#facc15');
+            setGuide(_tr('exam.rvl.step1', 'Rechts vor Links: Kavşakta sağdan (+X) gelen araca yol ver!'), '#facc15');
         } else if (state.mode === 'right_turn') {
             setGuide(
                 isCompactMobile()
-                    ? '1/4: Sağ sinyal ver ve kırmızı ışıkta bekle.'
-                    : '1/4: Sağ şeritte sağ sinyal ver (E) ve kırmızı ışıkta dur çizgisinde bekle.',
+                    ? _tr('exam.rt.step1Mob', '1/4: Sağ sinyal ver ve kırmızı ışıkta bekle.')
+                    : _tr('exam.rt.step1Pc', '1/4: Sağ şeritte sağ sinyal ver (E) ve kırmızı ışıkta dur çizgisinde bekle.'),
                 '#facc15'
             );
         } else {
@@ -966,7 +970,7 @@ window.ExamArena = (function () {
         if (typeof scene === 'undefined' || typeof car === 'undefined') return;
 
         state.active = true;
-        state.mode = ctx.mode || 'left_turn';
+        state.mode = (ctx.mode === 'rechts_vor_links') ? 'rvl' : (ctx.mode || 'left_turn');
         if (document.body) document.body.classList.add('exam-arena-active');
         resetStateFlags();
 
@@ -1096,8 +1100,8 @@ window.ExamArena = (function () {
             if (state.mode === 'right_turn') {
                 setGuide(
                     isCompactMobile()
-                        ? '2/4: Yeşil yandı — Sağdaki bisikletliye ve yayalara yol ver!'
-                        : '2/4: Yeşil yandı — Sağdan gelen bisikletliye ve doğu geçidindeki yayalara yol ver!',
+                        ? _tr('exam.rt.step2Mob', '2/4: Bisikletliye ve yayalara yol ver!')
+                        : _tr('exam.rt.step2Pc', '2/4: StVO § 9 Abs. 3: Sağdaki bisikletliye ve doğu geçidindeki yayalara yol ver!'),
                     '#22c55e'
                 );
             } else {
@@ -1432,19 +1436,25 @@ window.ExamArena = (function () {
         }
 
         if (state.mode === 'right_turn') {
+            if (state.turnAssistActive && !state.turnSpeedWarned && speed * 3.6 > 22) {
+                state.turnSpeedWarned = true;
+                const spdMsg = _tr('exam.rt.tooFast', '⚠️ Dönüş hızı yüksek! Sağa dönüşte yavaşlayın (max 22 km/h).');
+                if (showWarning) showWarning(spdMsg);
+                if (reportViolation) reportViolation('minor', 'TURN_SPEED', spdMsg);
+            }
             if (state.phase === 'GREEN') {
                 if (!cyclistsCleared || !pedsCleared) {
                     setGuide(
                         isCompactMobile()
-                            ? '2/4: Bisikletliye ve yayalara yol ver!'
-                            : '2/4: StVO § 9 Abs. 3: Sağdaki bisikletliye ve doğu geçidindeki yayalara yol ver!',
+                            ? _tr('exam.rt.step2Mob', '2/4: Bisikletliye ve yayalara yol ver!')
+                            : _tr('exam.rt.step2Pc', '2/4: StVO § 9 Abs. 3: Sağdaki bisikletliye ve doğu geçidindeki yayalara yol ver!'),
                         '#f59e0b'
                     );
                 } else {
                     setGuide(
                         isCompactMobile()
-                            ? '3/4: Yol boş — Sağ omuz bakışı yap ve sağa dön.'
-                            : '3/4: Yol boşaldı — Sağ omuz bakışı yap (X) ve sağa dönüşü tamamla.',
+                            ? _tr('exam.rt.step3Mob', '3/4: Yol boş — Sağ omuz bakışı yap ve sağa dön.')
+                            : _tr('exam.rt.step3Pc', '3/4: Yol boşaldı — Sağ omuz bakışı yap (X) ve sağa dönüşü tamamla.'),
                         '#22c55e'
                     );
                 }
@@ -1453,7 +1463,7 @@ window.ExamArena = (function () {
                 state.yieldViolationReported = true;
                 state.examFailed = true;
                 if (typeof onStopImmediate === 'function') onStopImmediate();
-                const msg = '❌ Sağdaki bisikletliye yol verilmedi (StVO § 9 Abs. 3) — Sınav Başarısız! (R ile yeniden başlat)';
+                const msg = _tr('exam.rt.noCyclistYield', '❌ Sağdaki bisikletliye yol verilmedi (StVO § 9 Abs. 3) — Sınav Başarısız! (R ile yeniden başlat)');
                 setGuide(msg, '#ef4444');
                 if (showWarning) showWarning(msg);
                 if (reportViolation) reportViolation('critical', 'CYCLIST_NO_YIELD', msg);
@@ -1463,7 +1473,7 @@ window.ExamArena = (function () {
                 state.pedViolationReported = true;
                 state.examFailed = true;
                 if (typeof onStopImmediate === 'function') onStopImmediate();
-                const msg = '❌ Yayaya yol verilmedi (StVO § 9 Abs. 3) — Sınav Başarısız! (R ile yeniden başlat)';
+                const msg = _tr('exam.rt.noPedYield', '❌ Yayaya yol verilmedi (StVO § 9 Abs. 3) — Sınav Başarısız! (R ile yeniden başlat)');
                 setGuide(msg, '#ef4444');
                 if (showWarning) showWarning(msg);
                 if (reportViolation) reportViolation('critical', 'PEDESTRIAN_NO_YIELD', msg);
@@ -1473,15 +1483,21 @@ window.ExamArena = (function () {
                 if (!state.rightShoulderLookDone) {
                     state.examFailed = true;
                     if (typeof onStopImmediate === 'function') onStopImmediate();
-                    const msg = '❌ Sağ omuz bakışı (Schulterblick rechts — X) yapılmadı (StVO § 9 Abs. 1) — Sınav Başarısız! (R ile yeniden başlat)';
+                    const msg = _tr('exam.rt.noShoulder', '❌ Sağ omuz bakışı (Schulterblick rechts — X) yapılmadı (StVO § 9 Abs. 1) — Sınav Başarısız! (R ile yeniden başlat)');
                     setGuide(msg, '#ef4444');
                     if (showWarning) showWarning(msg);
                     if (reportViolation) reportViolation('critical', 'MISSING_SHOULDER_CHECK', msg);
                     return;
                 }
+                if (!state.rightSignalUsed && !state.missingSignalReported) {
+                    state.missingSignalReported = true;
+                    const sigMsg = _tr('exam.rt.noSignal', '⚠️ Sağa dönüş sinyali (E) verilmedi!');
+                    if (showWarning) showWarning(sigMsg);
+                    if (reportViolation) reportViolation('minor', 'MISSING_SIGNAL', sigMsg);
+                }
                 if (!state.redViolationReported && !state.yieldViolationReported && !state.pedViolationReported && cyclistsCleared && pedsCleared) {
                     state.completed = true;
-                    const okMsg = '✅ Tebrikler! StVO § 9 Abs. 1 & 3 sağa dönüş manevrası hatasız tamamlandı.';
+                    const okMsg = _tr('exam.rt.success', '✅ Tebrikler! StVO § 9 Abs. 1 & 3 sağa dönüş manevrası hatasız tamamlandı.');
                     setGuide(okMsg, '#22c55e');
                     if (showWarning) showWarning(okMsg);
                 }
@@ -1494,7 +1510,7 @@ window.ExamArena = (function () {
                 state.yieldViolationReported = true;
                 state.examFailed = true;
                 if (typeof onStopImmediate === 'function') onStopImmediate();
-                const msg = '❌ Rechts vor Links ihlali! Sağdan gelen araca yol vermediniz — Sınav Başarısız! (R ile yeniden başlat)';
+                const msg = _tr('exam.rvl.noYield', '❌ Rechts vor Links ihlali! Sağdan gelen araca yol vermediniz — Sınav Başarısız! (R ile yeniden başlat)');
                 setGuide(msg, '#ef4444');
                 if (showWarning) showWarning(msg);
                 if (reportViolation) reportViolation('critical', 'RVL_NO_YIELD', msg);
@@ -1502,11 +1518,11 @@ window.ExamArena = (function () {
             }
             if (allOncomingCleared && car.position.z <= -16.0) {
                 state.completed = true;
-                const okMsg = '✅ Tebrikler! Rechts vor Links önceliği hatasız uygulandı.';
+                const okMsg = _tr('exam.rvl.success', '✅ Tebrikler! Rechts vor Links önceliği hatasız uygulandı.');
                 setGuide(okMsg, '#22c55e');
                 if (showWarning) showWarning(okMsg);
             } else if (allOncomingCleared) {
-                setGuide('✅ Sağdan gelen araç geçti — kavşağı güvenle geçin.', '#22c55e');
+                setGuide(_tr('exam.rvl.cleared', '✅ Sağdan gelen araç geçti — kavşağı güvenle geçin.'), '#22c55e');
             }
             return;
         }

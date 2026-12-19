@@ -502,12 +502,24 @@
                     <select id="scenario-select" style="display:none;" onchange="startScenario(this.value); if (window.updateLobbyFlowUI) window.updateLobbyFlowUI(); this.blur();">
                         <option value="free_drive" selected>🚗 Serbest Sürüş (Trafiksiz — Levha & Kural)</option>
                         <option value="left_turn_oststeinbeker">⬅️ Kavşakta Sola Dönüş</option>
+                        <option value="right_turn_arena">➡️ Kavşakta Sağa Dönüş</option>
+                        <option value="rechts_vor_links_arena">🚗 Rechts vor links</option>
                     </select>
                     <div class="lobby-choice-grid">
                         <button type="button" class="lobby-choice-card" data-scenario="left_turn_oststeinbeker" onclick="window.selectExamScenario('left_turn_oststeinbeker'); this.blur();">
                             <span class="choice-ico">⬅️</span>
                             <span class="choice-title" data-i18n="menu.scenarioLeftTurnTitle">Kavşakta Sola Dönüş (StVO § 9)</span>
                             <span class="choice-desc" data-i18n="menu.scenarioLeftTurnDesc">Karşı trafik, sinyal, omuz bakışı ve güvenli sola dönüş</span>
+                        </button>
+                        <button type="button" class="lobby-choice-card" data-scenario="right_turn_arena" onclick="window.selectExamScenario('right_turn_arena'); this.blur();">
+                            <span class="choice-ico">➡️</span>
+                            <span class="choice-title" data-i18n="menu.scenarioRightTurnTitle">Kavşakta Sağa Dönüş (StVO § 9)</span>
+                            <span class="choice-desc" data-i18n="menu.scenarioRightTurnDesc">Sağ sinyal, bisikletli/yaya önceliği, sağ omuz bakışı ve güvenli hız</span>
+                        </button>
+                        <button type="button" class="lobby-choice-card" data-scenario="rechts_vor_links_arena" onclick="window.selectExamScenario('rechts_vor_links_arena'); this.blur();">
+                            <span class="choice-ico">🚗</span>
+                            <span class="choice-title" data-i18n="menu.scenarioRvlTitle">Rechts vor links (StVO § 8)</span>
+                            <span class="choice-desc" data-i18n="menu.scenarioRvlDesc">Işıksız eşdeğer kavşakta sağdan gelen araca yol ver</span>
                         </button>
                     </div>
                 </div>
