@@ -69,8 +69,10 @@
     let armRPivot = null;
     let headMesh = null;
     const dustPool = [];
+    const WATCHER_ORDER = ['detective', 'businessman', 'girl'];
     let watcherGroup = null;
-    const watcherState = { active: false, cooldown: 14, life: 0, stung: false };
+    let watcherModels = { detective: null, businessman: null, girl: null };
+    const watcherState = { active: false, cooldown: 12, life: 0, stung: false, orderIdx: 0, type: 'detective' };
     let capeMesh = null;
     let capeBasePos = null;
     let shockRing = null;
@@ -633,9 +635,12 @@
         rootGroup.rotation.y = state.yaw;
         scene.add(rootGroup);
 
-        // Rooftop Watcher NPC (Dedektif / Gizemli Ajan: yüz, koyu gözlük, trençkot, fötr şapka)
+        // Watcher NPC Trio (round-robin: detective -> businessman -> girl)
         watcherGroup = new THREE.Group();
         watcherGroup.visible = false;
+
+        // 1) Dedektif / Gizemli Ajan (trençkot, koyu gözlük, fötr şapka)
+        const detectiveMesh = new THREE.Group();
         const coatMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x8c7355 }));
         const coatTrimMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x52402d }));
         const watcherPantsMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
@@ -684,12 +689,80 @@
         const wHatCrown = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.15, 0.18, 0.14, 14)), hatMat);
         wHatCrown.position.y = 1.90;
 
-        watcherGroup.add(
+        detectiveMesh.add(
             wShoeL, wShoeR, wPantL, wPantR,
             wHem, wTorso, wArmL, wArmR, wBelt, wBtnStrip, wCollar,
             wHead, wLensL, wLensR, wBridge,
             wHatBrim, wHatBand, wHatCrown
         );
+
+        // 2) Businessman (koyu takım elbise, beyaz gömlek, bordo kravat, evrak çantası)
+        const businessmanMesh = new THREE.Group();
+        businessmanMesh.visible = false;
+        const bmSuitMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+        const bmShirtMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
+        const bmTieMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x991b1b }));
+        const bmCaseMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x451a03 }));
+        const bmShoeL = new THREE.Mesh(shoeGeo, watcherShoeMat); bmShoeL.position.set(0.12, 0.05, 0.03);
+        const bmShoeR = new THREE.Mesh(shoeGeo, watcherShoeMat); bmShoeR.position.set(-0.12, 0.05, 0.03);
+        const bmLegGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.68, 0.18));
+        const bmLegL = new THREE.Mesh(bmLegGeo, bmSuitMat); bmLegL.position.set(0.12, 0.42, 0);
+        const bmLegR = new THREE.Mesh(bmLegGeo, bmSuitMat); bmLegR.position.set(-0.12, 0.42, 0);
+        const bmTorso = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.50, 0.68, 0.27)), bmSuitMat);
+        bmTorso.position.y = 1.12;
+        const bmShirt = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.28, 0.03)), bmShirtMat);
+        bmShirt.position.set(0, 1.32, 0.13);
+        const bmTie = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.34, 0.035)), bmTieMat);
+        bmTie.position.set(0, 1.24, 0.135);
+        const bmArmL = new THREE.Mesh(wArmGeo, bmSuitMat); bmArmL.position.set(0.32, 1.10, 0);
+        const bmArmR = new THREE.Mesh(wArmGeo, bmSuitMat); bmArmR.position.set(-0.32, 1.10, 0);
+        const bmCase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.10, 0.28, 0.38)), bmCaseMat);
+        bmCase.position.set(-0.38, 0.68, 0.04);
+        const bmHead = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.17, 12, 10)), skinMat);
+        bmHead.position.y = 1.66;
+        const bmHair = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.176, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52)), hatBandMat);
+        bmHair.position.set(0, 1.68, -0.015);
+        const bmLensL = new THREE.Mesh(lensGeo, sunglassMat); bmLensL.position.set(0.062, 1.68, 0.155);
+        const bmLensR = new THREE.Mesh(lensGeo, sunglassMat); bmLensR.position.set(-0.062, 1.68, 0.155);
+        businessmanMesh.add(
+            bmShoeL, bmShoeR, bmLegL, bmLegR,
+            bmTorso, bmShirt, bmTie, bmArmL, bmArmR, bmCase,
+            bmHead, bmHair, bmLensL, bmLensR
+        );
+
+        // 3) Girl NPC (canlı mercan/pembe elbise, açık kahve uzun saç)
+        const girlMesh = new THREE.Group();
+        girlMesh.visible = false;
+        const gDressMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xe11d48 }));
+        const gTopMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xfb7185 }));
+        const gHairMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x78350f }));
+        const gShoeGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.08, 0.20));
+        const gShoeL = new THREE.Mesh(gShoeGeo, bmShirtMat); gShoeL.position.set(0.10, 0.04, 0.02);
+        const gShoeR = new THREE.Mesh(gShoeGeo, bmShirtMat); gShoeR.position.set(-0.10, 0.04, 0.02);
+        const gLegGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.44, 0.12));
+        const gLegL = new THREE.Mesh(gLegGeo, skinMat); gLegL.position.set(0.10, 0.28, 0);
+        const gLegR = new THREE.Mesh(gLegGeo, skinMat); gLegR.position.set(-0.10, 0.28, 0);
+        const gSkirt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.30, 0.48, 12)), gDressMat);
+        gSkirt.position.y = 0.72;
+        const gTorso = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.48, 0.22)), gTopMat);
+        gTorso.position.y = 1.18;
+        const gArmGeo = trackGeo(new THREE.BoxGeometry(0.10, 0.50, 0.12));
+        const gArmL = new THREE.Mesh(gArmGeo, skinMat); gArmL.position.set(0.24, 1.14, 0);
+        const gArmR = new THREE.Mesh(gArmGeo, skinMat); gArmR.position.set(-0.24, 1.14, 0);
+        const gHead = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.16, 12, 10)), skinMat);
+        gHead.position.y = 1.58;
+        const gHairTop = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.172, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58)), gHairMat);
+        gHairTop.position.set(0, 1.60, -0.02);
+        const gHairBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.30, 0.38, 0.12)), gHairMat);
+        gHairBack.position.set(0, 1.44, -0.11);
+        girlMesh.add(
+            gShoeL, gShoeR, gLegL, gLegR,
+            gSkirt, gTorso, gArmL, gArmR,
+            gHead, gHairTop, gHairBack
+        );
+
+        watcherModels = { detective: detectiveMesh, businessman: businessmanMesh, girl: girlMesh };
+        watcherGroup.add(detectiveMesh, businessmanMesh, girlMesh);
         scene.add(watcherGroup);
     }
 
@@ -713,6 +786,7 @@
             scene.remove(watcherGroup);
             watcherGroup = null;
         }
+        watcherModels = { detective: null, businessman: null, girl: null };
         watcherState.active = false;
         watcherState.stung = false;
         armLPivot = null;
@@ -1398,33 +1472,76 @@
             dp.mat.opacity = 0.62 * (1 - frac);
         }
 
-        // Rooftop Watcher NPC güncellemesi
+        // Watcher NPC Trio güncellemesi (detective -> businessman -> girl)
         if (watcherGroup) {
             if (!watcherState.active) {
                 watcherState.cooldown -= dt;
                 if (watcherState.cooldown <= 0 && (state.phase === 'flying' || state.phase === 'grounded')) {
-                    let placed = false;
-                    if (typeof window.getBuildingRoofTopY === 'function') {
+                    const nextType = WATCHER_ORDER[watcherState.orderIdx % WATCHER_ORDER.length];
+                    watcherState.orderIdx = (watcherState.orderIdx + 1) % WATCHER_ORDER.length;
+                    watcherState.type = nextType;
+
+                    let spawnX = null, spawnY = 0, spawnZ = null, spawnMode = 'ground';
+
+                    const findSafeGroundSpot = () => {
+                        const offsets = [0, 0.35, -0.35, 0.75, -0.75, 1.2, -1.2, Math.PI];
+                        const dists = [22, 28, 16, 36];
+                        for (let di = 0; di < dists.length; di++) {
+                            for (let oi = 0; oi < offsets.length; oi++) {
+                                const ang = state.yaw + offsets[oi];
+                                const cx = state.pos.x + Math.sin(ang) * dists[di];
+                                const cz = state.pos.z + Math.cos(ang) * dists[di];
+                                const hy = getSurfaceHeightAt(cx, cz, false);
+                                if (hy <= 0.1) return { x: cx, y: 0, z: cz, mode: 'ground' };
+                            }
+                        }
+                        return {
+                            x: state.pos.x + Math.sin(state.yaw) * 22,
+                            y: 0,
+                            z: state.pos.z + Math.cos(state.yaw) * 22,
+                            mode: 'ground'
+                        };
+                    };
+
+                    const findSafeRoofSpot = () => {
+                        if (typeof window.getBuildingRoofTopY !== 'function') return null;
                         const baseAng = Math.random() * Math.PI * 2;
                         for (let sIdx = 0; sIdx < 16; sIdx++) {
                             const ang = baseAng + (sIdx / 16) * Math.PI * 2;
-                            const dist = 30 + (sIdx % 4) * 12;
+                            const dist = 28 + (sIdx % 4) * 10;
                             const cx = state.pos.x + Math.sin(ang) * dist;
                             const cz = state.pos.z + Math.cos(ang) * dist;
                             const ry = window.getBuildingRoofTopY(cx, cz, 0.35);
                             if (typeof ry === 'number' && Number.isFinite(ry) && ry >= 4.0) {
-                                watcherGroup.position.set(cx, ry, cz);
-                                watcherGroup.rotation.y = Math.atan2(state.pos.x - cx, state.pos.z - cz);
-                                watcherGroup.visible = true;
-                                watcherState.active = true;
-                                watcherState.life = 28.0;
-                                watcherState.stung = false;
-                                placed = true;
-                                break;
+                                return { x: cx, y: ry, z: cz, mode: 'roof' };
                             }
                         }
+                        return null;
+                    };
+
+                    if (nextType === 'girl') {
+                        // Never cancel Girl spawn: guaranteed sidewalk/ground fallback
+                        const spot = findSafeGroundSpot();
+                        spawnX = spot.x; spawnY = spot.y; spawnZ = spot.z; spawnMode = spot.mode;
+                    } else if (state.phase === 'flying') {
+                        const spot = findSafeRoofSpot() || findSafeGroundSpot();
+                        spawnX = spot.x; spawnY = spot.y; spawnZ = spot.z; spawnMode = spot.mode;
+                    } else {
+                        const spot = findSafeGroundSpot();
+                        spawnX = spot.x; spawnY = spot.y; spawnZ = spot.z; spawnMode = spot.mode;
                     }
-                    if (!placed) watcherState.cooldown = 4.0;
+
+                    WATCHER_ORDER.forEach((key) => {
+                        if (watcherModels[key]) watcherModels[key].visible = (key === nextType);
+                    });
+
+                    watcherGroup.position.set(spawnX, spawnY, spawnZ);
+                    watcherGroup.rotation.y = Math.atan2(state.pos.x - spawnX, state.pos.z - spawnZ);
+                    watcherGroup.visible = true;
+                    watcherState.active = true;
+                    watcherState.life = 28.0;
+                    watcherState.stung = false;
+                    try { console.log('[NPC]', { type: nextType, mode: spawnMode }); } catch (_) {}
                 }
             } else {
                 const wx = watcherGroup.position.x;
@@ -1435,8 +1552,14 @@
                 const distToSup = Math.hypot(state.pos.x - wx, state.pos.z - wz);
                 if (!watcherState.stung && distToSup <= 52) {
                     watcherState.stung = true;
-                    if (window.SfxEngine && typeof window.SfxEngine.playScarySting === 'function') {
-                        window.SfxEngine.playScarySting();
+                    if (window.SfxEngine) {
+                        if (watcherState.type === 'detective' && typeof window.SfxEngine.playScarySting === 'function') {
+                            window.SfxEngine.playScarySting();
+                        } else if (watcherState.type === 'businessman' && typeof window.SfxEngine.playBusinessmanSting === 'function') {
+                            window.SfxEngine.playBusinessmanSting();
+                        } else if (watcherState.type === 'girl' && typeof window.SfxEngine.playPleasantSting === 'function') {
+                            window.SfxEngine.playPleasantSting();
+                        }
                     }
                 }
                 watcherState.life -= dt;
@@ -1444,7 +1567,7 @@
                     watcherGroup.visible = false;
                     watcherState.active = false;
                     watcherState.stung = false;
-                    watcherState.cooldown = 25 + Math.random() * 20;
+                    watcherState.cooldown = 18 + Math.random() * 10;
                 }
             }
         }

@@ -57,6 +57,7 @@
         passByCooldown: 0,
         prevTurbo: false,
         scaryStingUntil: 0,
+        businessmanStingUntil: 0,
         pleasantStingUntil: 0
     };
 
@@ -932,6 +933,79 @@
         });
     }
 
+    function playBusinessmanSting() {
+        if (!canPlayOneShot()) return;
+        const ctx = state.ctx;
+        const now = ctx.currentTime;
+        if (now < state.businessmanStingUntil) return;
+        state.businessmanStingUntil = now + 4.4;
+        duckMusic(4.0, 0.24);
+
+        const bus = ctx.createGain();
+        bus.gain.value = 1.0;
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 1350;
+        lp.Q.value = 0.8;
+
+        const delay = ctx.createDelay(1.0);
+        delay.delayTime.value = 0.30;
+        const fb = ctx.createGain();
+        fb.gain.value = 0.24;
+
+        bus.connect(lp);
+        lp.connect(state.master);
+        lp.connect(delay);
+        delay.connect(fb);
+        fb.connect(delay);
+        delay.connect(state.master);
+
+        // Cool noir/agent muted bass walk: A2 -> G2 -> F2 -> E2
+        const bassWalk = [
+            { f: 110.00, t: 0.00 },
+            { f: 98.00, t: 0.85 },
+            { f: 87.31, t: 1.70 },
+            { f: 82.41, t: 2.55 }
+        ];
+        bassWalk.forEach((n) => {
+            const t0 = now + n.t;
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(n.f, t0);
+            g.gain.setValueAtTime(0.0001, t0);
+            g.gain.linearRampToValueAtTime(0.075, t0 + 0.03);
+            g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.78);
+            osc.connect(g);
+            g.connect(bus);
+            osc.start(t0);
+            osc.stop(t0 + 0.82);
+        });
+
+        // Sleek minor-9th electric piano / synth chords with gentle echo
+        const chords = [
+            { notes: [220.00, 261.63, 329.63, 493.88], t: 0.15 },
+            { notes: [196.00, 246.94, 293.66, 440.00], t: 1.85 }
+        ];
+        chords.forEach((ch) => {
+            ch.notes.forEach((freq, idx) => {
+                const t0 = now + ch.t + idx * 0.04;
+                const osc = ctx.createOscillator();
+                const g = ctx.createGain();
+                osc.type = idx === 0 ? 'sine' : 'triangle';
+                osc.frequency.setValueAtTime(freq, t0);
+                g.gain.setValueAtTime(0.0001, t0);
+                g.gain.linearRampToValueAtTime(0.028, t0 + 0.03);
+                g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.85);
+                osc.connect(g);
+                g.connect(bus);
+                osc.start(t0);
+                osc.stop(t0 + 1.92);
+            });
+        });
+    }
+
     function playPleasantSting() {
         if (!canPlayOneShot()) return;
         const ctx = state.ctx;
@@ -1237,6 +1311,7 @@
         playSupermanTurbo,
         playDustOff,
         playScarySting,
+        playBusinessmanSting,
         playPleasantSting,
         playBikeBell,
         updateTrain,
