@@ -675,6 +675,7 @@ def filter_local_signs():
             separators=(",", ":"),
         )
     print(f"hamburg_signs.json güncellendi: {total_in_box} aktif StVO tabelası (gereksizler elendi).")
+    return matched_features
 
 
 def filter_local_lights(lat=CENTER_LAT, lon=CENTER_LON, radius_km=RADIUS_KM):
@@ -811,6 +812,9 @@ print(f"OSM filtreleniyor: ({CENTER_LAT:.5f}, {CENTER_LON:.5f}) r={RADIUS_KM} km
 handler = HamburgFilter()
 handler.apply_file(pbf_file, locations=True)
 
+# 1) Trafik levhalarını lokal zip arşivinden filtrele
+signs_features = filter_local_signs() or []
+
 out_path = args.out or "hamburg_osm.json"
 out_dir = os.path.dirname(out_path)
 if out_dir:
@@ -820,13 +824,14 @@ with open(out_path, "w", encoding="utf-8") as f:
         {
             "center": {"lat": CENTER_LAT, "lon": CENTER_LON, "radiusKm": RADIUS_KM},
             "elements": handler.elements,
+            "signs": signs_features,
         },
         f,
         ensure_ascii=False,
         separators=(",", ":"),
     )
 
-print(f"{out_path} yazıldı: {len(handler.elements)} öğe.")
+print(f"{out_path} yazıldı: {len(handler.elements)} öğe, {len(signs_features)} tabela.")
 
 pois_dedup = deduplicate_pois(handler.pois, center_lat=CENTER_LAT, min_dist_m=35.0)
 with open("hamburg_pois.json", "w", encoding="utf-8") as pf:
@@ -841,7 +846,6 @@ with open("hamburg_pois.json", "w", encoding="utf-8") as pf:
     )
 print(f"hamburg_pois.json güncellendi: {len(pois_dedup)} POI.")
 
-# 2) Trafik levhalarını lokal zip arşivinden filtrele
-filter_local_signs()
+# 2) Trafik ışıkları ve ağaçları lokal zip arşivinden filtrele
 filter_local_lights(CENTER_LAT, CENTER_LON, RADIUS_KM)
 filter_local_trees(CENTER_LAT, CENTER_LON, RADIUS_KM)

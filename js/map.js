@@ -2350,7 +2350,9 @@ function clearMapSceneGroup() {
         mapSceneGroup.remove(ch);
         if (ch && typeof ch.traverse === 'function') {
             ch.traverse(obj => {
-                if (obj.geometry && typeof obj.geometry.dispose === 'function') obj.geometry.dispose();
+                if (obj.geometry && !(obj.geometry.userData && obj.geometry.userData.sharedResource) && typeof obj.geometry.dispose === 'function') {
+                    obj.geometry.dispose();
+                }
                 if (obj.material) {
                     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
                     mats.forEach(m => {
@@ -6164,6 +6166,7 @@ async function fetchOSMData() {
 }
 
 async function fetchHamburgSigns() {
+    const loadGen = window.__activeMapLoadGen;
     const regionId = (typeof getActiveRegionId === 'function') ? getActiveRegionId() : null;
     const official350Coords = [];
     const official215Coords = [];
@@ -6174,8 +6177,10 @@ async function fetchHamburgSigns() {
         } else {
             let res = regionId ? await fetch(`./regions/${regionId}_signs.json`, { cache: 'no-store' }) : null;
             if (!res || !res.ok) res = await fetch('./hamburg_signs.json', { cache: 'no-store' });
+            if (loadGen !== window.__activeMapLoadGen) return;
             data = await safeParseJsonResponse(res);
         }
+        if (loadGen !== window.__activeMapLoadGen) return;
         if (data) {
             let count = 0;
             const poleUsedCount = new Map(), seenSignOnPole = new Set(), poleMatrices = [];
@@ -6385,6 +6390,7 @@ async function fetchHamburgSigns() {
                 getMapSceneGroup().add(poleInst);
             }
             if (count > 0) showWarning(`✅ ${count} resmi Hamburg tabelası yüklendi`);
+            console.log('[SIGNS]', { count, attachedToScene: !!(getMapSceneGroup() && getMapSceneGroup().parent === scene) });
         }
     } catch (err) { console.error(err); }
 

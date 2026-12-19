@@ -6,14 +6,19 @@ const onewayArrowMat = (() => {
     ctx.fillStyle = 'rgba(255,255,255,0.88)';
     ctx.fillRect(50, 20, 28, 130);
     ctx.beginPath(); ctx.moveTo(20, 145); ctx.lineTo(108, 145); ctx.lineTo(64, 235); ctx.closePath(); ctx.fill();
-    return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false });
+    const mat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false });
+    mat.userData = { sharedResource: true };
+    if (mat.map) mat.map.userData = { sharedResource: true };
+    return mat;
 })();
 const onewayArrowGeo = new THREE.PlaneGeometry(2.2, 4.4);
 onewayArrowGeo.rotateX(-Math.PI / 2);
+onewayArrowGeo.userData = { sharedResource: true };
 
 const laneArrowMatCache = new Map();
 const laneArrowGeo = new THREE.PlaneGeometry(1.35, 3.4);
 laneArrowGeo.rotateX(-Math.PI / 2);
+laneArrowGeo.userData = { sharedResource: true };
 const laneLineMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
@@ -23,6 +28,7 @@ const laneLineMat = new THREE.MeshBasicMaterial({
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1
 });
+laneLineMat.userData = { sharedResource: true };
 const zebraStripeMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
@@ -32,6 +38,7 @@ const zebraStripeMat = new THREE.MeshBasicMaterial({
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1
 });
+zebraStripeMat.userData = { sharedResource: true };
 
 function normalizeMovementToken(m) {
     const s = String(m || '').trim().toLowerCase();
@@ -100,10 +107,15 @@ const signTextureCache = new Map();
 const signBackCache = new Map();
 const signMatCache = new Map();
 const signPoleGeo = new THREE.CylinderGeometry(0.055, 0.055, 2.45, 5);
+signPoleGeo.userData = { sharedResource: true };
 const signPoleMat = new THREE.MeshLambertMaterial({ color: 0x666666 });
+signPoleMat.userData = { sharedResource: true };
 const signPlateGeo = new THREE.PlaneGeometry(1.55, 1.55);
+signPlateGeo.userData = { sharedResource: true };
 const roundPlateGeo = new THREE.CircleGeometry(0.775, 24);
+roundPlateGeo.userData = { sharedResource: true };
 const einbahnPlateGeo = new THREE.PlaneGeometry(2.05, 1.05);
+einbahnPlateGeo.userData = { sharedResource: true };
 const isWideSignType = t => t === 'einbahn' || t === 'einbahn_left' || t === 'einbahn_right' || t === 'ausfahrt';
 const isRoundSignType = t => String(t || '').startsWith('mandatory_') || t === 'roundabout';
 const isEinbahnType = t => t === 'einbahn' || t === 'einbahn_left' || t === 'einbahn_right';
@@ -553,10 +565,16 @@ function getSignBackTexture(type) {
 function getSignMaterials(type, value) {
     const key = `${type}_${value}`;
     if (signMatCache.has(key)) return signMatCache.get(key);
+    const frontTex = getSignTexture(type, value);
+    if (frontTex) frontTex.userData = { sharedResource: true };
+    const backTex = getSignBackTexture(type);
+    if (backTex) backTex.userData = { sharedResource: true };
     const pair = {
-        front: new THREE.MeshBasicMaterial({ map: getSignTexture(type, value), transparent: true, alphaTest: 0.2, side: THREE.FrontSide }),
-        back: new THREE.MeshBasicMaterial({ map: getSignBackTexture(type), transparent: true, alphaTest: 0.2, side: THREE.FrontSide })
+        front: new THREE.MeshBasicMaterial({ map: frontTex, transparent: true, alphaTest: 0.2, side: THREE.FrontSide }),
+        back: new THREE.MeshBasicMaterial({ map: backTex, transparent: true, alphaTest: 0.2, side: THREE.FrontSide })
     };
+    pair.front.userData = { sharedResource: true };
+    pair.back.userData = { sharedResource: true };
     signMatCache.set(key, pair);
     return pair;
 }
@@ -772,12 +790,19 @@ window.updateStreetLabels = function updateStreetLabels(cam) {
 
 const trafficLights = [];
 const tlPoleGeo = new THREE.CylinderGeometry(0.12, 0.14, 4.2, 6);
+tlPoleGeo.userData = { sharedResource: true };
 const tlPoleMat = new THREE.MeshLambertMaterial({ color: 0x444444 });
+tlPoleMat.userData = { sharedResource: true };
 const tlBoxGeo = new THREE.BoxGeometry(0.45, 1.3, 0.45);
+tlBoxGeo.userData = { sharedResource: true };
 const tlBoxMat = new THREE.MeshLambertMaterial({ color: 0x1a1a1a });
+tlBoxMat.userData = { sharedResource: true };
 const tlBulbGeo = new THREE.SphereGeometry(0.18, 6, 6);
+tlBulbGeo.userData = { sharedResource: true };
 const tlSmallBoxGeo = new THREE.BoxGeometry(0.32, 0.72, 0.32);
+tlSmallBoxGeo.userData = { sharedResource: true };
 const tlSmallBulbGeo = new THREE.SphereGeometry(0.11, 6, 6);
+tlSmallBulbGeo.userData = { sharedResource: true };
 let _grunpfeilMat = null;
 
 function getGrunpfeilMat() {
@@ -790,6 +815,8 @@ function getGrunpfeilMat() {
     ctx.fillRect(20, 50, 56, 28);
     ctx.beginPath(); ctx.moveTo(72, 26); ctx.lineTo(114, 64); ctx.lineTo(72, 102); ctx.closePath(); ctx.fill();
     _grunpfeilMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), side: THREE.DoubleSide });
+    _grunpfeilMat.userData = { sharedResource: true };
+    if (_grunpfeilMat.map) _grunpfeilMat.map.userData = { sharedResource: true };
     return _grunpfeilMat;
 }
 

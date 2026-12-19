@@ -2293,6 +2293,7 @@ async function loadRegionFromServer(opts = {}) {
             } else {
                 window.preferredSpawnCoords = null;
             }
+            window.__activeRegionPayload = (mapData && !Array.isArray(mapData)) ? mapData : null;
             renderMap(mapData);
             if (myGen !== activeMapLoadGen) return false;
             if (customAddressLabel || !initialSpawn || !initialSpawn.edge) {
