@@ -12,7 +12,14 @@ parser.add_argument("--lon", type=float, default=10.06056)
 parser.add_argument("--radius", type=float, default=1.0, help="Yarıçap (km)")
 parser.add_argument("--pbf", type=str, default="hamburg-latest.osm.pbf")
 parser.add_argument("--out", type=str, default="hamburg_osm.json")
+parser.add_argument("--skip-root-aux", action="store_true", help="Kök hamburg_pois/lights/trees dosyalarını ezmeden yalnızca --out dosyasını yaz")
 args = parser.parse_args()
+
+PRESET_REGIONS = {
+    "hafencity": {"lat": 53.5413, "lon": 9.9921, "radius": 2.0, "label": "HafenCity & Speicherstadt"},
+    "eppendorf": {"lat": 53.5915, "lon": 9.9885, "radius": 2.0, "label": "Eppendorf & Winterhude"},
+    "st_pauli": {"lat": 53.5535, "lon": 9.9635, "radius": 2.0, "label": "St. Pauli & Sternschanze"},
+}
 
 CENTER_LAT = args.lat
 CENTER_LON = args.lon
@@ -833,19 +840,20 @@ with open(out_path, "w", encoding="utf-8") as f:
 
 print(f"{out_path} yazıldı: {len(handler.elements)} öğe, {len(signs_features)} tabela.")
 
-pois_dedup = deduplicate_pois(handler.pois, center_lat=CENTER_LAT, min_dist_m=35.0)
-with open("hamburg_pois.json", "w", encoding="utf-8") as pf:
-    json.dump(
-        {
-            "center": {"lat": CENTER_LAT, "lon": CENTER_LON, "radiusKm": RADIUS_KM},
-            "pois": pois_dedup,
-        },
-        pf,
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
-print(f"hamburg_pois.json güncellendi: {len(pois_dedup)} POI.")
+if not args.skip_root_aux:
+    pois_dedup = deduplicate_pois(handler.pois, center_lat=CENTER_LAT, min_dist_m=35.0)
+    with open("hamburg_pois.json", "w", encoding="utf-8") as pf:
+        json.dump(
+            {
+                "center": {"lat": CENTER_LAT, "lon": CENTER_LON, "radiusKm": RADIUS_KM},
+                "pois": pois_dedup,
+            },
+            pf,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+    print(f"hamburg_pois.json güncellendi: {len(pois_dedup)} POI.")
 
-# 2) Trafik ışıkları ve ağaçları lokal zip arşivinden filtrele
-filter_local_lights(CENTER_LAT, CENTER_LON, RADIUS_KM)
-filter_local_trees(CENTER_LAT, CENTER_LON, RADIUS_KM)
+    # 2) Trafik ışıkları ve ağaçları lokal zip arşivinden filtrele
+    filter_local_lights(CENTER_LAT, CENTER_LON, RADIUS_KM)
+    filter_local_trees(CENTER_LAT, CENTER_LON, RADIUS_KM)

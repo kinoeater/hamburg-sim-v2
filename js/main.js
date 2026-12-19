@@ -1914,7 +1914,10 @@ const PRESET_REGION_FILES = {
     '53.573205,9.938789': 'altona',
     '53.489086,10.202316': 'bergedorf_tuv',
     '53.53964711896709,10.103325819438158': 'billstedt',
-    '53.545507,10.038933': 'hamburg_mitte'
+    '53.545507,10.038933': 'hamburg_mitte',
+    '53.5413,9.9921': 'hafencity',
+    '53.5915,9.9885': 'eppendorf',
+    '53.5535,9.9635': 'st_pauli'
 };
 
 function findNearestPresetRegion(lat, lon, maxDistKm = 1.4) {
