@@ -609,9 +609,9 @@ textarea {
     position: fixed;
     left: 50%;
     top: auto;
-    bottom: max(18px, env(safe-area-inset-bottom));
+    bottom: calc(66px + env(safe-area-inset-bottom, 0px));
     transform: translateX(-50%);
-    z-index: 45;
+    z-index: 48;
     pointer-events: none;
     opacity: 0;
     transition: opacity 0.5s ease;
