@@ -40,7 +40,8 @@
         stepTimer: 0,
         birdTimer: 3.5,
         passByCooldown: 0,
-        prevTurbo: false
+        prevTurbo: false,
+        scaryStingUntil: 0
     };
 
     function createNoiseBuffer(ctx) {
@@ -427,6 +428,82 @@
         });
     }
 
+    function playScarySting() {
+        if (!canPlayOneShot()) return;
+        const ctx = state.ctx;
+        const now = ctx.currentTime;
+        if (now < state.scaryStingUntil) return;
+        state.scaryStingUntil = now + 5.6;
+
+        // 1. Deep Dark Bass Drone (~58.27 Hz)
+        const droneOsc = ctx.createOscillator();
+        const droneFilter = ctx.createBiquadFilter();
+        const droneGain = ctx.createGain();
+        droneOsc.type = 'sine';
+        droneOsc.frequency.setValueAtTime(58.27, now);
+        droneFilter.type = 'lowpass';
+        droneFilter.frequency.setValueAtTime(135, now);
+
+        droneGain.gain.setValueAtTime(0.0001, now);
+        droneGain.gain.linearRampToValueAtTime(0.085, now + 1.35);
+        droneGain.gain.exponentialRampToValueAtTime(0.0001, now + 5.2);
+
+        droneOsc.connect(droneFilter);
+        droneFilter.connect(droneGain);
+        droneGain.connect(state.master);
+        droneOsc.start(now);
+        droneOsc.stop(now + 5.3);
+
+        // 2. Echo Delay Chain for Minor Music-Box / Detuned Piano Notes
+        const delay = ctx.createDelay(1.0);
+        delay.delayTime.value = 0.36;
+        const feedback = ctx.createGain();
+        feedback.gain.value = 0.34;
+        const echoFilter = ctx.createBiquadFilter();
+        echoFilter.type = 'lowpass';
+        echoFilter.frequency.value = 1750;
+        const melodyBus = ctx.createGain();
+        melodyBus.gain.value = 1.0;
+
+        melodyBus.connect(state.master);
+        melodyBus.connect(delay);
+        delay.connect(echoFilter);
+        echoFilter.connect(feedback);
+        feedback.connect(delay);
+        echoFilter.connect(state.master);
+
+        // Eerie minor/half-step sequence: C#5 -> D5 -> A4 -> G#4 -> F4
+        const notes = [
+            { f: 554.37, t: 0.25 },
+            { f: 587.33, t: 1.05 },
+            { f: 440.00, t: 1.85 },
+            { f: 415.30, t: 2.65 },
+            { f: 349.23, t: 3.50 }
+        ];
+        notes.forEach((n) => {
+            const t0 = now + n.t;
+            [
+                { type: 'sine', detune: -7, vol: 0.042 },
+                { type: 'triangle', detune: 8, vol: 0.022 }
+            ].forEach((voice) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = voice.type;
+                osc.frequency.setValueAtTime(n.f, t0);
+                osc.detune.setValueAtTime(voice.detune, t0);
+
+                gain.gain.setValueAtTime(0.0001, t0);
+                gain.gain.linearRampToValueAtTime(voice.vol, t0 + 0.008);
+                gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.55);
+
+                osc.connect(gain);
+                gain.connect(melodyBus);
+                osc.start(t0);
+                osc.stop(t0 + 1.65);
+            });
+        });
+    }
+
     function playBirdChirp() {
         if (!canPlayOneShot()) return;
         const ctx = state.ctx;
@@ -658,6 +735,7 @@
         playSupermanLand,
         playSupermanTurbo,
         playDustOff,
+        playScarySting,
         playBikeBell,
         updateTrain
     };
