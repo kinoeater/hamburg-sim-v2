@@ -1626,6 +1626,43 @@ body.superman-active.superman-flying .superman-act-down,
     background: rgba(22, 163, 74, 0.72);
     border-color: rgba(74, 222, 128, 0.75);
 }
+.superman-act-land .sup-ico-fly {
+    display: none;
+}
+.superman-act-land.is-grounded .sup-ico-fly {
+    display: block;
+}
+.superman-act-land.is-grounded .sup-ico-land {
+    display: none;
+}
+.lang-switcher {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.75);
+    border: 1px solid rgba(148, 163, 184, 0.32);
+}
+.lang-btn {
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+.lang-btn:hover {
+    color: #f8fafc;
+}
+.lang-btn.is-active {
+    background: rgba(56, 189, 248, 0.28);
+    color: #e0f2fe;
+}
 @media (max-height: 500px) {
     body.superman-active #sim-joystick-wrap {
         left: calc(14px + env(safe-area-inset-left, 0px));

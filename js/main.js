@@ -660,13 +660,15 @@ function shortestAngleDiff(fromAngle, toAngle) {
     return diff;
 }
 
+const _t = (key, vars) => (window.I18N && typeof window.I18N.t === 'function') ? window.I18N.t(key, vars) : key;
+
 function updateRoadHUD(edge) {
     const prevHighway = currentEdge ? currentEdge.highway : null;
     currentEdge = edge;
     if (edge.name) streetHudEl.innerText = edge.name;
     else if (edge.highway === 'motorway') streetHudEl.innerText = 'Autobahn';
     else if (edge.highway === 'motorway_link') streetHudEl.innerText = 'Autobahn Bağlantı (Auffahrt / Ausfahrt)';
-    else streetHudEl.innerText = edge.highway === 'service' ? 'Otopark / Servis Yolu' : 'Yan Yol';
+    else streetHudEl.innerText = edge.highway === 'service' ? _t('hud.serviceRoad') : _t('hud.sideRoad');
 
     currentLimitKmh = getActiveSpeedLimitKmh(edge);
     applySpeedSignHUD(currentLimitKmh, edge.highway === 'motorway' && currentLimitKmh >= 130);
@@ -690,9 +692,9 @@ function setTurnIntent(intent, reason = 'manual') {
         console.warn(`[INTENT_CANCEL] previous=${previousIntent} reason=${reason} street=${currentEdge?.name ?? ''} highway=${currentEdge?.highway ?? ''} node=${currentToId} distance=${edgeLength - edgeDist}`);
     }
     turnIntent = intent;
-    if (intent === 'left') { turnHudEl.innerText = "⬅️ İlk Soldan Dönülecek (İptal: A / ←)"; turnHudEl.style.color = "#00ff88"; }
-    else if (intent === 'right') { turnHudEl.innerText = "➡️ İlk Sağdan Dönülecek (İptal: D / →)"; turnHudEl.style.color = "#00ff88"; }
-    else { turnHudEl.innerText = "⬆️ Düz Devam"; turnHudEl.style.color = "#ffcc00"; }
+    if (intent === 'left') { turnHudEl.innerText = _t('hud.turnLeft'); turnHudEl.style.color = "#00ff88"; }
+    else if (intent === 'right') { turnHudEl.innerText = _t('hud.turnRight'); turnHudEl.style.color = "#00ff88"; }
+    else { turnHudEl.innerText = _t('hud.turnStraight'); turnHudEl.style.color = "#ffcc00"; }
 }
 
 function syncSignalButtonsUI() {
@@ -1005,7 +1007,7 @@ window.showStartLocationToast = function showStartLocationToast(explicitLabel) {
     if (!label) return;
 
     if (window._startLocationToastTimer) clearTimeout(window._startLocationToastTimer);
-    toast.textContent = `📍 Başlangıç: ${label}`;
+    toast.textContent = _t('hud.startToast', { label });
     toast.classList.add('is-visible');
     window._startLocationToastTimer = setTimeout(() => {
         toast.classList.remove('is-visible');
@@ -1708,7 +1710,7 @@ function renderAddressSuggestions(results, queryText) {
             loadBtn.disabled = false;
             loadBtn.textContent = '📍 Yükle';
         }
-        setModalStatus('ready', `✅ Adres onaylandı: ${applied.label} — Yüklemek için "Yükle" butonuna basın.`);
+        setModalStatus('ready', _t('custom.confirmed', { label: applied.label }));
     }
 
     async function loadConfirmedAddress() {
@@ -1758,11 +1760,11 @@ function renderAddressSuggestions(results, queryText) {
         if (modalSupStartBtn) modalSupStartBtn.style.display = 'none';
         if (loadBtn) {
             loadBtn.disabled = true;
-            loadBtn.textContent = '⏳ Yükleniyor...';
+            loadBtn.textContent = _t('custom.loading');
         }
-        setModalStatus('', `⏳ Yükleniyor: ${displayLabel} (${radVal} km)...`);
+        setModalStatus('', _t('custom.loadingRegion', { label: displayLabel, rad: radVal }));
         if (supMode && typeof window.setSupermanPrepState === 'function') {
-            window.setSupermanPrepState('loading', `⏳ Yükleniyor: ${displayLabel} (${radVal} km)...`);
+            window.setSupermanPrepState('loading', '', 'menu.supStatusLoadingAddr', { label: displayLabel, rad: radVal });
         }
 
         const ok = await loadRegionFromServer({
@@ -1772,12 +1774,12 @@ function renderAddressSuggestions(results, queryText) {
         });
 
         if (loadBtn) {
-            loadBtn.textContent = '📍 Yükle';
+            loadBtn.textContent = _t('custom.load');
             loadBtn.disabled = false;
         }
         if (ok) {
             window._loadedCustomLabel = displayLabel;
-            setModalStatus('ready', `✅ Yüklendi: ${displayLabel} (${radVal} km)`);
+            setModalStatus('ready', _t('custom.loaded', { label: displayLabel, rad: radVal }));
             if (supMode) {
                 if (modalSupStartBtn) {
                     modalSupStartBtn.style.display = 'block';
@@ -1795,7 +1797,7 @@ function renderAddressSuggestions(results, queryText) {
             }
         } else {
             if (modalSupStartBtn) modalSupStartBtn.style.display = 'none';
-            setModalStatus('error', `⚠️ Harita yüklenemedi: ${displayLabel}. Tekrar deneyin.`);
+            setModalStatus('error', _t('custom.loadFailed', { label: displayLabel }));
         }
     }
 
@@ -2186,8 +2188,8 @@ async function loadRegionFromServer(opts = {}) {
             return;
         }
         const statusText = customAddressLabel
-            ? `Yükleniyor: ${customAddressLabel} (${radiusKm} km)...`
-            : `⏳ Bölge hazırlanıyor (${lat}, ${lon} — ${radiusKm} km)...`;
+            ? _t('custom.loadingRegion', { label: customAddressLabel, rad: radiusKm })
+            : _t('hud.preparingRegion', { lat, lon, r: radiusKm });
         if (infoEl) infoEl.innerText = statusText;
         if (!keepMenuOpen) {
             showLoading(statusText);
@@ -2249,7 +2251,7 @@ async function loadRegionFromServer(opts = {}) {
             if (!mapData) {
                 const overRadius = Math.min(2.0, Math.max(0.25, Number(radiusKm) || 1.0));
                 radiusKm = String(overRadius);
-                const overpassMsg = `🌐 Canlı Overpass'tan indiriliyor (${overRadius} km)...`;
+                const overpassMsg = _t('hud.downloadingOverpass', { r: overRadius });
                 if (infoEl) infoEl.innerText = overpassMsg;
                 if (!keepMenuOpen) showLoading(overpassMsg);
                 if (keepMenuOpen) {
@@ -2319,7 +2321,10 @@ async function loadRegionFromServer(opts = {}) {
         window._loadedCustomLabel = customAddressLabel || '';
         if (typeof window.updateLobbyFlowUI === 'function') window.updateLobbyFlowUI();
         if (keepMenuOpen && typeof window.setSupermanPrepState === 'function') {
-            window.setSupermanPrepState('ready', `✅ Bölge hazır: ${customAddressLabel || 'Seçili bölge'} (${radiusKm} km)`);
+            window.setSupermanPrepState('ready', '', 'menu.supStatusReady', {
+                label: customAddressLabel || _t('menu.selectedRegion'),
+                rad: radiusKm
+            });
         }
         if (window._autoEnterSupermanAfterLoad) {
             window._autoEnterSupermanAfterLoad = false;
@@ -2329,8 +2334,8 @@ async function loadRegionFromServer(opts = {}) {
         }
         const srcTag = dataSourceLabel ? ` [${dataSourceLabel}]` : '';
         const doneMsg = customAddressLabel
-            ? `✅ Harita yüklendi: ${customAddressLabel}${srcTag}`
-            : `✅ Hamburg haritası yüklendi!${srcTag}`;
+            ? `${_t('hud.mapLoaded', { label: customAddressLabel })}${srcTag}`
+            : `${_t('hud.mapLoadedDefault')}${srcTag}`;
         if (infoEl) infoEl.innerText = doneMsg;
         showWarning(doneMsg);
         if (typeof window.showStartLocationToast === 'function') {
@@ -2341,7 +2346,7 @@ async function loadRegionFromServer(opts = {}) {
         if (myGen !== activeMapLoadGen) return false;
         hideLoading();
         if (err?.name === 'AbortError' && mySignal && mySignal.aborted) return false;
-        const fallbackMsg = '⚠️ Harita yüklenemedi. Tekrar deneyin.';
+        const fallbackMsg = _t('hud.mapLoadError');
         const errBanner = document.getElementById('region-error-msg');
         if (errBanner) { errBanner.style.display = 'block'; errBanner.innerText = fallbackMsg; }
         if (keepMenuOpen && typeof window.setSupermanPrepState === 'function') {
@@ -3082,39 +3087,41 @@ window.addEventListener('blur', () => {
 })();
 
 // 5. Öncelik, Çarpışma ve Dönüş Mantığı
+let _lastPriorityBanner = { type: null, detail: '' };
 function showPriorityBanner(type, detail = '') {
+    _lastPriorityBanner = { type, detail };
     const styles = {
-        priority: ["🔶 Vorfahrtstraße (Z. 306) — Ana Yol Önceliği", "#ffd700", "#111"],
-        priority_once: ["⚠️ Vorfahrt (Z. 301) — Sadece Bu Kavşakta Öncelik", "#fef08a", "#111"],
-        stop: ["🛑 STOP — Tam dur! 3 sn bekle, yol boşsa geç", "#d91e18", "#fff"],
-        give_way: ["🔻 Vorfahrt gewähren — Gelen varsa bekle", "#ff5555", "#fff"],
-        no_entry: [`⛔ Verbot der Einfahrt — ${detail || 'Einbahnstraße'} (Ters giriş yasak!)`, "#d91e18", "#fff"],
-        baustelle: ["🚧 Baustelle — 30 km/h ile yavaşla", "#fb923c", "#111"],
-        autobahn: ["🛣️ Autobahn (Zeichen 330.1) — Katılımda hızlan ve ayna/omuz kontrolü yap!", "#0055aa", "#fff"],
-        autobahn_end: ["🛣️ Ende der Autobahn (Zeichen 330.2) — Şehir içi hıza in!", "#0055aa", "#fff"],
-        kraftfahrstrasse: ["🚗 Kraftfahrstraße (Zeichen 331.1) — Min. 60 km/h", "#0055aa", "#fff"],
-        kraftfahrstrasse_end: ["🚗 Ende der Kraftfahrstraße (Zeichen 331.2)", "#0055aa", "#fff"],
-        ausfahrt: ["↗️ Ausfahrt (Zeichen 333) — Otoban Çıkışı (Çıkış şeridinde yavaşla)", "#0055aa", "#fff"],
-        ausfahrt_300: ["📏 Ausfahrt 300 m (Zeichen 450) — Sağ şeride geç, çıkışa hazırlan!", "#0055aa", "#fff"],
-        ausfahrt_200: ["📏 Ausfahrt 200 m (Zeichen 450) — Sağ şeritte kal, çıkış yaklaşıyor!", "#0055aa", "#fff"],
-        ausfahrt_100: ["📏 Ausfahrt 100 m (Zeichen 450) — Şimdi sağ sinyali yak (D / →), 100 m sonra çıkış şeridi!", "#0055aa", "#fff"],
-        accel_lane: ["🛣️ Einfädelungsstreifen (Hızlanma Şeridi) — Hızlan, ayna/omuz kontrolü yap ve katıl!", "#0055aa", "#fff"],
-        decel_lane: ["↗️ Ausfädelungsstreifen (Yavaşlama Şeridi) — Ana yoldan ayrıldın, şimdi yavaşla!", "#0055aa", "#fff"],
-        richt_130: ["🟦 Richtgeschwindigkeit 130 km/h — Tavsiye edilen otoban hızı", "#0055aa", "#fff"],
-        speed_end: ["⚪ Hız Sınırı Sonu (Zeichen 282) — Richtgeschwindigkeit 130 km/h", "#e5e7eb", "#111"],
-        rvl: ["⚠️ Rechts vor Links — Sağdakine Yol Ver", "#ffcc00", "#111"],
-        gelbblinker: ["⚠️ Gelbblinker — Rechts vor Links", "#ffcc00", "#111"],
-        signal: ["🚦 Trafik Işığı (Ampel) — Işığa Göre Hareket Et", "#222", "#fff"],
-        speed30_kita: ["🧸 30 + Kindergarten (6-22h) — Çocuklara dikkat!", "#ffe066", "#111"],
-        speed30_schule: ["🏫 30 + Schule — Okul bölgesi (30 km/h)", "#ffe066", "#111"],
-        speed30_krankenhaus: ["🏥 30 + Krankenhaus — Hastane bölgesi", "#e3f2fd", "#111"],
-        speed30_laerm: ["🌙 30 + Lärmschutz (22-6h)", "#e0e7ff", "#111"],
-        oncoming_left: ["⚠️ Gegenverkehr — Sola dönüşte karşıdan gelene yol ver!", "#dc2626", "#fff"],
-        sperrflaeche_wait: ["⏸️ Sperrfläche — Taralı alanın gerisinde bekle!", "#f59e0b", "#111"],
-        left_turn_yield: ["⬅️ Karşıdan gelene yol ver!", "#dc2626", "#fff"],
-        zebra_yield: ["🚶 Zebrastreifen (StVO § 26) — Yayaya yol ver!", "#dc2626", "#fff"],
-        cyclist_right: ["🚲 Bisikletli geliyor! Sağa dönüşte yol ver!", "#dc2626", "#fff"],
-        roundabout: ["🔄 Kreisverkehr — İçerideki araca yol ver! (Girerken sinyal verme)", "#00549f", "#fff"]
+        priority: [_t('prio.priority'), "#ffd700", "#111"],
+        priority_once: [_t('prio.priority_once'), "#fef08a", "#111"],
+        stop: [_t('prio.stop'), "#d91e18", "#fff"],
+        give_way: [_t('prio.give_way'), "#ff5555", "#fff"],
+        no_entry: [_t('prio.no_entry', { detail: detail || 'Einbahnstraße' }), "#d91e18", "#fff"],
+        baustelle: [_t('prio.baustelle'), "#fb923c", "#111"],
+        autobahn: [_t('prio.autobahn'), "#0055aa", "#fff"],
+        autobahn_end: [_t('prio.autobahn_end'), "#0055aa", "#fff"],
+        kraftfahrstrasse: [_t('prio.kraftfahrstrasse'), "#0055aa", "#fff"],
+        kraftfahrstrasse_end: [_t('prio.kraftfahrstrasse_end'), "#0055aa", "#fff"],
+        ausfahrt: [_t('prio.ausfahrt'), "#0055aa", "#fff"],
+        ausfahrt_300: [_t('prio.ausfahrt_300'), "#0055aa", "#fff"],
+        ausfahrt_200: [_t('prio.ausfahrt_200'), "#0055aa", "#fff"],
+        ausfahrt_100: [_t('prio.ausfahrt_100'), "#0055aa", "#fff"],
+        accel_lane: [_t('prio.accel_lane'), "#0055aa", "#fff"],
+        decel_lane: [_t('prio.decel_lane'), "#0055aa", "#fff"],
+        richt_130: [_t('prio.richt_130'), "#0055aa", "#fff"],
+        speed_end: [_t('prio.speed_end'), "#e5e7eb", "#111"],
+        rvl: [_t('prio.rvl'), "#ffcc00", "#111"],
+        gelbblinker: [_t('prio.gelbblinker'), "#ffcc00", "#111"],
+        signal: [_t('prio.signal'), "#222", "#fff"],
+        speed30_kita: [_t('prio.speed30_kita'), "#ffe066", "#111"],
+        speed30_schule: [_t('prio.speed30_schule'), "#ffe066", "#111"],
+        speed30_krankenhaus: [_t('prio.speed30_krankenhaus'), "#e3f2fd", "#111"],
+        speed30_laerm: [_t('prio.speed30_laerm'), "#e0e7ff", "#111"],
+        oncoming_left: [_t('prio.oncoming_left'), "#dc2626", "#fff"],
+        sperrflaeche_wait: [_t('prio.sperrflaeche_wait'), "#f59e0b", "#111"],
+        left_turn_yield: [_t('prio.left_turn_yield'), "#dc2626", "#fff"],
+        zebra_yield: [_t('prio.zebra_yield'), "#dc2626", "#fff"],
+        cyclist_right: [_t('prio.cyclist_right'), "#dc2626", "#fff"],
+        roundabout: [_t('prio.roundabout'), "#00549f", "#fff"]
     };
     const st = styles[type];
     if (!st) return;
@@ -3135,10 +3142,10 @@ function checkCrossingCats() {
     }
     if (stop) {
         if (speed > 0.6) {
-            catHudEl.innerText = "🚨 GEFAHRENBREMSUNG! (Acil Durum Freni) — Yola Kedi Çıktı! Frene sonuna kadar bas!";
+            catHudEl.innerText = _t('hud.catWarnStop');
             catHudEl.style.background = "#dc2626";
         } else {
-            catHudEl.innerText = "✅ GEFAHRENBREMSUNG Tamamlandı! (Acil Durum Freni) — Kedi geçene kadar bekle";
+            catHudEl.innerText = _t('hud.catWarnDone');
             catHudEl.style.background = "#15803d";
         }
         catHudEl.style.display = 'block';
@@ -6181,13 +6188,13 @@ function animate() {
             sigHud.style.alignItems = 'center';
             sigHud.style.gap = '6px';
             sigHud.style.opacity = '1';
-            sigHud.innerHTML = '<svg class="hud-ico signal-arrow" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg><span>SOL SİNYAL ✕</span>';
+            sigHud.innerHTML = `<svg class="hud-ico signal-arrow" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg><span>${_t('hud.signalLeft')}</span>`;
         } else if (turnSignal === 'right') {
             sigHud.style.display = 'inline-flex';
             sigHud.style.alignItems = 'center';
             sigHud.style.gap = '6px';
             sigHud.style.opacity = '1';
-            sigHud.innerHTML = '<span>SAĞ SİNYAL</span><svg class="hud-ico signal-arrow" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg><span>✕</span>';
+            sigHud.innerHTML = `<span>${_t('hud.signalRight')}</span><svg class="hud-ico signal-arrow" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg><span>✕</span>`;
         } else {
             sigHud.style.display = 'none';
         }
@@ -6237,13 +6244,13 @@ function animate() {
             if (rEl) rEl.className = 'ampel-dot' + (isR ? ' on-r' : '');
             if (yEl) yEl.className = 'ampel-dot' + (isY ? ' on-y' : '');
             if (gEl) gEl.className = 'ampel-dot' + (isG ? ' on-g' : '');
-            let txt = st === 'blink_yellow' ? '⚠️ Gelbblinker' :
-                (st === 'blink_red' ? '🔴 Yanıp Sönen Kırmızı' :
-                    (st === 'red' ? 'Kırmızı' :
-                        (st === 'red_yellow' ? 'Kırmızı + Sarı' :
-                            (st === 'green' ? 'Yeşil' : 'Sarı'))));
+            let txt = st === 'blink_yellow' ? _t('hud.ampelBlinkYellow') :
+                (st === 'blink_red' ? _t('hud.ampelBlinkRed') :
+                    (st === 'red' ? _t('hud.ampelRed') :
+                        (st === 'red_yellow' ? _t('hud.ampelRedYellow') :
+                            (st === 'green' ? _t('hud.ampelGreen') : _t('hud.ampelYellow')))));
             if (aheadTl.config && aheadTl.config.grunpfeil) txt += ' • ➡️ Grünpfeil';
-            else if (aheadTl.state.arrowRight === 'green') txt += ' • 🟢 Sağ Ok';
+            else if (aheadTl.state.arrowRight === 'green') txt += _t('hud.ampelArrowRight');
             if (lblEl) lblEl.innerText = txt;
         }
     }
@@ -7372,7 +7379,7 @@ window.addEventListener('resize', () => {
         }
 
         if (soundBtn) {
-            const tip = simMuted ? 'Turn sound on' : 'Turn sound off';
+            const tip = _t(simMuted ? 'toolbar.soundOn' : 'toolbar.soundOff');
             soundBtn.innerHTML = simMuted ? speakerOffSvg : speakerOnSvg;
             soundBtn.classList.toggle('is-muted', simMuted);
             soundBtn.setAttribute('aria-pressed', simMuted ? 'true' : 'false');
@@ -7381,6 +7388,15 @@ window.addEventListener('resize', () => {
             soundBtn.setAttribute('aria-label', tip);
         }
     }
+
+    window.addEventListener('hamburgSim:langchange', () => {
+        applySimMute(simMuted);
+        if (typeof setTurnIntent === 'function') setTurnIntent(turnIntent, 'langchange');
+        if (currentEdge && typeof updateRoadHUD === 'function') updateRoadHUD(currentEdge);
+        if (priorityHudEl && priorityHudEl.style.display === 'block' && _lastPriorityBanner.type) {
+            showPriorityBanner(_lastPriorityBanner.type, _lastPriorityBanner.detail);
+        }
+    });
 
     if (soundBtn) {
         soundBtn.addEventListener('click', () => {

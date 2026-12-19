@@ -1065,8 +1065,13 @@
             hudCache.flyingUI = isFlying;
             const landBtn = document.getElementById('superman-land-btn');
             if (landBtn) {
-                landBtn.textContent = isGrounded ? '⬆ Uç' : '⬇ İn';
                 landBtn.classList.toggle('is-grounded', isGrounded);
+                const lblKey = isGrounded ? 'superman.takeoff' : 'superman.land';
+                const lblText = (window.I18N && typeof window.I18N.t === 'function')
+                    ? window.I18N.t(lblKey)
+                    : (isGrounded ? 'Havalan (Space)' : 'Yere İn (Space)');
+                landBtn.setAttribute('title', lblText);
+                landBtn.setAttribute('aria-label', lblText);
             }
             document.body.classList.toggle('superman-flying', isFlying);
             const mobCtrl = document.getElementById('superman-mobile-controls');
@@ -1681,6 +1686,16 @@
             });
         });
     }
+
+    window.addEventListener('hamburgSim:langchange', () => {
+        const landBtn = document.getElementById('superman-land-btn');
+        if (landBtn && window.I18N && typeof window.I18N.t === 'function') {
+            const isG = state.phase === 'grounded';
+            const lbl = window.I18N.t(isG ? 'superman.takeoff' : 'superman.land');
+            landBtn.setAttribute('title', lbl);
+            landBtn.setAttribute('aria-label', lbl);
+        }
+    });
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', bindEvents);
